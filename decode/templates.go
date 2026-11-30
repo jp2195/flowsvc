@@ -100,6 +100,14 @@ func (t *Templates) Len() int {
 	return len(t.m)
 }
 
+// Exporter reports how many templates one exporter holds, across its
+// observation domains.
+func (t *Templates) Exporter(a netip.Addr) int {
+	t.mu.RLock()
+	defer t.mu.RUnlock()
+	return t.perExporter[a]
+}
+
 // ExpiredTemplate names a template Expire removed.
 type ExpiredTemplate struct {
 	Exporter   netip.Addr

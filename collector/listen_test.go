@@ -186,6 +186,45 @@ func TestTruncatedIsDroppedAndCounted(t *testing.T) {
 	}
 }
 
+// TestTickFiresQuietAndBusy: OnTick runs on a socket that receives nothing,
+// and keeps running on one that is never idle.
+func TestTickFiresQuietAndBusy(t *testing.T) {
+	socks, err := Listen(context.Background(), ListenConfig{Addr: "127.0.0.1:0"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mu sync.Mutex
+	var ticks int
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		socks[0].Run(ctx, ReadConfig{Tick: 20 * time.Millisecond, OnTick: func(time.Time) {
+			mu.Lock()
+			ticks++
+			mu.Unlock()
+		}}, func(Datagram) {})
+	}()
+	count := func() int { mu.Lock(); defer mu.Unlock(); return ticks }
+	time.Sleep(150 * time.Millisecond)
+	if n := count(); n < 3 {
+		t.Errorf("quiet socket ticked %d times in 150ms at 20ms, want several", n)
+	}
+	// Keep the socket busy, with a datagram every 5ms, for 150ms.
+	before := count()
+	c := send(t, "udp4", socks[0].LocalAddr().String())
+	for range 30 {
+		_, _ = c.Write([]byte("x"))
+		time.Sleep(5 * time.Millisecond)
+	}
+	if n := count() - before; n < 3 {
+		t.Errorf("busy socket ticked %d times in 150ms at 20ms, want several", n)
+	}
+	cancel()
+	<-done
+}
+
 func TestRecvBufferIsReported(t *testing.T) {
 	socks, err := Listen(context.Background(), ListenConfig{Addr: "127.0.0.1:0", RecvBuffer: 1 << 20})
 	if err != nil {

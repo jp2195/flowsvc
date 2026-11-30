@@ -67,8 +67,9 @@ func TestTemplateLimits(t *testing.T) {
 
 	// Exporter A offers three templates; its limit is two.
 	p := mustDecode(t, d, exporterA, netflowV9(1, three(256, 257, 258)))
-	if p.TemplatesRejected != 1 || store.Len() != 2 {
-		t.Fatalf("per-exporter limit: rejected = %d, stored = %d; want 1, 2", p.TemplatesRejected, store.Len())
+	if p.TemplatesRejected != 1 || store.Len() != 2 || store.Exporter(exporterA) != 2 || store.Exporter(exporterB) != 0 {
+		t.Fatalf("per-exporter limit: rejected = %d, stored = %d (A %d, B %d); want 1, 2 (2, 0)",
+			p.TemplatesRejected, store.Len(), store.Exporter(exporterA), store.Exporter(exporterB))
 	}
 	// The refused template's data counts as missing, not as an error.
 	if p := mustDecode(t, d, exporterA, netflowV9(1, set(258, []byte{1, 2}))); p.TemplatesMissing != 1 {
