@@ -17,6 +17,35 @@ nothing else exists yet.
 | `flow-api` | versioned query API (OpenAPI 3.1) |
 | `flowctl` | stream provisioning, synthetic traffic, pcap replay, debugging |
 
+## Running
+
+Provision the stream and the writer's consumer, and apply the ClickHouse
+schema and roles, once per deployment:
+
+```
+flowctl streams apply -nats nats://nats:4222 -max-bytes 107374182400 -replicas 3
+clickhouse-client --multiquery < deploy/clickhouse/schema.sql
+clickhouse-client --multiquery < deploy/clickhouse/roles.sql
+```
+
+`flow-writer -config writer.yaml`, where every key is optional:
+
+```yaml
+nats_url: nats://nats:4222
+nats_tls: {ca_file: /tls/ca.crt, cert_file: /tls/tls.crt, key_file: /tls/tls.key}
+clickhouse_dsn: clickhouse://flow_writer@clickhouse:9000/flows
+clickhouse_password_file: /secrets/clickhouse-password
+metrics_listen: 0.0.0.0:9481   # /metrics, /healthz, /readyz
+batch_rows: 50000              # rows per insert
+batch_wait: 1s                 # or this long after a block's first batch
+fetch_size: 100
+log_level: info
+log_format: text
+```
+
+flow-writer refuses to start without the consumer, or against a database
+whose `schema_version` it does not expect. Replicas share the consumer.
+
 ## Development
 
 ```
