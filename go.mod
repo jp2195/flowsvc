@@ -7,6 +7,7 @@ toolchain go1.27.4
 require (
 	github.com/ClickHouse/ch-go v0.76.0
 	github.com/jp2195/netkit v0.1.0
+	github.com/netsampler/goflow2/v2 v2.2.7
 	google.golang.org/protobuf v1.36.12
 )
 
