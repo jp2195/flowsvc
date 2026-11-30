@@ -199,6 +199,9 @@ func TestRegistry(t *testing.T) {
 	}
 	p.Handle(Datagram{Data: []byte{0, 9, 0, 1}, Src: from, Received: t0.Add(2 * time.Second)}) // truncated v9
 
+	if by := c.Stats().DecodeErrorsBy; by[decode.ProtocolNetFlowV9] != 1 || by[decode.ProtocolIPFIX] != 0 {
+		t.Errorf("decode errors by protocol = %v, want one for NetFlow v9", by)
+	}
 	snap := c.cfg.Registry.Snapshot(templates)
 	if len(snap) != 1 {
 		t.Fatalf("snapshot %+v", snap)

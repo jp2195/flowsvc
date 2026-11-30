@@ -39,6 +39,9 @@ type Config struct {
 	// allowlist, would otherwise grow them without limit. At the bound,
 	// every open batch is flushed before another opens. Default 4096.
 	MaxOpen int
+	// ObserveBatch, if set, is called with each published batch's record
+	// count, from the pipeline's goroutine. It must not block.
+	ObserveBatch func(records int)
 }
 
 // Drop reasons, the label of the dropped counters.
@@ -59,6 +62,7 @@ type Collector struct {
 	backpressureBatches, backpressureFlows atomic.Uint64
 	publishErrorBatches, publishErrorFlows atomic.Uint64
 	openLimitFlushes                       atomic.Uint64
+	decodeErrorsBy                         [decode.ProtocolSFlowV5 + 1]atomic.Uint64
 }
 
 // New returns a Collector.
@@ -93,17 +97,25 @@ type Stats struct {
 	// OpenLimitFlushes counts the times a pipeline reached MaxOpen open
 	// batches and flushed them all early.
 	OpenLimitFlushes uint64
+	// DecodeErrorsBy splits DecodeErrors by the protocol whose decoder
+	// rejected the datagram (decode.ProtocolUnknown: none would take it).
+	DecodeErrorsBy map[decode.Protocol]uint64
 }
 
 // Stats returns the counters.
 func (c *Collector) Stats() Stats {
-	return Stats{
+	s := Stats{
 		Datagrams: c.datagrams.Load(), Flows: c.flows.Load(), Batches: c.batches.Load(),
 		NotAllowed: c.notAllowed.Load(), DecodeErrors: c.decodeErrors.Load(),
 		BackpressureBatches: c.backpressureBatches.Load(), BackpressureFlows: c.backpressureFlows.Load(),
 		PublishErrorBatches: c.publishErrorBatches.Load(), PublishErrorFlows: c.publishErrorFlows.Load(),
 		OpenLimitFlushes: c.openLimitFlushes.Load(),
+		DecodeErrorsBy:   map[decode.Protocol]uint64{},
 	}
+	for p := range c.decodeErrorsBy {
+		s.DecodeErrorsBy[decode.Protocol(p)] = c.decodeErrorsBy[p].Load()
+	}
+	return s
 }
 
 // allowed reports whether a may send to this collector.
@@ -178,11 +190,16 @@ func (p *Pipeline) Handle(d Datagram) {
 	pkt, err := p.dec.Decode(src, d.Data)
 	if err != nil {
 		c.decodeErrors.Add(1)
+		var de *decode.Error
+		proto := decode.ProtocolUnknown
+		if errors.As(err, &de) && int(de.Protocol) < len(c.decodeErrorsBy) {
+			proto = de.Protocol
+		}
+		c.decodeErrorsBy[proto].Add(1)
 		if e != nil {
 			e.decodeErrors.Add(1)
-			var de *decode.Error
-			if errors.As(err, &de) && de.Protocol != decode.ProtocolUnknown {
-				e.protocol.Store(uint32(de.Protocol))
+			if proto != decode.ProtocolUnknown {
+				e.protocol.Store(uint32(proto))
 			}
 		}
 		return
@@ -288,6 +305,9 @@ func (p *Pipeline) flush(ob *openBatch, now time.Time) {
 	switch {
 	case err == nil:
 		c.batches.Add(1)
+		if c.cfg.ObserveBatch != nil {
+			c.cfg.ObserveBatch(int(n))
+		}
 	case errors.Is(err, sink.ErrBackpressure):
 		c.backpressureBatches.Add(1)
 		c.backpressureFlows.Add(n)

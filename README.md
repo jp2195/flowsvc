@@ -46,6 +46,29 @@ log_format: text
 flow-writer refuses to start without the consumer, or against a database
 whose `schema_version` it does not expect. Replicas share the consumer.
 
+`flow-collector -config collector.yaml`:
+
+```yaml
+collector_id: edge-1          # default: the host name
+nats_url: nats://nats:4222
+listeners:                    # default: 2055, 4739 and 6343, one socket per vCPU each
+  - {addr: ":2055"}
+recv_buffer: 33554432         # SO_RCVBUF; raise net.core.rmem_max to match
+exporters: [192.0.2.0/24]     # allowlist; without it every source is accepted
+sampling_rates: {192.0.2.9: 512}   # overrides what the device exports
+batch_records: 1000
+batch_max_age: 200ms
+max_pending: 256              # batches awaiting their ack; past it, batches are dropped and counted
+template_expiry: 30m
+sampling_expiry: 1h
+metrics_listen: 0.0.0.0:9480  # /metrics, /healthz, /readyz, /status
+```
+
+An exporter must always reach the same collector, because its templates
+live in that process: run collectors with host networking, or behind a load
+balancer that keeps the source address. `/status` lists every exporter with
+its protocol, templates, sampling rate, counts and errors.
+
 ## Development
 
 ```
