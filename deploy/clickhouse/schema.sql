@@ -86,13 +86,14 @@ ENGINE = Null;
 --
 -- non_replicated_deduplication_window makes a retried insert safe. The
 -- writer retries a failed block whole, with the same
--- insert_deduplication_token, and sets
--- deduplicate_blocks_in_dependent_materialized_views; ClickHouse then stores
--- the block in raw once. Without the window a non-replicated MergeTree
--- keeps no insert history and stores it twice, and without the setting the
--- view does not deduplicate at all (both measured against 26.8). 1000
--- blocks is about a quarter of an hour of inserts at one a second. A
--- ReplicatedMergeTree deduplicates by default.
+-- insert_deduplication_token, and ClickHouse then stores the block in raw
+-- once. Without the window a non-replicated MergeTree keeps no insert
+-- history and stores it twice (measured against 26.8). The writer also sets
+-- deduplicate_blocks_in_dependent_materialized_views, which is what carries
+-- the token through ingest_mv to raw; it defaults to 1 on 26.8, and is set
+-- explicitly so a server profile cannot turn it off. 1000 blocks is about a
+-- quarter of an hour of inserts at one a second. A ReplicatedMergeTree
+-- deduplicates by default.
 CREATE TABLE IF NOT EXISTS flows.raw
 (
     ts                     DateTime64(9) CODEC(DoubleDelta, ZSTD(1)),
