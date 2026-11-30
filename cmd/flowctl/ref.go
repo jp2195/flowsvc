@@ -20,13 +20,14 @@ import (
 	"github.com/jp2195/flowsvc/refdata"
 )
 
-const refUsageText = `usage:
+var refUsageText = `usage:
   flowctl ref list KIND
   flowctl ref set prefix PREFIX [-site S] [-role R]
   flowctl ref set device ADDRESS [-name N] [-site S] [-role R]
   flowctl ref set interface ADDRESS IFINDEX [-name N] [-description D] [-speed-bps N]
   flowctl ref delete prefix PREFIX | device ADDRESS | interface ADDRESS IFINDEX
   flowctl ref import KIND FILE -source NAME [-allow-empty]
+  flowctl ref sync netbox ` + netboxFlags + `
 KIND is prefixes, devices or interfaces. Every form also takes
   -clickhouse DSN (clickhouse://user:password@host:port/database)
   -clickhouse-password-file FILE`
@@ -39,6 +40,9 @@ var errRefUsage = errors.New(refUsageText)
 // replaces one source's whole snapshot from a CSV or JSON Lines file.
 // Positional arguments come first, flags after.
 func cmdRef(args []string, stdout io.Writer) error {
+	if len(args) >= 2 && args[0] == "sync" && args[1] == "netbox" {
+		return cmdRefSyncNetbox(args[2:], stdout)
+	}
 	if len(args) < 2 {
 		return errRefUsage
 	}
