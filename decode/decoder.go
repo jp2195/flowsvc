@@ -53,6 +53,23 @@ func NewDecoder(t *Templates) *Decoder {
 	return &Decoder{view: exporterTemplates{store: t}}
 }
 
+// Detect names the protocol a datagram's version field claims, without
+// decoding it: sFlow v5 begins with the 32-bit version 5, NetFlow and IPFIX
+// with a 16-bit one.
+func Detect(data []byte) Protocol {
+	switch {
+	case len(data) >= 4 && binary.BigEndian.Uint32(data) == 5:
+		return ProtocolSFlowV5
+	case len(data) >= 2 && binary.BigEndian.Uint16(data) == 5:
+		return ProtocolNetFlowV5
+	case len(data) >= 2 && binary.BigEndian.Uint16(data) == 9:
+		return ProtocolNetFlowV9
+	case len(data) >= 2 && binary.BigEndian.Uint16(data) == 10:
+		return ProtocolIPFIX
+	}
+	return ProtocolUnknown
+}
+
 // Decode decodes one datagram received from exporter. The result is valid
 // until the next call (see the package doc).
 //
@@ -78,22 +95,18 @@ func (d *Decoder) Decode(exporter netip.Addr, data []byte) (p *Packet, err error
 	d.buf.Reset()
 	d.buf.Write(data)
 
-	switch {
-	case len(data) >= 4 && binary.BigEndian.Uint32(data) == 5:
-		proto = ProtocolSFlowV5
+	switch proto = Detect(data); proto {
+	case ProtocolSFlowV5:
 		if err := checkSFlow(data); err != nil {
 			return d.fail(proto, err)
 		}
 		return d.decodeSFlow()
-	case len(data) >= 2 && binary.BigEndian.Uint16(data) == 5:
-		proto = ProtocolNetFlowV5
+	case ProtocolNetFlowV5:
 		return d.decodeNetFlowV5()
-	case len(data) >= 2 && binary.BigEndian.Uint16(data) == 9:
-		proto = ProtocolNetFlowV9
+	case ProtocolNetFlowV9:
 		d.view.exporter = exporter
 		return d.decodeNetFlow(9)
-	case len(data) >= 2 && binary.BigEndian.Uint16(data) == 10:
-		proto = ProtocolIPFIX
+	case ProtocolIPFIX:
 		d.view.exporter = exporter
 		return d.decodeNetFlow(10)
 	}

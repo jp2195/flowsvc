@@ -42,6 +42,25 @@ when another stack holds it: `FLOWSVC_NATS_PORT`, `FLOWSVC_CH_NATIVE_PORT`,
 moved it). `docker compose -f docker-compose.dev.yml down -v` removes the
 stack and its data.
 
+### Replaying a capture
+
+`flowctl replay` sends an exporter's datagrams from a packet capture
+(`tcpdump -w`, or Wireshark's pcapng) to a collector, at the capture's own
+pace:
+
+```
+flowctl replay -pcap router.pcap -list
+flowctl replay -pcap router.pcap -target 127.0.0.1:2055 -exporter 192.0.2.1 -speed 4 -loop 0
+```
+
+`-list` shows the exporters a capture holds. Every replayed datagram comes
+from the host running flowctl, and the collector keeps templates per source
+address, so replay runs one exporter at a time; with several in the
+capture, choose one with `-exporter`. `-speed 0` sends as fast as possible,
+`-loop 0` repeats until interrupted, and `-port` keeps only datagrams sent
+to one UDP port. IP fragments are reassembled. Rows are stamped with the
+collector's clock, so an old capture still lands inside the table's TTL.
+
 ## Running
 
 Provision the stream and the writer's consumer, and apply the ClickHouse
