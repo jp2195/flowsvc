@@ -33,9 +33,21 @@ GRANT dictGet ON flows.devices_dict TO flow_writer;
 -- flowsvc_dict is the user the dictionaries' source queries run as (see
 -- schema.sql). It is the one user this file creates, because it has no
 -- secret to keep out of a repository: no password, accepted only from the
--- server itself (HOST LOCAL; measured: refused from any other address), and
--- able to read only the reference tables, their views and rib_routes.
-CREATE USER IF NOT EXISTS flowsvc_dict IDENTIFIED WITH no_password HOST LOCAL;
+-- server itself (HOST LOCAL; measured: refused from any other address),
+-- read-only (readonly = 1, which it cannot change), and able to read only
+-- the reference tables, their views and rib_routes.
+--
+-- What that leaves open: anything that can open a connection from the
+-- server's own addresses can read the reference data as this user. That is
+-- a process on the ClickHouse host or in its network namespace (a sidecar
+-- in the same pod), or a ClickHouse user allowed the remote(), url() or
+-- similar table functions, which can connect back to localhost. Grant no
+-- such function to API or tenant users (flowsvc's roles never do). Where
+-- that is not enough, give this user a password, and the dictionaries'
+-- SOURCE a named collection holding it, from the deployment's config.
+CREATE USER IF NOT EXISTS flowsvc_dict IDENTIFIED WITH no_password HOST LOCAL SETTINGS readonly = 1 CONST;
+-- ALTER too, so a user an earlier roles.sql created gets the same settings.
+ALTER USER flowsvc_dict SETTINGS readonly = 1 CONST;
 GRANT SELECT ON flows.ref_prefixes TO flowsvc_dict;
 GRANT SELECT ON flows.ref_devices TO flowsvc_dict;
 GRANT SELECT ON flows.ref_interfaces TO flowsvc_dict;
