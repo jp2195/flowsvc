@@ -30,6 +30,16 @@ GRANT dictGet ON flows.rib_dict TO flow_writer;
 GRANT dictGet ON flows.prefixes_dict TO flow_writer;
 GRANT dictGet ON flows.devices_dict TO flow_writer;
 
+-- flow_ref edits the reference data: an operator's rows (flowctl ref, and
+-- later the API) and importers' snapshots. It reads and inserts the three
+-- tables and records imports; ALTER DELETE is for the lightweight DELETE an
+-- import uses to drop its source's older snapshots.
+CREATE ROLE IF NOT EXISTS flow_ref;
+GRANT SELECT, INSERT, ALTER DELETE ON flows.ref_prefixes TO flow_ref;
+GRANT SELECT, INSERT, ALTER DELETE ON flows.ref_devices TO flow_ref;
+GRANT SELECT, INSERT, ALTER DELETE ON flows.ref_interfaces TO flow_ref;
+GRANT SELECT, INSERT ON flows.ref_imports TO flow_ref;
+
 -- flowsvc_dict is the user the dictionaries' source queries run as (see
 -- schema.sql). It is the one user this file creates, because it has no
 -- secret to keep out of a repository: no password, accepted only from the

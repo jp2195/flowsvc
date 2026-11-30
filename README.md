@@ -88,6 +88,23 @@ Flows are enriched at insert time from reference data flowsvc keeps itself
 importer, and from the RIB in `rib_routes`. With none of it, flows keep the
 exporter's AS numbers and empty names.
 
+`flowctl ref` edits that reference data, as a user with the `flow_ref` role:
+
+```
+flowctl ref set prefix 192.0.2.0/24 -site dc1 -role servers
+flowctl ref set device 192.0.2.1 -name edge-1 -site dc1
+flowctl ref set interface 192.0.2.1 7 -name xe-0/0/1 -speed-bps 10000000000
+flowctl ref import prefixes ipam.csv -source ipam
+flowctl ref list prefixes
+```
+
+`set` and `delete` edit an operator's rows, which win over any import of the
+same key. `import` takes CSV with a header row, or JSON Lines, using the
+table's column names (`prefix,site,role`; `exporter_ip,name,site,role`;
+`exporter_ip,if_index,name,description,speed_bps`), and makes the file the
+whole of that source's data: what it no longer holds drops out. `list` shows
+every row that counts, the one flows use first for each key.
+
 Where Vantage writes to the same ClickHouse, apply
 `deploy/clickhouse/feeds/rib_vantage.sql` too: every 60 s it replaces
 `rib_routes` with one reference router's current Loc-RIB (the lowest

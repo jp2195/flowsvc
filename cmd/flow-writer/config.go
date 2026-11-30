@@ -5,18 +5,15 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/url"
 	"os"
-	"regexp"
-	"strings"
 	"time"
 
 	"github.com/ClickHouse/ch-go"
 	"gopkg.in/yaml.v3"
 
+	"github.com/jp2195/flowsvc/internal/chdsn"
 	"github.com/jp2195/netkit/logging"
 	"github.com/jp2195/netkit/natstls"
-	"github.com/jp2195/netkit/redact"
 	"github.com/jp2195/netkit/secret"
 )
 
@@ -95,49 +92,7 @@ func LoadConfig(path string) (Config, error) {
 	return cfg, errors.Join(errs...)
 }
 
-var dbName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
-
-// clickHouse turns the DSN into ch-go options and the database name. Every
-// error has been through redact, so the password never reaches a log.
+// clickHouse turns the DSN into ch-go options and the database name.
 func (c Config) clickHouse() (ch.Options, string, error) {
-	u, err := url.Parse(c.ClickHouseDSN.RevealSecret())
-	if err != nil {
-		return ch.Options{}, "", fmt.Errorf("clickhouse_dsn: %w", redact.Err(err))
-	}
-	if u.Scheme != "clickhouse" || u.Host == "" {
-		return ch.Options{}, "", fmt.Errorf("clickhouse_dsn %s: want clickhouse://user:password@host:port/database", c.ClickHouseDSN)
-	}
-	db := strings.TrimPrefix(u.Path, "/")
-	if !dbName.MatchString(db) {
-		return ch.Options{}, "", fmt.Errorf("clickhouse_dsn %s: name the database in the path, e.g. /flows", c.ClickHouseDSN)
-	}
-	host := u.Host
-	if u.Port() == "" {
-		host += ":9000"
-	}
-	o := ch.Options{
-		Address:  host,
-		Database: db,
-		User:     u.User.Username(),
-		// A 50,000-row insert on a loaded server can take longer than
-		// ch-go's 3s default per packet; a timeout there is a needless
-		// retry.
-		ReadTimeout: 60 * time.Second,
-		DialTimeout: 5 * time.Second,
-		Compression: ch.CompressionLZ4,
-	}
-	if o.User == "" {
-		o.User = "default"
-	}
-	if p, ok := u.User.Password(); ok {
-		o.Password = p
-	}
-	if c.ClickHousePasswordFile != "" {
-		b, err := os.ReadFile(c.ClickHousePasswordFile)
-		if err != nil {
-			return ch.Options{}, "", fmt.Errorf("clickhouse_password_file: %w", err)
-		}
-		o.Password = strings.TrimRight(string(b), "\r\n")
-	}
-	return o, db, nil
+	return chdsn.Options("clickhouse_dsn", c.ClickHouseDSN, c.ClickHousePasswordFile)
 }
