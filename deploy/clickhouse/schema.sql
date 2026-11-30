@@ -3,8 +3,8 @@
 -- flow-writer inserts every flow into flows.ingest, a Null table that keeps
 -- nothing. ingest_mv turns each inserted block into flows.raw rows, enriched
 -- at insert time from dictionaries: AS numbers and paths from the RIB, sites
--- and roles from flowsvc's own reference data. Rollup views read from
--- flows.raw.
+-- and roles from flowsvc's own reference data. rollup_1m and rollup_1h
+-- sum raw by minute and by hour, kept far longer than raw.
 --
 -- Reference data is flowsvc's own. ref_prefixes, ref_devices and
 -- ref_interfaces hold what an operator enters and what importers (a file,
@@ -34,7 +34,7 @@ CREATE DATABASE IF NOT EXISTS flows;
 
 -- schema_version lets flow-writer refuse to start against a shape it does
 -- not expect, rather than insert into the wrong columns quietly. This file
--- is version 3; it must equal clickhouse.ExpectedSchemaVersion, and
+-- is version 4; it must equal clickhouse.ExpectedSchemaVersion, and
 -- TestSchemaVersionMatches fails if either moves alone.
 CREATE TABLE IF NOT EXISTS flows.schema_version
 (
@@ -44,7 +44,7 @@ CREATE TABLE IF NOT EXISTS flows.schema_version
 ENGINE = MergeTree ORDER BY version;
 
 INSERT INTO flows.schema_version (version)
-SELECT 3 WHERE (SELECT count() FROM flows.schema_version) = 0;
+SELECT 4 WHERE (SELECT count() FROM flows.schema_version) = 0;
 
 -- ingest is the one table flow-writer writes. Its columns are flow.v1's, one
 -- for one, plus the batch fields every record of a batch shares.
@@ -370,3 +370,84 @@ SELECT
     dictGetOrDefault('flows.devices_dict', 'name', tuple(exporter_ip), '') AS exporter_name,
     dictGetOrDefault('flows.devices_dict', 'site', tuple(exporter_ip), '') AS exporter_site
 FROM flows.ingest AS i;
+
+-- ROLLUPS
+--
+-- rollup_1m and rollup_1h hold raw summed by minute and by hour over the
+-- dimensions most queries split or filter by: exporter, interfaces, AS
+-- numbers, protocol, sites, EtherType. Ports and addresses stay in raw
+-- alone, which keeps the rollups small. bytes and packets are already
+-- scaled by the sampling rate; flows counts flow records as exported.
+--
+-- The views run as whoever applied this file (DEFINER = CURRENT_USER),
+-- not as the inserting user: ClickHouse would otherwise require
+-- flow-writer to be able to read raw, which it is not granted. Keep that
+-- user: dropping it breaks both views until they are recreated.
+--
+-- Each is filled from raw by its own view as raw is inserted into, so
+-- both see every row raw stores and nothing it does not: a retried block
+-- raw deduplicates is not counted twice here (TestRetriedInsertIsStoredOnce).
+-- A SummingMergeTree sums rows of one key as parts merge; a query still
+-- sums (sum(bytes) ... GROUP BY), as a key's rows may not be merged yet.
+--
+-- Retention: 90 days by the minute, two years by the hour. A deployment
+-- that wants others changes them with ALTER TABLE ... MODIFY TTL, and
+-- storage/tiered.sql moves rollup_1h to a cold volume after 30 days where
+-- one exists.
+CREATE TABLE IF NOT EXISTS flows.rollup_1m
+(
+    ts           DateTime CODEC(DoubleDelta, ZSTD(1)),
+    exporter_ip  IPv6,
+    in_if        UInt32,
+    out_if       UInt32,
+    src_as       UInt32,
+    dst_as       UInt32,
+    proto        UInt8,
+    src_site     LowCardinality(String),
+    dst_site     LowCardinality(String),
+    etype        UInt16,
+    bytes        UInt64 CODEC(ZSTD(1)),
+    packets      UInt64 CODEC(ZSTD(1)),
+    flows        UInt64 CODEC(ZSTD(1))
+)
+ENGINE = SummingMergeTree((bytes, packets, flows))
+PARTITION BY toDate(ts)
+ORDER BY (ts, exporter_ip, in_if, out_if, src_as, dst_as, proto, src_site, dst_site, etype)
+TTL ts + INTERVAL 90 DAY
+SETTINGS non_replicated_deduplication_window = 1000;
+
+CREATE TABLE IF NOT EXISTS flows.rollup_1h
+(
+    ts           DateTime CODEC(DoubleDelta, ZSTD(1)),
+    exporter_ip  IPv6,
+    in_if        UInt32,
+    out_if       UInt32,
+    src_as       UInt32,
+    dst_as       UInt32,
+    proto        UInt8,
+    src_site     LowCardinality(String),
+    dst_site     LowCardinality(String),
+    etype        UInt16,
+    bytes        UInt64 CODEC(ZSTD(1)),
+    packets      UInt64 CODEC(ZSTD(1)),
+    flows        UInt64 CODEC(ZSTD(1))
+)
+ENGINE = SummingMergeTree((bytes, packets, flows))
+PARTITION BY toYYYYMM(ts)
+ORDER BY (ts, exporter_ip, in_if, out_if, src_as, dst_as, proto, src_site, dst_site, etype)
+TTL ts + INTERVAL 2 YEAR
+SETTINGS non_replicated_deduplication_window = 1000;
+
+CREATE MATERIALIZED VIEW IF NOT EXISTS flows.rollup_1m_mv TO flows.rollup_1m
+DEFINER = CURRENT_USER SQL SECURITY DEFINER AS
+SELECT toStartOfMinute(ts) AS ts, exporter_ip, in_if, out_if, src_as, dst_as, proto, src_site, dst_site, etype,
+       sum(bytes) AS bytes, sum(packets) AS packets, count() AS flows
+FROM flows.raw
+GROUP BY ts, exporter_ip, in_if, out_if, src_as, dst_as, proto, src_site, dst_site, etype;
+
+CREATE MATERIALIZED VIEW IF NOT EXISTS flows.rollup_1h_mv TO flows.rollup_1h
+DEFINER = CURRENT_USER SQL SECURITY DEFINER AS
+SELECT toStartOfHour(ts) AS ts, exporter_ip, in_if, out_if, src_as, dst_as, proto, src_site, dst_site, etype,
+       sum(bytes) AS bytes, sum(packets) AS packets, count() AS flows
+FROM flows.raw
+GROUP BY ts, exporter_ip, in_if, out_if, src_as, dst_as, proto, src_site, dst_site, etype;

@@ -86,11 +86,22 @@ jobs:
       # the way an operator will, one clickhouse-client --multiquery run per
       # file, which is a different path and the one that fails first if a
       # statement is malformed for the client.
+      # The tiered storage policy storage/tiered.sql needs, with a local
+      # directory as the cold volume. A new policy loads without a restart.
+      - name: give ClickHouse the dev stack's tiered storage policy
+        env:
+          CLICKHOUSE_CONTAINER: ${{ job.services.clickhouse.id }}
+        run: |
+          docker cp deploy/dev/clickhouse-storage.xml "$CLICKHOUSE_CONTAINER":/etc/clickhouse-server/config.d/flowsvc-storage.xml
+          docker exec "$CLICKHOUSE_CONTAINER" clickhouse-client -u flowsvc --password flowsvc --query "SYSTEM RELOAD CONFIG"
+          docker exec "$CLICKHOUSE_CONTAINER" clickhouse-client -u flowsvc --password flowsvc \
+            --query "SELECT groupArray(volume_name) FROM system.storage_policies WHERE policy_name = 'flowsvc_tiered'"
+
       - name: apply the ClickHouse schema as an operator would
         env:
           CLICKHOUSE_CONTAINER: ${{ job.services.clickhouse.id }}
         run: |
-          for f in deploy/clickhouse/schema.sql deploy/clickhouse/roles.sql; do
+          for f in deploy/clickhouse/schema.sql deploy/clickhouse/roles.sql deploy/clickhouse/storage/tiered.sql; do
             docker exec -i "$CLICKHOUSE_CONTAINER" clickhouse-client -u flowsvc --password flowsvc --multiquery < "$f"
           done
           docker exec "$CLICKHOUSE_CONTAINER" clickhouse-client -u flowsvc --password flowsvc \
@@ -101,6 +112,7 @@ jobs:
       - name: go test -race
         env:
           FLOWSVC_REQUIRE_CLICKHOUSE: "1"
+          FLOWSVC_REQUIRE_TIERED: "1"
         run: go test -race -count=1 ./...
 
       - name: install pinned buf/protoc-gen-go/protoc-gen-go-vtproto
