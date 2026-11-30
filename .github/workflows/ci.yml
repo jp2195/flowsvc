@@ -1,0 +1,121 @@
+# CI: Go version source, build, vet, gofmt, tests with the race detector,
+# generated-code freshness, the flow.v1 backward-compatibility gate (buf
+# breaking), and the container image builds.
+#
+# buf and protoc-gen-go are pinned to the versions the Makefile documents,
+# so CI's codegen and breaking-check output cannot drift from a local
+# `make generate`.
+#
+# The token is read-only and no checkout persists it. Actions are pinned by
+# commit SHA, so a moved tag cannot change what runs here.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions: {}
+
+jobs:
+  ci:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Full history: buf breaking compares proto/ with the base branch
+          # (or main's previous commit), which must be available locally.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      - name: Go version comes only from go.mod
+        run: scripts/check-go-versions.sh
+
+      - name: go build
+        run: go build ./...
+
+      - name: go vet
+        run: go vet ./...
+
+      - name: gofmt
+        run: |
+          out="$(gofmt -l .)"
+          if [ -n "$out" ]; then
+            echo "gofmt would reformat the following files:"
+            echo "$out"
+            exit 1
+          fi
+
+      - name: go mod tidy is a no-op
+        run: |
+          go mod tidy
+          git diff --exit-code -- go.mod go.sum
+
+      - name: go test -race
+        run: go test -race -count=1 ./...
+
+      - name: install pinned buf/protoc-gen-go
+        run: |
+          go install github.com/bufbuild/buf/cmd/buf@v1.73.0
+          go install google.golang.org/protobuf/cmd/protoc-gen-go@v1.36.12
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+
+      - name: generated code is up to date
+        run: |
+          make generate
+          if [ -n "$(git status --porcelain -- proto)" ]; then
+            git status --short -- proto
+            git diff -- proto
+            echo "proto/ is stale: run 'make generate' and commit the result."
+            exit 1
+          fi
+
+      # flow.v1 is additive-only. A pull request is compared with the branch
+      # it targets; a push to main with the commit main pointed at before the
+      # push (HEAD~1 if a force push removed it).
+      #
+      # Until the first .proto lands there is nothing to compare. Once proto/
+      # has .proto files, a base without any (the PR that adds flow.v1) is
+      # the only case that skips; every later change is checked.
+      - name: buf breaking
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          if [ -z "$(git ls-files 'proto/*.proto')" ]; then
+            echo "no .proto files under proto/; nothing to check"
+            exit 0
+          fi
+          if [ -n "$BASE_REF" ]; then
+            against="origin/$BASE_REF"
+          elif [ -n "$BEFORE" ] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            against="$BEFORE"
+          else
+            against="HEAD~1"
+          fi
+          against=$(git rev-parse --verify "$against^{commit}")
+          if [ -z "$(git ls-tree -r --name-only "$against" -- proto | grep '\.proto$')" ]; then
+            echo "$against has no .proto files; this change introduces the contract"
+            exit 0
+          fi
+          echo "buf breaking against $against"
+          buf breaking --against ".git#ref=$against"
+
+      # `go build ./...` proves the source compiles with go.mod's toolchain;
+      # this proves the images do. No registry, no push, only the exit status.
+      - name: docker build
+        run: |
+          docker build -f Dockerfile.collector -t flow-collector:ci .
+          docker build -f Dockerfile.writer -t flow-writer:ci .
+          docker build -f Dockerfile.api -t flow-api:ci .
