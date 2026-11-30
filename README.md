@@ -33,7 +33,7 @@ clickhouse-client --multiquery < deploy/clickhouse/roles.sql
 ```yaml
 nats_url: nats://nats:4222
 nats_tls: {ca_file: /tls/ca.crt, cert_file: /tls/tls.crt, key_file: /tls/tls.key}
-clickhouse_dsn: clickhouse://flow_writer@clickhouse:9000/flows
+clickhouse_dsn: clickhouse://flowsvc_writer@clickhouse:9000/flows
 clickhouse_password_file: /secrets/clickhouse-password
 metrics_listen: 0.0.0.0:9481   # /metrics, /healthz, /readyz
 batch_rows: 50000              # rows per insert

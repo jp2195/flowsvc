@@ -3,8 +3,14 @@
 -- deployment, not to this repository: create them there and grant them
 -- these roles, for example
 --
---   CREATE USER flow_writer IDENTIFIED BY '...' DEFAULT ROLE flow_writer;
---   GRANT flow_writer TO flow_writer;
+--   CREATE USER flowsvc_writer IDENTIFIED BY '...';
+--   GRANT flow_writer TO flowsvc_writer;
+--   SET DEFAULT ROLE flow_writer TO flowsvc_writer;
+--
+-- Never name a user after a role. Where a user and a role share a name,
+-- GRANT ... TO that name goes to the user, so re-applying this file would
+-- grant the user directly and leave the role, and every other user holding
+-- it, without the new privileges.
 
 -- flow_writer may insert into flows.ingest and read the schema version.
 --

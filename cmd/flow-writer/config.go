@@ -62,7 +62,7 @@ func LoadConfig(path string) (Config, error) {
 		cfg.NatsURL = secret.NewNatsURL("nats://127.0.0.1:4222")
 	}
 	if cfg.ClickHouseDSN.Empty() {
-		cfg.ClickHouseDSN = secret.NewClickHouseDSN("clickhouse://flow_writer@127.0.0.1:9000/flows")
+		cfg.ClickHouseDSN = secret.NewClickHouseDSN("clickhouse://flowsvc_writer@127.0.0.1:9000/flows")
 	}
 	if cfg.LogLevel == "" {
 		cfg.LogLevel = logging.LevelInfo
