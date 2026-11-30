@@ -103,10 +103,11 @@ jobs:
           FLOWSVC_REQUIRE_CLICKHOUSE: "1"
         run: go test -race -count=1 ./...
 
-      - name: install pinned buf/protoc-gen-go
+      - name: install pinned buf/protoc-gen-go/protoc-gen-go-vtproto
         run: |
           go install github.com/bufbuild/buf/cmd/buf@v1.73.0
           go install google.golang.org/protobuf/cmd/protoc-gen-go@v1.36.12
+          go install github.com/planetscale/vtprotobuf/cmd/protoc-gen-go-vtproto@v0.6.0
           echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
 
       - name: generated code is up to date
