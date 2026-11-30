@@ -75,6 +75,19 @@ clickhouse-client --multiquery < deploy/clickhouse/schema.sql
 clickhouse-client --multiquery < deploy/clickhouse/roles.sql
 ```
 
+`roles.sql` is not optional: it creates `flowsvc_dict`, the password-less,
+localhost-only, read-only user the dictionaries read as, and grants the
+writer's role what `ingest_mv` needs. To upgrade an existing database, stop
+`flow-writer`, apply the new files in `deploy/clickhouse/migrations/` in
+order, then `roles.sql` again. `flow-writer` refuses a database at another
+schema version, or whose dictionaries do not load.
+
+Flows are enriched at insert time from reference data flowsvc keeps itself
+(`ref_prefixes` for sites and roles, `ref_devices` for exporter names,
+`ref_interfaces` for interface names), entered in flowsvc or brought in by an
+importer, and from the RIB in `rib_routes`. With none of it, flows keep the
+exporter's AS numbers and empty names.
+
 `flow-writer -config writer.yaml`, where every key is optional:
 
 ```yaml

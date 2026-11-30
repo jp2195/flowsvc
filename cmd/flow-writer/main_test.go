@@ -98,7 +98,7 @@ func setupLive(t *testing.T, applySchema bool) *live {
 	t.Helper()
 	c, db := chtest.Require(t)
 	if applySchema {
-		for _, s := range clickhouse.Schema(db) {
+		for _, s := range append(clickhouse.Schema(db), clickhouse.Roles(db)...) {
 			chtest.Exec(t, c, s)
 		}
 	}

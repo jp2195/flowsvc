@@ -60,7 +60,7 @@ type env struct {
 func setup(t *testing.T) *env {
 	t.Helper()
 	c, db := chtest.Require(t)
-	for _, s := range clickhouse.Schema(db) {
+	for _, s := range append(clickhouse.Schema(db), clickhouse.Roles(db)...) {
 		chtest.Exec(t, c, s)
 	}
 	nc, js := natstest.RunJSConn(t)
@@ -274,8 +274,22 @@ func TestCheckSchema(t *testing.T) {
 	for _, s := range clickhouse.Schema(db) {
 		chtest.Exec(t, c, s)
 	}
-	if err := CheckSchema(ctx, c, db); err != nil {
-		t.Errorf("current schema: %v", err)
+	// The schema without roles.sql: the dictionaries cannot load.
+	if err := CheckSchema(ctx, c, db); !errors.Is(err, ErrDictionaries) || !strings.Contains(err.Error(), "roles.sql") {
+		t.Errorf("schema without roles: %v, want ErrDictionaries naming roles.sql", err)
+	}
+	for _, s := range clickhouse.Roles(db) {
+		chtest.Exec(t, c, s)
+	}
+	// ClickHouse retries a dictionary that failed to load after a few
+	// seconds (about 6, measured on 26.8), so the check passes soon after
+	// roles.sql is applied, without a restart of anything.
+	deadline := time.Now().Add(30 * time.Second)
+	for err := CheckSchema(ctx, c, db); err != nil; err = CheckSchema(ctx, c, db) {
+		if time.Now().After(deadline) {
+			t.Fatalf("current schema, 30 s after roles.sql: %v", err)
+		}
+		time.Sleep(500 * time.Millisecond)
 	}
 	chtest.Exec(t, c, "INSERT INTO "+db+".schema_version (version) VALUES ("+strconv.Itoa(clickhouse.ExpectedSchemaVersion+1)+")")
 	err := CheckSchema(ctx, c, db)
