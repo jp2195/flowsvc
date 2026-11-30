@@ -21,7 +21,7 @@ import (
 	"github.com/jp2195/flowsvc/refdata/netbox"
 )
 
-const netboxFlags = "-url URL (-token-file FILE | $NETBOX_TOKEN) [-source NAME] [-only KINDS] [-ifindex-field NAME] [-allow-empty] " +
+const netboxFlags = "-url URL (-token-file FILE | $NETBOX_TOKEN) [-source NAME] [-only KINDS] [-ifindex-field NAME] [-allow-empty] [-allow-http] " +
 	"[-clickhouse DSN] [-clickhouse-password-file FILE]"
 
 var errNetboxUsage = errors.New("usage: flowctl ref sync netbox " + netboxFlags)
@@ -39,6 +39,7 @@ func cmdRefSyncNetbox(args []string, stdout io.Writer) error {
 	only := fs.String("only", "prefixes,devices,interfaces", "kinds to import, comma-separated")
 	ifField := fs.String("ifindex-field", "ifindex", "interface custom field holding the ifIndex")
 	allowEmpty := fs.Bool("allow-empty", false, "import a kind NetBox returned none of, removing what the source sent before")
+	allowHTTP := fs.Bool("allow-http", false, "accept an http:// URL, sending the token unencrypted")
 	dsn := fs.String("clickhouse", "clickhouse://flowsvc_ref@127.0.0.1:9000/flows", "ClickHouse DSN, the database in the path")
 	pwFile := fs.String("clickhouse-password-file", "", "file holding the ClickHouse password, instead of the DSN's")
 	if err := fs.Parse(args); err != nil || fs.NArg() != 0 || *nbURL == "" {
@@ -75,7 +76,7 @@ func cmdRefSyncNetbox(args []string, stdout io.Writer) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
 	defer cancel()
-	data, err := netbox.Fetch(ctx, netbox.Config{URL: *nbURL, Token: token, IfIndexField: *ifField}, kinds...)
+	data, err := netbox.Fetch(ctx, netbox.Config{URL: *nbURL, Token: token, IfIndexField: *ifField, AllowHTTP: *allowHTTP}, kinds...)
 	if err != nil {
 		return err
 	}

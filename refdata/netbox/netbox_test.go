@@ -85,7 +85,7 @@ func TestFetch(t *testing.T) {
 	f := newFake()
 	srv := httptest.NewServer(f)
 	defer srv.Close()
-	d, err := Fetch(context.Background(), Config{URL: srv.URL + "/", Token: "s3cret"},
+	d, err := Fetch(context.Background(), Config{URL: srv.URL + "/", Token: "s3cret", AllowHTTP: true},
 		refdata.KindPrefixes, refdata.KindDevices, refdata.KindInterfaces)
 	if err != nil {
 		t.Fatal(err)
@@ -147,15 +147,32 @@ func TestFetchRefuses(t *testing.T) {
 	f.pages["/api/ipam/prefixes/?limit=1000"] = page("https://elsewhere.example/steal?limit=1000")
 	srv := httptest.NewServer(f)
 	defer srv.Close()
-	if _, err := Fetch(context.Background(), Config{URL: srv.URL, Token: "s3cret"}, refdata.KindPrefixes); err == nil ||
+	if _, err := Fetch(context.Background(), Config{URL: srv.URL, Token: "s3cret", AllowHTTP: true}, refdata.KindPrefixes); err == nil ||
 		!strings.Contains(err.Error(), "leaves NetBox's API") {
 		t.Errorf("next link out of the API: %v", err)
 	}
-	if _, err := Fetch(context.Background(), Config{URL: srv.URL, Token: "wrong"}, refdata.KindDevices); err == nil ||
+	if _, err := Fetch(context.Background(), Config{URL: srv.URL, Token: "wrong", AllowHTTP: true}, refdata.KindDevices); err == nil ||
 		!strings.Contains(err.Error(), "403") {
 		t.Errorf("bad token: %v", err)
 	}
-	for _, cfg := range []Config{{URL: srv.URL}, {URL: "ftp://x", Token: "t"}, {URL: "netbox", Token: "t"}} {
+	// Plain http only when asked for: it sends the token in the clear.
+	if _, err := Fetch(context.Background(), Config{URL: srv.URL, Token: "s3cret"}, refdata.KindDevices); err == nil ||
+		!strings.Contains(err.Error(), "unencrypted") {
+		t.Errorf("http without AllowHTTP: %v", err)
+	}
+	// A redirect is not followed, so the token goes nowhere it was not sent.
+	var hits int
+	away := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { hits++ }))
+	defer away.Close()
+	redir := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, away.URL+r.URL.RequestURI(), http.StatusFound)
+	}))
+	defer redir.Close()
+	if _, err := Fetch(context.Background(), Config{URL: redir.URL, Token: "s3cret", Client: redir.Client()}, refdata.KindDevices); err == nil ||
+		!strings.Contains(err.Error(), "not followed") || hits != 0 {
+		t.Errorf("redirect: %v, %d requests reached its target", err, hits)
+	}
+	for _, cfg := range []Config{{URL: srv.URL, AllowHTTP: true}, {URL: "ftp://x", Token: "t"}, {URL: "netbox", Token: "t"}} {
 		if _, err := Fetch(context.Background(), cfg, refdata.KindDevices); err == nil {
 			t.Errorf("%+v accepted", cfg)
 		}
@@ -167,7 +184,7 @@ func TestFetchRefuses(t *testing.T) {
 		fmt.Fprint(w, page("")[0])
 	}))
 	defer v2.Close()
-	if _, err := Fetch(context.Background(), Config{URL: v2.URL, Token: "nbt_abc.def"}, refdata.KindDevices); err != nil || auth != "Bearer nbt_abc.def" {
+	if _, err := Fetch(context.Background(), Config{URL: v2.URL, Token: "nbt_abc.def", AllowHTTP: true}, refdata.KindDevices); err != nil || auth != "Bearer nbt_abc.def" {
 		t.Errorf("v2 token: %q, %v", auth, err)
 	}
 }

@@ -43,7 +43,7 @@ func TestRefSyncNetbox(t *testing.T) {
 
 	sync := func(extra ...string) (string, int) {
 		var out bytes.Buffer
-		code := run(append([]string{"ref", "sync", "netbox", "-url", srv.URL, "-token-file", tokenFile, "-clickhouse", dsn}, extra...), &out, &out)
+		code := run(append([]string{"ref", "sync", "netbox", "-url", srv.URL, "-allow-http", "-token-file", tokenFile, "-clickhouse", dsn}, extra...), &out, &out)
 		return out.String(), code
 	}
 	if out, code := sync(); code != 0 || !strings.Contains(out, "prefixes: imported 1") ||
@@ -78,7 +78,7 @@ func TestRefSyncNetbox(t *testing.T) {
 	}
 	t.Setenv("NETBOX_TOKEN", "tok")
 	out.Reset()
-	if code := run([]string{"ref", "sync", "netbox", "-url", srv.URL, "-only", "devices", "-clickhouse", dsn}, &out, &out); code != 0 {
+	if code := run([]string{"ref", "sync", "netbox", "-url", srv.URL, "-allow-http", "-only", "devices", "-clickhouse", dsn}, &out, &out); code != 0 {
 		t.Errorf("token from the environment: exit %d: %s", code, out.String())
 	}
 	for _, args := range [][]string{

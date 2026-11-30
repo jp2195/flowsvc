@@ -37,6 +37,9 @@ type Config struct {
 	Client *http.Client
 	// PageSize is the page size asked for. Default 1000.
 	PageSize int
+	// AllowHTTP allows a plain http:// URL, which sends the token in the
+	// clear. Off, only https:// is accepted.
+	AllowHTTP bool
 }
 
 // Data is what one fetch read, a snapshot per kind.
@@ -58,7 +61,10 @@ const maxPages = 10_000
 func Fetch(ctx context.Context, cfg Config, kinds ...refdata.Kind) (Data, error) {
 	base, err := url.Parse(strings.TrimSuffix(cfg.URL, "/"))
 	if err != nil || (base.Scheme != "https" && base.Scheme != "http") || base.Host == "" {
-		return Data{}, fmt.Errorf("netbox: url %q: want http(s)://host[/path]", cfg.URL)
+		return Data{}, fmt.Errorf("netbox: url %q: want https://host[/path]", cfg.URL)
+	}
+	if base.Scheme == "http" && !cfg.AllowHTTP {
+		return Data{}, fmt.Errorf("netbox: url %q would send the token unencrypted; use https, or allow http explicitly", cfg.URL)
 	}
 	if cfg.Token == "" {
 		return Data{}, errors.New("netbox: no API token")
@@ -72,6 +78,12 @@ func Fetch(ctx context.Context, cfg Config, kinds ...refdata.Kind) (Data, error)
 	if cfg.Client == nil {
 		cfg.Client = &http.Client{Timeout: 30 * time.Second}
 	}
+	// No redirect is followed: Go keeps the Authorization header across a
+	// redirect to the same host, scheme downgrade included, and NetBox's API
+	// answers a correct request without one.
+	cl := *cfg.Client
+	cl.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	cfg.Client = &cl
 	c := &client{cfg: cfg, base: base}
 	want := map[refdata.Kind]bool{}
 	for _, k := range kinds {
@@ -260,6 +272,9 @@ func (c *client) get(ctx context.Context, u string, v any) error {
 		return err
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
+		return fmt.Errorf("%s to %q: not followed; point the URL at NetBox itself", resp.Status, resp.Header.Get("Location"))
+	}
 	if resp.StatusCode != http.StatusOK {
 		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
 		return fmt.Errorf("%s: %s", resp.Status, strings.TrimSpace(string(msg)))
