@@ -1,24 +1,76 @@
 // Command flowctl is the operator CLI: stream provisioning, synthetic traffic, pcap replay and debugging.
 //
-// Only the -version flag exists so far, so the build, image and release
-// plumbing can be proven before the component is written.
+// Only stream provisioning exists so far.
 package main
 
 import (
 	"flag"
 	"fmt"
+	"io"
 	"os"
 
+	"github.com/nats-io/nats.go"
+
 	"github.com/jp2195/netkit/buildinfo"
+	"github.com/jp2195/netkit/natstls"
+	"github.com/jp2195/netkit/natsutil"
+	"github.com/jp2195/netkit/secret"
 )
 
+const usageText = `usage:
+  flowctl -version
+  flowctl streams apply ` + streamsFlags
+
 func main() {
-	version := flag.Bool("version", false, "print the version and exit")
-	flag.Parse()
-	if *version {
-		fmt.Println(buildinfo.Line("flowctl"))
-		return
+	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
+}
+
+// run is main without the exit, so tests can drive every subcommand.
+func run(args []string, stdout, stderr io.Writer) int {
+	if len(args) < 1 {
+		fmt.Fprintln(stderr, usageText)
+		return 2
 	}
-	fmt.Fprintln(os.Stderr, "flowctl: not implemented yet")
-	os.Exit(2)
+	var err error
+	switch args[0] {
+	case "-version", "--version":
+		fmt.Fprintln(stdout, buildinfo.Line("flowctl"))
+		return 0
+	case "streams":
+		err = cmdStreams(args[1:], stdout)
+	default:
+		fmt.Fprintln(stderr, usageText)
+		return 2
+	}
+	if err != nil {
+		fmt.Fprintln(stderr, "flowctl:", err)
+		return 1
+	}
+	return 0
+}
+
+func natsURLFlag(fs *flag.FlagSet) *string {
+	return fs.String("nats", "nats://127.0.0.1:4222", "NATS URL")
+}
+
+func natsTLSFlags(fs *flag.FlagSet) *natstls.Config {
+	c := &natstls.Config{}
+	fs.StringVar(&c.CAFile, "nats-ca", "", "PEM CA bundle that signs the NATS server certificate")
+	fs.StringVar(&c.CertFile, "nats-cert", "", "PEM client certificate to present to NATS (requires -nats-key)")
+	fs.StringVar(&c.KeyFile, "nats-key", "", "PEM private key for -nats-cert")
+	return c
+}
+
+// natsDial connects with the URL as a secret.NatsURL, so a credential in it
+// never reaches an error message or a log.
+func natsDial(url string, tc natstls.Config) (*nats.Conn, error) {
+	if err := tc.Validate(); err != nil {
+		return nil, fmt.Errorf("nats tls: %w", err)
+	}
+	u := secret.NewNatsURL(url)
+	nc, err := natsutil.Connect(u, tc)
+	if err != nil {
+		return nil, fmt.Errorf("connect nats %s: %w", u, err)
+	}
+	return nc, nil
 }
