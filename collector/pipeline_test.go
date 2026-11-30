@@ -230,6 +230,31 @@ func TestRegistryIsBounded(t *testing.T) {
 	}
 }
 
+// TestOpenBatchesAreBounded: flushed batches leave the pipeline, and at
+// MaxOpen the open ones are flushed before another opens, so senders
+// varying their observation domain cannot grow it without limit.
+func TestOpenBatchesAreBounded(t *testing.T) {
+	pub := &fakePublisher{}
+	c := newCollector(pub, func(cfg *Config) { cfg.MaxOpen = 3 })
+	p := c.NewPipeline()
+	for d := range uint32(10) {
+		feed(p, &flowgen.Exporter{Protocol: flowgen.IPFIX, Domain: d}, "192.0.2.1", 2, t0)
+		if p.Open() > 3 {
+			t.Fatalf("%d batches open with MaxOpen 3", p.Open())
+		}
+	}
+	p.Tick(t0.Add(time.Second))
+	if p.Open() != 0 {
+		t.Errorf("%d batches still open after every one aged out", p.Open())
+	}
+	if n := countRecords(pub.got()); n != 20 || c.Stats().OpenLimitFlushes == 0 {
+		t.Errorf("%d of 20 records published, %d limit flushes", n, c.Stats().OpenLimitFlushes)
+	}
+	if len(p.spare) > maxSpare {
+		t.Errorf("%d spare batches kept, bound %d", len(p.spare), maxSpare)
+	}
+}
+
 // TestBackpressureDropsAndContinues: a refused batch is counted and
 // dropped, and the pipeline carries on reusing its records.
 func TestBackpressureDropsAndContinues(t *testing.T) {
