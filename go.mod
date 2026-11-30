@@ -4,7 +4,10 @@ go 1.27.0
 
 toolchain go1.27.4
 
-require github.com/jp2195/netkit v0.1.0
+require (
+	github.com/jp2195/netkit v0.1.0
+	google.golang.org/protobuf v1.36.12
+)
 
 require (
 	github.com/beorn7/perks v1.0.1 // indirect
@@ -15,5 +18,4 @@ require (
 	github.com/prometheus/common v0.72.0 // indirect
 	github.com/prometheus/procfs v0.22.0 // indirect
 	golang.org/x/sys v0.50.0 // indirect
-	google.golang.org/protobuf v1.36.12 // indirect
 )

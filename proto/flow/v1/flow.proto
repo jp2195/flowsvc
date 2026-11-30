@@ -1,0 +1,115 @@
+// flow.v1 is the public contract for flow records: the payload of every
+// message on the FLOWS JetStream stream, and the shape the ClickHouse schema
+// is built from.
+//
+// The contract is additive-only. Fields are added with new numbers; a field
+// that is no longer written is reserved, by number and by name, and its
+// number is never reused. CI runs buf breaking against the base branch on
+// every change to this file.
+//
+// Addresses are always 16 bytes. An IPv4 address is carried in its
+// IPv4-mapped IPv6 form (::ffff:a.b.c.d), so every consumer handles one
+// width. An absent address is empty, not 16 zero bytes.
+syntax = "proto3";
+
+package flow.v1;
+
+// FlowType is the export protocol a record arrived in.
+enum FlowType {
+  FLOW_TYPE_UNSPECIFIED = 0;
+  FLOW_TYPE_NETFLOW_V5 = 1;
+  FLOW_TYPE_NETFLOW_V9 = 2;
+  FLOW_TYPE_IPFIX = 3;
+  FLOW_TYPE_SFLOW_V5 = 4;
+}
+
+// FlowBatch is one JetStream message: the records a collector socket decoded
+// from one exporter and observation domain, flushed together.
+//
+// The message ID JetStream deduplicates on is
+// <collector_id>-<boot_id>-<batch_seq>, set as a header by the publisher, not
+// carried here.
+message FlowBatch {
+  // The collector instance that decoded these records.
+  string collector_id = 1;
+  // The exporter's source address as the collector saw it (16 bytes).
+  bytes exporter_ip = 2;
+  // NetFlow v9 source ID, IPFIX observation domain ID, or sFlow v5
+  // sub-agent ID. 0 for NetFlow v5, which has none.
+  uint32 observation_domain_id = 3;
+  // Collector clock, Unix nanoseconds, when the batch was flushed.
+  uint64 received_at_ns = 4;
+  // Per-(collector, boot) sequence number, starting at 1. A gap means a
+  // batch was dropped between the socket and the stream.
+  uint64 batch_seq = 5;
+  repeated FlowRecord records = 6;
+}
+
+// FlowRecord is one flow.
+//
+// bytes and packets are already multiplied by sampling_rate, so a consumer
+// sums them without knowing how the exporter sampled. sampling_rate is kept
+// so the raw counts can be recovered.
+message FlowRecord {
+  FlowType flow_type = 1;
+
+  // Exporter clock, Unix nanoseconds: the flow's first and last packet as
+  // the record states them. 0 when the record carries no time.
+  uint64 time_flow_start_ns = 2;
+  uint64 time_flow_end_ns = 3;
+  // Collector clock, Unix nanoseconds, when the packet carrying this record
+  // was read. ClickHouse partitions on it: unlike the exporter clock, it
+  // cannot be wrong by hours.
+  uint64 time_received_ns = 4;
+
+  // Scaled by sampling_rate when it is known (see the message comment).
+  uint64 bytes = 5;
+  uint64 packets = 6;
+  // 1-in-N packet sampling. 0 means the rate is unknown: bytes and packets
+  // are then unscaled, and parse_flags contains "sampling_unknown".
+  uint32 sampling_rate = 7;
+
+  // 16 bytes each (see the file comment).
+  bytes src_addr = 8;
+  bytes dst_addr = 9;
+  uint32 src_port = 10;
+  uint32 dst_port = 11;
+  // IP protocol number (6 TCP, 17 UDP, ...).
+  uint32 proto = 12;
+
+  // TCP flags ORed across the flow.
+  uint32 tcp_flags = 13;
+  // The IPv4 TOS or IPv6 traffic class byte.
+  uint32 ip_tos = 14;
+  uint32 icmp_type = 15;
+  uint32 icmp_code = 16;
+
+  // SNMP ifIndex as exported. 0 when absent.
+  uint32 in_if = 17;
+  uint32 out_if = 18;
+
+  // AS numbers as exported. 0 means absent, not AS 0.
+  uint32 src_as = 19;
+  uint32 dst_as = 20;
+
+  // 16 bytes each, or empty when the record carries none.
+  bytes next_hop = 21;
+  bytes bgp_next_hop = 22;
+
+  uint32 src_vlan = 23;
+  uint32 dst_vlan = 24;
+
+  // EtherType of the flow's packets (0x0800 IPv4, 0x86DD IPv6).
+  uint32 etype = 25;
+  // IPFIX flowDirection (IE 61) or its NetFlow v9 equivalent, as exported:
+  // 0 ingress, 1 egress.
+  uint32 flow_direction = 26;
+  // IPFIX forwardingStatus (IE 89) as exported: the top two bits are the
+  // status (forwarded, dropped, consumed), the rest the reason code.
+  uint32 forwarding_status = 27;
+
+  // What the mapper could not represent in the typed fields above, one
+  // short snake_case token each, such as "sampling_unknown". Every flag the
+  // collector writes is also counted in its metrics.
+  repeated string parse_flags = 28;
+}
