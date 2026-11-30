@@ -161,6 +161,11 @@ func TestRawKeysAndTTL(t *testing.T) {
 // neither read raw nor write it directly.
 func TestWriterRoleInsertsOnlyIntoIngest(t *testing.T) {
 	c, db := chtest.Require(t)
+	// A user named after the role takes its grants (see roles.sql); say so
+	// rather than fail below with a puzzling ACCESS_DENIED.
+	if n := chtest.Strings(t, c, "SELECT toString(count()) FROM system.users WHERE name = 'flow_writer'"); n[0] != "0" {
+		t.Fatal("this server has a user named flow_writer, so roles.sql's grants go to that user, not the role: rename the user")
+	}
 	apply(t, c, Schema(db))
 	apply(t, c, Roles(db))
 	var b [6]byte
