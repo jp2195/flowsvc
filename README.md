@@ -7,8 +7,9 @@ with [Vantage](https://github.com/jp2195/vantage) through
 [netkit](https://github.com/jp2195/netkit), and is built, released and
 deployed on its own.
 
-**Status: early scaffold.** Every command builds and answers `-version`, and
-nothing else exists yet.
+**Status: ingest works, query does not exist yet.** `flow-collector`,
+`flow-writer` and `flowctl` take flows from UDP to ClickHouse; `flow-api`
+only answers `-version`.
 
 | Command | Role |
 |---|---|
@@ -16,6 +17,30 @@ nothing else exists yet.
 | `flow-writer` | JetStream to ClickHouse, columnar inserts, ack after commit |
 | `flow-api` | versioned query API (OpenAPI 3.1) |
 | `flowctl` | stream provisioning, synthetic traffic, pcap replay, debugging |
+
+## Dev stack
+
+`docker-compose.dev.yml` runs the whole ingest path on a laptop: NATS,
+ClickHouse with the schema applied, `flow-collector`, `flow-writer`, three
+synthetic exporters (`flowctl gen`, IPFIX, NetFlow v9 and v5, about 3,000
+flows/s together), Prometheus and Grafana.
+
+```
+docker compose -f docker-compose.dev.yml up -d --build
+```
+
+Grafana is at http://127.0.0.1:3000 with the **flowsvc ingest health**
+dashboard (anonymous viewer; admin password `flowsvc`). The collector
+listens on UDP 2055, 4739 and 6343 for real exporters too, though on Docker
+Desktop every LAN exporter arrives from the same NATed address, so use a
+Linux host for those. Every host port moves with an environment variable
+when another stack holds it: `FLOWSVC_NATS_PORT`, `FLOWSVC_CH_NATIVE_PORT`,
+`FLOWSVC_GRAFANA_PORT` and the rest at the top of each service.
+
+`make test` runs against the stack's ClickHouse as it is
+(`FLOWSVC_TEST_CLICKHOUSE_ADDR=127.0.0.1:$FLOWSVC_CH_NATIVE_PORT` if you
+moved it). `docker compose -f docker-compose.dev.yml down -v` removes the
+stack and its data.
 
 ## Running
 

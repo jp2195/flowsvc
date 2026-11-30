@@ -1,0 +1,138 @@
+# docker-compose.dev.yml is the whole ingest path on a laptop:
+#
+#   gen-* (synthetic exporters) -> flow-collector -> NATS JetStream (FLOWS)
+#     -> flow-writer -> ClickHouse (flows.raw)
+#
+# with Prometheus scraping both daemons and Grafana showing the Ingest
+# health dashboard. Bring it up with
+#
+#   docker compose -f docker-compose.dev.yml up -d --build
+#
+# and open http://127.0.0.1:3000. Every host port is on loopback except the
+# three flow ports, which real exporters on the LAN have to reach, and each
+# can be moved with the FLOWSVC_*_PORT variable next to it when another
+# stack already holds it. Containers reach each other by service name, so
+# moving a host port changes nothing inside the stack.
+#
+# The passwords in this file and in deploy/dev are for this stack only.
+services:
+  nats:
+    image: nats:2.15.3-alpine
+    # -m serves /healthz, which the healthcheck below uses.
+    command: ["-js", "-sd", "/data", "-m", "8222"]
+    ports:
+      - "127.0.0.1:${FLOWSVC_NATS_PORT:-4222}:4222"
+      - "127.0.0.1:${FLOWSVC_NATS_MONITOR_PORT:-8222}:8222"
+    volumes: [nats-data:/data]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8222/healthz?js-enabled-only=true"]
+      interval: 2s
+      retries: 30
+
+  # streams applies the FLOWS stream and the writer's consumer, then exits.
+  # It is safe to re-run, so every `up` runs it.
+  streams:
+    build: { context: ., dockerfile: Dockerfile.flowctl }
+    command: ["streams", "apply", "-nats", "nats://nats:4222", "-max-bytes", "1073741824", "-max-age", "1h"]
+    depends_on:
+      nats: { condition: service_healthy }
+
+  clickhouse:
+    # clickhouse/clickhouse-server:26.8.7.19-alpine, the same image CI tests
+    # against.
+    image: clickhouse/clickhouse-server:26.8.7.19-alpine@sha256:2bece7c646f08865eadc2000a60427e2964adf2b46908a6d476dfa7cc5408720
+    environment:
+      # flowsvc is the admin user: it applies the schema below, and `make
+      # test` can use it (it creates a database per test).
+      CLICKHOUSE_USER: flowsvc
+      CLICKHOUSE_PASSWORD: flowsvc
+      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"
+    # The entrypoint runs these once, on a fresh volume, in name order: the
+    # schema, the roles that need its tables, then this stack's users.
+    volumes:
+      - clickhouse-data:/var/lib/clickhouse
+      - ./deploy/clickhouse/schema.sql:/docker-entrypoint-initdb.d/1-schema.sql:ro
+      - ./deploy/clickhouse/roles.sql:/docker-entrypoint-initdb.d/2-roles.sql:ro
+      - ./deploy/dev/clickhouse-users.sql:/docker-entrypoint-initdb.d/3-users.sql:ro
+    ports:
+      - "127.0.0.1:${FLOWSVC_CH_HTTP_PORT:-8123}:8123"
+      - "127.0.0.1:${FLOWSVC_CH_NATIVE_PORT:-9000}:9000"
+    ulimits:
+      nofile: { soft: 262144, hard: 262144 }
+    # Healthy once the last init file has run, not merely once the server
+    # answers: the entrypoint's init runs against a temporary server that
+    # answers too.
+    healthcheck:
+      test: ["CMD-SHELL", "clickhouse-client -u flowsvc --password flowsvc -q \"SELECT count() FROM system.users WHERE name = 'flowsvc_writer'\" | grep -qx 1"]
+      interval: 2s
+      retries: 60
+
+  writer:
+    build: { context: ., dockerfile: Dockerfile.writer }
+    command: ["-config", "/etc/flowsvc/writer.yaml"]
+    volumes: ["./deploy/dev:/etc/flowsvc:ro"]
+    ports: ["127.0.0.1:${FLOWSVC_WRITER_METRICS_PORT:-9481}:9481"]
+    depends_on:
+      streams: { condition: service_completed_successfully }
+      clickhouse: { condition: service_healthy }
+    restart: on-failure
+
+  collector:
+    build: { context: ., dockerfile: Dockerfile.collector }
+    command: ["-config", "/etc/flowsvc/collector.yaml"]
+    volumes: ["./deploy/dev:/etc/flowsvc:ro"]
+    # Docker Desktop rewrites the source address of datagrams arriving on a
+    # published port, so on a Mac every LAN exporter looks like one host and
+    # their templates collide. Point real exporters at a Linux host, or use
+    # the gen-* services, which reach the collector over the compose network
+    # with their own addresses.
+    ports:
+      - "${FLOWSVC_NETFLOW_PORT:-2055}:2055/udp"
+      - "${FLOWSVC_IPFIX_PORT:-4739}:4739/udp"
+      - "${FLOWSVC_SFLOW_PORT:-6343}:6343/udp"
+      - "127.0.0.1:${FLOWSVC_COLLECTOR_METRICS_PORT:-9480}:9480"
+    depends_on:
+      streams: { condition: service_completed_successfully }
+    restart: on-failure
+
+  # Three synthetic exporters, one per protocol flowctl gen speaks, each its
+  # own container and so its own exporter address. Together about 3,000
+  # flows/s; stop them with `docker compose -f docker-compose.dev.yml stop
+  # gen-ipfix gen-nfv9 gen-nfv5`.
+  gen-ipfix:
+    build: { context: ., dockerfile: Dockerfile.flowctl }
+    command: ["gen", "-target", "collector:4739", "-protocol", "ipfix", "-rate", "1500", "-domains", "2", "-duration", "0", "-seed", "1"]
+    depends_on: [collector]
+    restart: on-failure
+  gen-nfv9:
+    build: { context: ., dockerfile: Dockerfile.flowctl }
+    command: ["gen", "-target", "collector:2055", "-protocol", "nfv9", "-rate", "1000", "-duration", "0", "-seed", "2"]
+    depends_on: [collector]
+    restart: on-failure
+  gen-nfv5:
+    build: { context: ., dockerfile: Dockerfile.flowctl }
+    command: ["gen", "-target", "collector:2055", "-protocol", "nfv5", "-rate", "500", "-sampling", "100", "-duration", "0", "-seed", "3"]
+    depends_on: [collector]
+    restart: on-failure
+
+  prometheus:
+    image: prom/prometheus:v3.16.0
+    command: ["--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.retention.time=2d"]
+    volumes: ["./deploy/dev/prometheus.yml:/etc/prometheus/prometheus.yml:ro"]
+    ports: ["127.0.0.1:${FLOWSVC_PROMETHEUS_PORT:-9090}:9090"]
+
+  grafana:
+    image: grafana/grafana:13.3.1
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: flowsvc
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+    volumes:
+      - ./deploy/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./deploy/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    ports: ["127.0.0.1:${FLOWSVC_GRAFANA_PORT:-3000}:3000"]
+    depends_on: [prometheus]
+
+volumes:
+  nats-data:
+  clickhouse-data:

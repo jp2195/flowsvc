@@ -1,0 +1,12 @@
+# Prometheus in docker-compose.dev.yml: both daemons, by compose service
+# name. A deployment scrapes the same two endpoints (metrics_listen).
+global:
+  scrape_interval: 5s
+
+scrape_configs:
+  - job_name: flow-collector
+    static_configs:
+      - targets: ["collector:9480"]
+  - job_name: flow-writer
+    static_configs:
+      - targets: ["writer:9481"]
