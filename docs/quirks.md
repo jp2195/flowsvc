@@ -59,3 +59,35 @@ The input and output of a compact flow sample pack a 2-bit format above a
 interfaces. GoFlow2 hands the raw 32-bit value through. `decode` emits an
 interface element only for format 0, so a discard reason is never reported
 as an ifIndex. Tested by `TestSFlow`.
+
+## NetFlow and IPFIX conventions the mapper relies on
+
+### ICMP type and code in the destination port
+
+NetFlow v5 has no ICMP fields, and many NetFlow v9 exporters send none:
+by long convention the destination port carries `type << 8 | code` for
+ICMP and ICMPv6 flows. `mapping` reads the ICMP elements when a record has
+them and falls back to the destination port otherwise, which it then
+clears, so an ICMP flow never shows a port.
+Tested in `TestMap` ("ICMP in the destination port").
+
+### Absent next hops are exported as zeros
+
+Exporters fill a next hop they do not know with 0.0.0.0 or ::. `mapping`
+treats an all-zero address as absent and leaves the field empty.
+
+### Uptime-relative times wrap every 49.7 days
+
+NetFlow v5 and v9 give flow times as milliseconds since the exporter
+booted, in a 32-bit counter that wraps after 49.7 days. `mapping`
+subtracts in 32 bits, so a flow that straddles the wrap still gets the
+right time. Tested in `TestMap` ("uptimes across the 32-bit wrap").
+
+### Where a sampling rate comes from
+
+A record's rate is resolved first match wins: the exporter's configured
+rate, a rate in the record itself (sFlow always has one), a rate learned
+from options records for the sampler or selector ID the record names, then
+one learned for the exporter and observation domain as a whole. With none,
+counts are left unscaled and the record is flagged `sampling_unknown`.
+Tested by `TestSamplingPrecedence`.
