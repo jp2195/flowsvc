@@ -105,6 +105,15 @@ table's column names (`prefix,site,role`; `exporter_ip,name,site,role`;
 whole of that source's data: what it no longer holds drops out. `list` shows
 every row that counts, the one flows use first for each key.
 
+`flowctl ref sync netbox -url https://netbox.example.com -token-file token`
+imports from NetBox's REST API as the source `netbox`: prefixes with the
+slug of their site (scope, in NetBox 4.2 and later) and role, devices by
+their primary addresses with name, site and role, and interfaces whose
+ifIndex is in an integer custom field (`-ifindex-field`, default `ifindex`).
+Run it on a schedule. A key NetBox holds twice (a prefix in two VRFs, an
+address primary on two devices) is skipped and reported, and a kind NetBox
+returns none of keeps what was imported before unless `-allow-empty`.
+
 Where Vantage writes to the same ClickHouse, apply
 `deploy/clickhouse/feeds/rib_vantage.sql` too: every 60 s it replaces
 `rib_routes` with one reference router's current Loc-RIB (the lowest
