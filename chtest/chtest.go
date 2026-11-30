@@ -37,6 +37,10 @@ func Options() ch.Options {
 		User:        env("FLOWSVC_TEST_CLICKHOUSE_USER", "flowsvc"),
 		Password:    env("FLOWSVC_TEST_CLICKHOUSE_PASSWORD", "flowsvc"),
 		DialTimeout: 2 * time.Second,
+		// A query under the race detector on a busy machine can take longer
+		// than ch-go's default read timeout; a test should fail on its
+		// assertions, not on that.
+		ReadTimeout: 30 * time.Second,
 	}
 }
 

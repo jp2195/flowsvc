@@ -1,0 +1,290 @@
+package writer
+
+import (
+	"context"
+	"errors"
+	"net/netip"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/ClickHouse/ch-go"
+	"github.com/jp2195/netkit/natsutil/natstest"
+	"github.com/nats-io/nats.go"
+	"github.com/nats-io/nats.go/jetstream"
+
+	"github.com/jp2195/flowsvc/chtest"
+	"github.com/jp2195/flowsvc/deploy/clickhouse"
+	flowv1 "github.com/jp2195/flowsvc/proto/flow/v1"
+	"github.com/jp2195/flowsvc/sink"
+)
+
+// Addresses and AS numbers come from the documentation ranges (RFC 5737,
+// RFC 3849, RFC 5398).
+
+func a16(s string) []byte {
+	a := netip.MustParseAddr(s).As16()
+	return a[:]
+}
+
+const t0 = uint64(1_796_040_000_000_000_000) // 2026-11-30 12:00:00 UTC
+
+func batch(exporter string, n int, first uint32) *flowv1.FlowBatch {
+	b := &flowv1.FlowBatch{ExporterIp: a16(exporter), ObservationDomainId: 5}
+	for i := range n {
+		b.Records = append(b.Records, &flowv1.FlowRecord{
+			FlowType: flowv1.FlowType_FLOW_TYPE_IPFIX, TimeReceivedNs: t0 + uint64(i),
+			TimeFlowStartNs: t0 - 10e9, TimeFlowEndNs: t0 - 1e9,
+			Bytes: 1500, Packets: 1, SamplingRate: 1000,
+			SrcAddr: a16("::ffff:198.51.100.7"), DstAddr: a16("2001:db8::9"),
+			SrcPort: first + uint32(i), DstPort: 443, Proto: 6, TcpFlags: 0x1b, IpTos: 0x28,
+			InIf: 10, OutIf: 20, SrcAs: 64496, DstAs: 64511,
+			NextHop: a16("::ffff:192.0.2.254"), SrcVlan: 100, DstVlan: 200, Etype: 0x86dd,
+			FlowDirection: 1, ForwardingStatus: 0x40, ParseFlags: []string{"sampling_unknown"},
+		})
+	}
+	return b
+}
+
+type env struct {
+	nc   *nats.Conn
+	js   jetstream.JetStream
+	cons jetstream.Consumer
+	pub  *sink.Publisher
+	ch   *ch.Client
+	db   string
+}
+
+func setup(t *testing.T) *env {
+	t.Helper()
+	c, db := chtest.Require(t)
+	for _, s := range clickhouse.Schema(db) {
+		chtest.Exec(t, c, s)
+	}
+	nc, js := natstest.RunJSConn(t)
+	ctx := context.Background()
+	if err := sink.Ensure(ctx, js, sink.StreamOpts{}, sink.ConsumerOpts{AckWait: 30 * time.Second}); err != nil {
+		t.Fatal(err)
+	}
+	cons, err := js.Consumer(ctx, sink.StreamName, sink.WriterConsumer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pub, err := sink.NewPublisher(nc, sink.Config{CollectorID: "edge-1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &env{nc: nc, js: js, cons: cons, pub: pub, ch: c, db: db}
+}
+
+func (e *env) publish(t *testing.T, bs ...*flowv1.FlowBatch) {
+	t.Helper()
+	for _, b := range bs {
+		if err := e.pub.Publish(b); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := e.pub.Flush(ctx); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// start runs w until the test ends, and returns a func that stops it and
+// waits for Run to return.
+func start(t *testing.T, w *Writer) (stop func()) {
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- w.Run(ctx) }()
+	var once atomic.Bool
+	stop = func() {
+		if once.Swap(true) {
+			return
+		}
+		cancel()
+		select {
+		case err := <-done:
+			if err != nil && !errors.Is(err, context.Canceled) {
+				t.Errorf("Run: %v", err)
+			}
+		case <-time.After(10 * time.Second):
+			t.Error("Run did not return after cancel")
+		}
+	}
+	t.Cleanup(stop)
+	return stop
+}
+
+func waitFor(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(15 * time.Second)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s", what)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+func count(t *testing.T, e *env, where string) int {
+	t.Helper()
+	n, _ := strconv.Atoi(chtest.Strings(t, e.ch, "SELECT toString(count()) FROM "+e.db+".raw "+where)[0])
+	return n
+}
+
+func consumerIdle(t *testing.T, e *env) bool {
+	info, err := e.cons.Info(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return info.NumPending == 0 && info.NumAckPending == 0
+}
+
+// TestEndToEnd: batches from two exporters go from the stream to flows.raw,
+// every column intact, and every message is acked.
+func TestEndToEnd(t *testing.T) {
+	e := setup(t)
+	w := New(e.cons, e.ch, Config{Database: e.db, MaxWait: 100 * time.Millisecond})
+	e.publish(t, batch("192.0.2.1", 3, 1000), batch("2001:db8::1", 2, 2000), batch("192.0.2.1", 4, 3000))
+	start(t, w)
+	waitFor(t, "9 rows committed", func() bool { return w.Stats().Rows == 9 })
+	waitFor(t, "the consumer to have nothing pending", func() bool { return consumerIdle(t, e) })
+
+	if n := count(t, e, ""); n != 9 {
+		t.Errorf("raw has %d rows, want 9", n)
+	}
+	if n := count(t, e, "WHERE exporter_ip = toIPv6('2001:db8::1')"); n != 2 {
+		t.Errorf("raw has %d rows from the IPv6 exporter, want 2", n)
+	}
+	got := chtest.Strings(t, e.ch, `SELECT concat_ws('|',
+		toString(ts), toString(flow_start), toString(flow_end), collector_id, toString(exporter_ip),
+		toString(observation_domain_id), toString(flow_type), toString(bytes), toString(packets),
+		toString(sampling_rate), toString(src_addr), toString(dst_addr), toString(src_port),
+		toString(dst_port), toString(proto), toString(tcp_flags), toString(ip_tos), toString(in_if),
+		toString(out_if), toString(src_as), toString(dst_as), toString(next_hop), toString(bgp_next_hop),
+		toString(src_vlan), toString(dst_vlan), toString(etype), toString(flow_direction),
+		toString(forwarding_status), arrayStringConcat(parse_flags, ','))
+		FROM `+e.db+".raw WHERE src_port = 2001")
+	want := "2026-11-30 12:00:00.000000001|2026-11-30 11:59:50.000000000|2026-11-30 11:59:59.000000000|" +
+		"edge-1|2001:db8::1|5|ipfix|1500|1|1000|::ffff:198.51.100.7|2001:db8::9|2001|443|6|27|40|10|20|" +
+		"64496|64511|::ffff:192.0.2.254|::|100|200|34525|1|64|sampling_unknown"
+	if len(got) != 1 || got[0] != want {
+		t.Errorf("row:\n got %q\nwant %q", got, want)
+	}
+	if s := w.Stats(); s.Batches != 3 || s.InsertErrors != 0 || s.Malformed != 0 {
+		t.Errorf("stats = %+v", s)
+	}
+}
+
+// TestMaxRowsFlushesAndShutdownNaks: a block that reaches MaxRows is
+// inserted without waiting for MaxWait, and on shutdown the messages of a
+// block not yet inserted are nak'd for immediate redelivery, not lost.
+func TestMaxRowsFlushesAndShutdownNaks(t *testing.T) {
+	e := setup(t)
+	w := New(e.cons, e.ch, Config{Database: e.db, MaxRows: 10, MaxWait: time.Hour})
+	e.publish(t, batch("192.0.2.1", 5, 0), batch("192.0.2.1", 5, 100), batch("192.0.2.1", 5, 200))
+	stop := start(t, w)
+	waitFor(t, "the first 10 rows", func() bool { return w.Stats().Rows == 10 })
+	waitFor(t, "the third batch to be held", func() bool {
+		info, _ := e.cons.Info(context.Background())
+		return info.NumPending == 0 && info.NumAckPending == 1
+	})
+	stop()
+	if n := count(t, e, ""); n != 10 {
+		t.Errorf("raw has %d rows, want the 10 of the full block only", n)
+	}
+	// The held batch was nak'd, so a second writer gets it at once; left
+	// unacked it would wait out the 30s AckWait.
+	w2 := New(e.cons, e.ch, Config{Database: e.db, MaxWait: 100 * time.Millisecond})
+	start(t, w2)
+	deadline := time.Now().Add(3 * time.Second)
+	for w2.Stats().Rows != 5 {
+		if time.Now().After(deadline) {
+			t.Fatalf("the held batch was not redelivered within 3s (AckWait is 30s): stats %+v", w2.Stats())
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if n := count(t, e, ""); n != 15 {
+		t.Errorf("raw has %d rows after redelivery, want 15", n)
+	}
+}
+
+// TestLostInsertAnswerIsStoredOnce: an insert that commits but whose answer
+// is lost is retried with the same token, and ClickHouse stores it once.
+func TestLostInsertAnswerIsStoredOnce(t *testing.T) {
+	e := setup(t)
+	w := New(e.cons, e.ch, Config{Database: e.db, MaxWait: 100 * time.Millisecond, RetryMin: 10 * time.Millisecond})
+	var lost atomic.Int32
+	w.lostAck = func() bool { return lost.Add(1) <= 2 } // the first two answers are lost
+	e.publish(t, batch("192.0.2.1", 7, 0))
+	start(t, w)
+	waitFor(t, "7 rows committed", func() bool { return w.Stats().Rows == 7 })
+	if s := w.Stats(); s.InsertErrors != 2 || s.Inserts != 1 {
+		t.Errorf("stats = %+v; want 2 failed attempts, then 1 insert", s)
+	}
+	if n := count(t, e, ""); n != 7 {
+		t.Errorf("raw has %d rows after three attempts at one block, want 7", n)
+	}
+}
+
+// TestMalformedBatchIsTerminated: a message that is not a FlowBatch is
+// terminated rather than redelivered forever, and the good ones around it
+// are written.
+func TestMalformedBatchIsTerminated(t *testing.T) {
+	e := setup(t)
+	w := New(e.cons, e.ch, Config{Database: e.db, MaxWait: 100 * time.Millisecond})
+	e.publish(t, batch("192.0.2.1", 2, 0))
+	if _, err := e.js.Publish(context.Background(), "flows.v1.edge-1.192_0_2_1", []byte{0xff, 0xff, 0xff}); err != nil {
+		t.Fatal(err)
+	}
+	e.publish(t, batch("192.0.2.1", 3, 100))
+	start(t, w)
+	waitFor(t, "5 rows and 1 malformed", func() bool { s := w.Stats(); return s.Rows == 5 && s.Malformed == 1 })
+	waitFor(t, "nothing pending", func() bool { return consumerIdle(t, e) })
+}
+
+func TestCheckSchema(t *testing.T) {
+	c, db := chtest.Require(t)
+	ctx := context.Background()
+	chtest.Exec(t, c, "CREATE DATABASE "+db)
+	if err := CheckSchema(ctx, c, db); err == nil {
+		t.Error("no schema_version table: no error")
+	}
+	for _, s := range clickhouse.Schema(db) {
+		chtest.Exec(t, c, s)
+	}
+	if err := CheckSchema(ctx, c, db); err != nil {
+		t.Errorf("current schema: %v", err)
+	}
+	chtest.Exec(t, c, "INSERT INTO "+db+".schema_version (version) VALUES ("+strconv.Itoa(clickhouse.ExpectedSchemaVersion+1)+")")
+	err := CheckSchema(ctx, c, db)
+	if !errors.Is(err, ErrSchemaVersion) || !strings.Contains(err.Error(), "is "+strconv.Itoa(clickhouse.ExpectedSchemaVersion+1)) {
+		t.Errorf("newer schema: %v, want ErrSchemaVersion naming the version", err)
+	}
+}
+
+func TestTokenNamesTheMessages(t *testing.T) {
+	w := &Writer{}
+	tok := func(seqs ...uint64) string { w.seqs = seqs; return w.token() }
+	if tok(1, 3, 5) == tok(1, 5) {
+		t.Error("blocks with the same first and last sequence but different messages share a token")
+	}
+	if tok(5, 1, 3) != tok(1, 3, 5) {
+		t.Error("the same messages in another order get another token")
+	}
+}
+
+// TestBlockAllocatesNothingWarm: adding rows to a block that has grown
+// allocates nothing.
+func TestBlockAllocatesNothingWarm(t *testing.T) {
+	b := newBlock()
+	fb := batch("192.0.2.1", 100, 0)
+	b.add(fb)
+	b.reset()
+	if n := testing.AllocsPerRun(50, func() { b.add(fb); b.reset() }); n != 0 {
+		t.Errorf("block.add allocates %v times per 100-row batch once warm, want 0", n)
+	}
+}
