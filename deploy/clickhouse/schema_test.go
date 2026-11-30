@@ -4,6 +4,8 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -52,6 +54,14 @@ func apply(t *testing.T, c *ch.Client, stmts []string) {
 	}
 }
 
+// deploy applies both files, as a deployment does: inserts need roles.sql
+// too, for the user the dictionaries read as.
+func deploy(t *testing.T, c *ch.Client, db string) {
+	t.Helper()
+	apply(t, c, Schema(db))
+	apply(t, c, Roles(db))
+}
+
 func TestSchemaAppliesTwice(t *testing.T) {
 	c, db := chtest.Require(t)
 	apply(t, c, Schema(db))
@@ -91,7 +101,7 @@ SELECT
 // raw, every column intact.
 func TestIngestReachesRaw(t *testing.T) {
 	c, db := chtest.Require(t)
-	apply(t, c, Schema(db))
+	deploy(t, c, db)
 	chtest.Exec(t, c, strings.Replace(insertRow, "%s", db, 1))
 
 	if n := chtest.Strings(t, c, "SELECT toString(count()) FROM "+db+".ingest"); n[0] != "0" {
@@ -118,7 +128,7 @@ func TestIngestReachesRaw(t *testing.T) {
 // lands in raw once; a different block with a different token lands too.
 func TestRetriedInsertIsStoredOnce(t *testing.T) {
 	c, db := chtest.Require(t)
-	apply(t, c, Schema(db))
+	deploy(t, c, db)
 	insert := func(token string) {
 		t.Helper()
 		err := c.Do(context.Background(), ch.Query{
@@ -206,5 +216,164 @@ func TestWriterRoleInsertsOnlyIntoIngest(t *testing.T) {
 	err = w.Do(ctx, ch.Query{Body: strings.Replace(strings.Replace(insertRow, "%s", db, 1), ".ingest", ".raw", 1)})
 	if !ch.IsErr(err, proto.ErrAccessDenied) {
 		t.Errorf("writer inserting into raw: %v, want ACCESS_DENIED", err)
+	}
+}
+
+// reload makes the dictionaries read their sources now rather than within
+// their lifetime.
+func reload(t *testing.T, c *ch.Client, db string) {
+	t.Helper()
+	for _, d := range []string{"prefixes_dict", "devices_dict", "interfaces_dict", "rib_dict"} {
+		chtest.Exec(t, c, "SYSTEM RELOAD DICTIONARY "+db+"."+d)
+	}
+}
+
+// enrichedRow inserts insertRow with the exporter's AS numbers replaced,
+// and returns the enriched columns of raw's newest row for that pair.
+func enrichedRow(t *testing.T, c *ch.Client, db string, srcAS, dstAS int) string {
+	t.Helper()
+	q := strings.Replace(insertRow, "%s", db, 1)
+	q = strings.Replace(q, "64496, 64511", strconv.Itoa(srcAS)+", "+strconv.Itoa(dstAS), 1)
+	chtest.Exec(t, c, "TRUNCATE TABLE "+db+".raw")
+	chtest.Exec(t, c, q)
+	got := chtest.Strings(t, c, "SELECT concat_ws('|', toString(src_as), toString(dst_as), toString(dst_as_path), "+
+		"toString(dst_communities), src_site, dst_site, src_role, dst_role, exporter_name, exporter_site) FROM "+db+".raw")
+	if len(got) != 1 {
+		t.Fatalf("raw has %d rows, want 1", len(got))
+	}
+	return got[0]
+}
+
+// TestEnrichment: the insert view's AS precedence, and reference data
+// resolved by precedence: an operator's row over any import, only recorded
+// import generations, the newest of those.
+func TestEnrichment(t *testing.T) {
+	c, db := chtest.Require(t)
+	deploy(t, c, db)
+
+	// Nothing known yet: the exporter's AS numbers stand, an absent one
+	// stays 0, and every name is empty.
+	reload(t, c, db)
+	if got, want := enrichedRow(t, c, db, 0, 64511), "0|64511|[]|[]||||||"; got != want {
+		t.Errorf("with no reference data: %s, want %s", got, want)
+	}
+
+	for _, s := range []string{
+		// The RIB: the source 198.51.100.7 and destination 2001:db8::9.
+		"INSERT INTO %s.rib_routes VALUES ('198.51.100.0/24', 64501, [64500, 64501], []), " +
+			"('2001:db8::/32', 64502, [64500, 64502], [4259840100])",
+		// An import, recorded as generation 5, and its later run, generation
+		// 9, which never finished: invisible.
+		"INSERT INTO %s.ref_prefixes (prefix, site, role, source, generation) VALUES " +
+			"('198.51.100.0/24', 'imported-site', 'imported-role', 'csv', 5), ('2001:db8::/32', 'branch', 'users', 'csv', 5), " +
+			"('2001:db8::/32', 'WRONG', 'WRONG', 'csv', 9)",
+		"INSERT INTO %s.ref_imports (ref, source, generation, rows) VALUES ('prefixes', 'csv', 5, 2)",
+		// An operator's row for the first prefix, over the import's.
+		"INSERT INTO %s.ref_prefixes (prefix, site, role, source, generation) VALUES ('198.51.100.0/24', 'dc1', 'servers', 'manual', 0)",
+		// Rows no dictionary could parse: skipped, not fatal.
+		"INSERT INTO %s.ref_prefixes (prefix, site, role, source, generation) VALUES ('not-a-prefix', 'x', 'x', 'manual', 0), " +
+			"('10.0.0.0/33', 'x', 'x', 'manual', 0), ('2001:db8::/129', 'x', 'x', 'manual', 0)",
+		"INSERT INTO %s.ref_devices (exporter_ip, name, site, role, source, generation) VALUES (toIPv6('192.0.2.1'), 'edge-1', 'dc1', 'edge', 'manual', 0)",
+	} {
+		chtest.Exec(t, c, strings.ReplaceAll(s, "%s", db))
+	}
+	reload(t, c, db)
+
+	// The exporter sent no AS: both come from the RIB.
+	want := "64501|64502|[64500,64502]|[4259840100]|dc1|branch|servers|users|edge-1|dc1"
+	if got := enrichedRow(t, c, db, 0, 0); got != want {
+		t.Errorf("enriched: %s\nwant      %s", got, want)
+	}
+	// The exporter sent both: its numbers win, the path is still the RIB's.
+	want = "64496|64511|[64500,64502]|[4259840100]|dc1|branch|servers|users|edge-1|dc1"
+	if got := enrichedRow(t, c, db, 64496, 64511); got != want {
+		t.Errorf("exporter's AS: %s\nwant          %s", got, want)
+	}
+
+	// Deleting the operator's row brings the import's back.
+	chtest.Exec(t, c, "INSERT INTO "+db+".ref_prefixes (prefix, site, role, source, generation, deleted) "+
+		"VALUES ('198.51.100.0/24', '', '', 'manual', 0, 1)")
+	reload(t, c, db)
+	if got := enrichedRow(t, c, db, 0, 0); !strings.Contains(got, "|imported-site|branch|imported-role|users|") {
+		t.Errorf("after deleting the override: %s", got)
+	}
+
+	// A newer recorded generation replaces the import wholesale: the prefix
+	// it no longer reports drops out.
+	chtest.Exec(t, c, "INSERT INTO "+db+".ref_prefixes (prefix, site, role, source, generation) VALUES ('2001:db8::/32', 'branch-2', 'users', 'csv', 12)")
+	chtest.Exec(t, c, "INSERT INTO "+db+".ref_imports (ref, source, generation, rows) VALUES ('prefixes', 'csv', 12, 1)")
+	reload(t, c, db)
+	if got := enrichedRow(t, c, db, 0, 0); !strings.Contains(got, "|[4259840100]||branch-2||users|") {
+		t.Errorf("after generation 12: %s", got)
+	}
+}
+
+// shape describes every object in db as the server sees it: each table's,
+// view's and dictionary's CREATE with the database name taken out, and
+// every column with its position and type.
+func shape(t *testing.T, c *ch.Client, db string) []string {
+	t.Helper()
+	norm := func(s string) string { return strings.ReplaceAll(s, db+".", "DB.") }
+	var out []string
+	for _, s := range chtest.Strings(t, c, "SELECT concat(name, ' ', create_table_query) FROM system.tables WHERE database = '"+db+"' ORDER BY name") {
+		out = append(out, norm(s))
+	}
+	out = append(out, chtest.Strings(t, c, "SELECT concat(table, ' ', toString(position), ' ', name, ' ', type) FROM system.columns "+
+		"WHERE database = '"+db+"' ORDER BY table, position")...)
+	return out
+}
+
+// TestMigrationMatchesFresh: a version 1 database moved forward by every
+// migration has exactly the shape a fresh schema.sql builds, keeps its rows,
+// and running the migrations again changes nothing.
+func TestMigrationMatchesFresh(t *testing.T) {
+	c, fresh := chtest.Require(t)
+	deploy(t, c, fresh)
+
+	_, old := chtest.Require(t)
+	v1, err := os.ReadFile("testdata/schema-v1.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	apply(t, c, Statements(inDatabase(string(v1), old)))
+	chtest.Exec(t, c, strings.Replace(insertRow, "%s", old, 1))
+	migrations, err := filepath.Glob("migrations/*.sql")
+	if err != nil || len(migrations) == 0 {
+		t.Fatalf("no migrations: %v", err)
+	}
+	for range 2 {
+		for _, m := range migrations {
+			b, err := os.ReadFile(m)
+			if err != nil {
+				t.Fatal(err)
+			}
+			apply(t, c, Statements(inDatabase(string(b), old)))
+		}
+		apply(t, c, Roles(old))
+	}
+
+	got, want := shape(t, c, old), shape(t, c, fresh)
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		for i := range max(len(got), len(want)) {
+			var g, w string
+			if i < len(got) {
+				g = got[i]
+			}
+			if i < len(want) {
+				w = want[i]
+			}
+			if g != w {
+				t.Errorf("first difference:\nmigrated: %s\nfresh:    %s", g, w)
+				break
+			}
+		}
+	}
+	if v := chtest.Strings(t, c, "SELECT toString(groupArray(version)) FROM (SELECT version FROM "+old+".schema_version ORDER BY version)"); v[0] != "[1,2]" {
+		t.Errorf("versions after migrating twice: %s, want [1,2]", v[0])
+	}
+	reload(t, c, old)
+	chtest.Exec(t, c, strings.Replace(insertRow, "%s", old, 1))
+	if n := chtest.Strings(t, c, "SELECT toString(count()) FROM "+old+".raw"); n[0] != "2" {
+		t.Errorf("raw has %s rows after migrating and inserting again, want 2", n[0])
 	}
 }

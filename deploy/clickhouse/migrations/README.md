@@ -12,4 +12,10 @@ SELECT N WHERE (SELECT max(version) FROM flows.schema_version) < N;
 so applying it twice, or to a database the current `schema.sql` created,
 changes nothing.
 
-There are none yet: `schema.sql` is version 1.
+Stop flow-writer while a migration runs, and apply `roles.sql` again after
+it: a migration may recreate `ingest_mv`, and grant what the new objects
+need.
+
+| File | Version | What |
+|---|---|---|
+| `001-enrichment.sql` | 1 to 2 | enriched columns, reference data, dictionaries |

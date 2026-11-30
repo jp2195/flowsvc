@@ -92,6 +92,10 @@ type Stats struct {
 // shape this binary writes.
 var ErrSchemaVersion = errors.New("writer: schema version mismatch")
 
+// ErrDictionaries is returned by CheckSchema when a dictionary every insert
+// needs cannot be read.
+var ErrDictionaries = errors.New("writer: dictionaries unavailable")
+
 // CheckSchema refuses a database whose schema_version is not
 // clickhouse.ExpectedSchemaVersion, so a writer never inserts into columns
 // it does not expect.
@@ -111,6 +115,20 @@ func CheckSchema(ctx context.Context, c *ch.Client, db string) error {
 		}
 		return fmt.Errorf("%w: %s.schema_version is %s, this writer needs %d",
 			ErrSchemaVersion, db, got, clickhouse.ExpectedSchemaVersion)
+	}
+	// Every insert looks up the three dictionaries ingest_mv uses. One that
+	// cannot load (roles.sql not applied, so neither its user nor the
+	// writer's grant exists) would fail every insert; better to say so now.
+	var ok proto.ColUInt8
+	err = c.Do(ctx, ch.Query{
+		Body: "SELECT toUInt8(1) AS ok WHERE " +
+			"dictGetOrDefault('" + db + ".rib_dict', 'origin_as', toIPv6('::'), toUInt32(0)) >= 0 AND " +
+			"length(dictGetOrDefault('" + db + ".prefixes_dict', 'site', toIPv6('::'), '')) >= 0 AND " +
+			"length(dictGetOrDefault('" + db + ".devices_dict', 'name', tuple(toIPv6('::')), '')) >= 0",
+		Result: proto.Results{{Name: "ok", Data: &ok}},
+	})
+	if err != nil {
+		return fmt.Errorf("%w: the dictionaries ingest_mv uses do not load (is roles.sql applied?): %w", ErrDictionaries, err)
 	}
 	return nil
 }
