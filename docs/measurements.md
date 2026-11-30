@@ -1,0 +1,89 @@
+# Measurements
+
+The ingest path's performance targets, how they are measured, and every
+run so far.
+
+## Targets
+
+On a Linux host with 8 vCPUs, for 30 minutes:
+
+- the collector takes 100,000 flows/s;
+- the kernel drops under 0.1% of datagrams;
+- the writer is never more than 5 s behind;
+- no flow is dropped, and every flow reaches ClickHouse.
+
+## Method
+
+`scripts/loadtest.sh` (`make loadtest`) brings up the dev compose stack
+with `deploy/load/compose.load.yml` on top: the collector held to 8 CPUs
+with 8 sockets per port, and eight `flowctl gen` containers, each its own
+exporter address, sending 12,500 flows/s apiece (IPFIX and NetFlow v9
+alternately, two observation domains each, 25 flows per datagram). After
+a warm-up it measures for `DURATION`, reads every figure from Prometheus,
+prints the table below and exits non-zero if a target is missed.
+
+```
+sysctl -w net.core.rmem_max=33554432
+RATE=100000 DURATION=30m scripts/loadtest.sh
+```
+
+## Runs
+
+### The gate: 8 vCPU Linux, 30 minutes
+
+Not run yet.
+
+### Dry run: Docker Desktop, 2026-11-30
+
+Not the gate. Docker Desktop's Linux VM (kernel 7.0.14-linuxkit,
+14 vCPUs and 47 GiB shared with other workloads on the same machine),
+`rmem_max` 4 MiB rather than 32, the collector held to 8 CPUs, every
+other service on the same VM.
+
+`scripts/loadtest.sh`, 3 minutes at the target:
+
+| Measure | Value | Target | Result |
+|---|---|---|---|
+| Flows/s taken in | 99996 | >= 99% of 100000 | pass |
+| Kernel drops (%) | 0.0000 | < 0.1 | pass |
+| Flows dropped | 0 | 0 | pass |
+| Flows written to ClickHouse (ratio) | 1.0004 | >= 0.999 | pass |
+| Max writer lag (s) | 0.00 | < 5 | pass |
+| Publish ack p99 (ms) | 17 | | |
+| Collector CPU (cores) | 0.31 | | |
+| Writer CPU (cores) | 0.08 | | |
+| Collector peak RSS (MiB) | 106 | | |
+
+The ratio is over 1 because rows written in the window include flows
+taken in just before it.
+
+Stepping the same setup up, about two minutes a step, sampled every
+30 s (collector CPU from `docker stats`):
+
+| Load | Datagrams/s | Kernel drops | Flows dropped | Writer lag | Collector CPU |
+|---|---|---|---|---|---|
+| 100k flows/s, 5 min | 4,100 | 0 | 0 | 0 s | 0.3-0.4 cores |
+| 200k flows/s | 8,000 | 0 | 0 | 0 s | 0.4-0.5 |
+| 400k flows/s | 16,000 | 0 | 0 | 0 s | 0.8-0.9 |
+| 400k flows/s, 5 per datagram | 80,000 | 0 | 2,920/s in one 30 s sample | 0 s | 1.1 |
+| 800k flows/s | 31,000 | 3.5% | 0 | 8 s and rising | 1.4 |
+
+Where it gave way, and why, as far as these runs show:
+
+- **Flows dropped at 400k flows/s in small datagrams.** JetStream's ack
+  p99 rose to 617 ms for one sample, while ClickHouse on the same VM was
+  using 1.9 cores; the 256 batches `max_pending` allows were all awaiting
+  acks, and the collector dropped batches rather than slow its sockets, as
+  designed. At the target rate 256 batches cover a stall of about 2.5 s.
+- **Kernel drops at 800k flows/s** came with the collector using 1.4 of
+  its 8 CPUs, so the collector as a whole was not CPU-bound. The likely
+  cause, not yet confirmed, is uneven spreading: `SO_REUSEPORT` hashes each
+  exporter to one socket, so with eight exporters on eight sockets some
+  sockets carry two or three, each read by one goroutine, behind a 4 MiB
+  buffer. The collector does not yet count datagrams per socket, which is
+  what would confirm it.
+- **Writer lag at 800k flows/s**: one writer replica against a ClickHouse
+  sharing the VM, at 2.9 cores. Writers scale by adding replicas.
+
+None of this is near the target; the gate run on a dedicated 8 vCPU host
+with `rmem_max` raised is what counts.

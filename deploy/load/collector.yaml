@@ -1,0 +1,10 @@
+# flow-collector for scripts/loadtest.sh: the two ports the load
+# generators use, eight sockets each to match the eight vCPUs of the
+# target host. Everything else is the default, the 32 MiB receive buffer
+# included: raise net.core.rmem_max on the host so it is granted.
+collector_id: load-c1
+nats_url: nats://nats:4222
+listeners:
+  - {addr: ":2055", sockets: 8}
+  - {addr: ":4739", sockets: 8}
+metrics_listen: 0.0.0.0:9480
