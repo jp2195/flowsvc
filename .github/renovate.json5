@@ -1,7 +1,7 @@
 // Dependency updates, weekly, for Go modules, GitHub Actions and the
-// Dockerfile base images. Same policy as Vantage: a version is proposed only
-// after 7 days, security fixes skip the wait, minor/patch updates are
-// grouped, and nothing merges on its own.
+// container images in the Dockerfiles and the dev compose stack. Same policy
+// as Vantage: a version is proposed only after 7 days, security fixes skip
+// the wait, minor/patch updates are grouped, and nothing merges on its own.
 {
   $schema: 'https://docs.renovatebot.com/renovate-schema.json',
   extends: [
@@ -33,7 +33,7 @@
       groupName: 'GitHub Actions (minor and patch)',
     },
     {
-      matchManagers: ['dockerfile'],
+      matchManagers: ['dockerfile', 'docker-compose'],
       matchUpdateTypes: ['minor', 'patch', 'digest', 'pinDigest'],
       groupName: 'container images (minor and patch)',
     },

@@ -1,0 +1,13 @@
+# The dev stack's Prometheus. In a deployment, point url at whatever
+# scrapes flow-collector and flow-writer; the dashboards find it by uid.
+apiVersion: 1
+datasources:
+  - name: Prometheus
+    uid: flowsvc-prometheus
+    type: prometheus
+    access: proxy
+    url: http://prometheus:9090
+    isDefault: true
+    jsonData:
+      httpMethod: POST
+      timeInterval: 5s

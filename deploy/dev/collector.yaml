@@ -1,0 +1,14 @@
+# flow-collector in docker-compose.dev.yml. The listeners, batch sizes and
+# expiries are the defaults; see README.md for every key.
+collector_id: dev-c1
+nats_url: nats://nats:4222
+# Two sockets per port, not one per vCPU: plenty for the synthetic exporters.
+listeners:
+  - {addr: ":2055", sockets: 2}
+  - {addr: ":4739", sockets: 2}
+  - {addr: ":6343", sockets: 2}
+# Docker Desktop's VM caps net.core.rmem_max at a few MiB; asking for the
+# 32 MiB default there only logs a warning.
+recv_buffer: 4194304
+# No exporters allowlist: Docker assigns the gen-* containers' addresses.
+metrics_listen: 0.0.0.0:9480

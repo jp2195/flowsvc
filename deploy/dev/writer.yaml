@@ -1,0 +1,5 @@
+# flow-writer in docker-compose.dev.yml. The flowsvc_writer user is created
+# by deploy/dev/clickhouse-users.sql with this stack-only password.
+nats_url: nats://nats:4222
+clickhouse_dsn: clickhouse://flowsvc_writer:flowsvc_writer@clickhouse:9000/flows
+metrics_listen: 0.0.0.0:9481
