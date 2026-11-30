@@ -270,12 +270,24 @@ func TestEnrichment(t *testing.T) {
 		"INSERT INTO %s.ref_imports (ref, source, generation, rows) VALUES ('prefixes', 'csv', 5, 2)",
 		// An operator's row for the first prefix, over the import's.
 		"INSERT INTO %s.ref_prefixes (prefix, site, role, source, generation) VALUES ('198.51.100.0/24', 'dc1', 'servers', 'manual', 0)",
-		// Rows no dictionary could parse: skipped, not fatal.
-		"INSERT INTO %s.ref_prefixes (prefix, site, role, source, generation) VALUES ('not-a-prefix', 'x', 'x', 'manual', 0), " +
-			"('10.0.0.0/33', 'x', 'x', 'manual', 0), ('2001:db8::/129', 'x', 'x', 'manual', 0)",
 		"INSERT INTO %s.ref_devices (exporter_ip, name, site, role, source, generation) VALUES (toIPv6('192.0.2.1'), 'edge-1', 'dc1', 'edge', 'manual', 0)",
 	} {
 		chtest.Exec(t, c, strings.ReplaceAll(s, "%s", db))
+	}
+	// Prefixes no dictionary could parse are refused at insert, in both
+	// tables a dictionary reads them from: one would fail the dictionary's
+	// load, and every flow insert with it.
+	for _, table := range []string{"ref_prefixes", "rib_routes"} {
+		for _, bad := range []string{"not-a-prefix", "10.0.0.0/33", "2001:db8::/129", "10.0.0.0/", "1.2.3/8", "192.0.2.0/24/1"} {
+			cols := "(prefix, site, role, source, generation) VALUES ('" + bad + "', 'x', 'x', 'manual', 0)"
+			if table == "rib_routes" {
+				cols = "(prefix) VALUES ('" + bad + "')"
+			}
+			err := c.Do(context.Background(), ch.Query{Body: "INSERT INTO " + db + "." + table + " " + cols})
+			if err == nil || !strings.Contains(err.Error(), "prefix_valid") {
+				t.Errorf("%s accepted %q: %v", table, bad, err)
+			}
+		}
 	}
 	reload(t, c, db)
 
@@ -368,12 +380,79 @@ func TestMigrationMatchesFresh(t *testing.T) {
 			}
 		}
 	}
-	if v := chtest.Strings(t, c, "SELECT toString(groupArray(version)) FROM (SELECT version FROM "+old+".schema_version ORDER BY version)"); v[0] != "[1,2]" {
-		t.Errorf("versions after migrating twice: %s, want [1,2]", v[0])
+	versions := "[1"
+	for v := 2; v <= ExpectedSchemaVersion; v++ {
+		versions += "," + strconv.Itoa(v)
+	}
+	versions += "]"
+	if v := chtest.Strings(t, c, "SELECT toString(groupArray(version)) FROM (SELECT version FROM "+old+".schema_version ORDER BY version)"); v[0] != versions {
+		t.Errorf("versions after migrating twice: %s, want %s", v[0], versions)
 	}
 	reload(t, c, old)
 	chtest.Exec(t, c, strings.Replace(insertRow, "%s", old, 1))
 	if n := chtest.Strings(t, c, "SELECT toString(count()) FROM "+old+".raw"); n[0] != "2" {
 		t.Errorf("raw has %s rows after migrating and inserting again, want 2", n[0])
+	}
+}
+
+// TestRIBFeed: feeds/rib_vantage.sql takes the reference router's current
+// Loc-RIB from Vantage's table, and when Vantage goes away rib_routes keeps
+// the last RIB and inserts carry on.
+func TestRIBFeed(t *testing.T) {
+	c, db := chtest.Require(t)
+	_, vdb := chtest.Require(t)
+	deploy(t, c, db)
+	chtest.Exec(t, c, "CREATE DATABASE "+vdb)
+	read := func(f string) string {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.ReplaceAll(inDatabase(string(b), db), "vantage.", vdb+".")
+	}
+	apply(t, c, Statements(read("testdata/vantage-route-unicast-current.sql")))
+	const a, b = "toIPv6('192.0.2.1')", "toIPv6('192.0.2.200')"
+	for _, row := range []string{
+		// Router A, the lowest address, current session 2.
+		"'c1', " + a + ", 'loc_rib', 2, 5, '198.51.100.0/24', 0, [64500, 64501], [1]",
+		"'c1', " + a + ", 'loc_rib', 2, 3, '198.51.100.0/24', 0, [65000], []", // an older version
+		"'c1', " + a + ", 'loc_rib', 2, 6, '2001:db8::/32', 0, [64500, 64502], []",
+		"'c1', " + a + ", 'loc_rib', 2, 7, '10.0.0.0/8', 0, [], []", // originated locally
+		"'c1', " + a + ", 'loc_rib', 2, 8, '203.0.113.0/24', 0, [64500, 64503], []",
+		"'c1', " + a + ", 'loc_rib', 2, 9, '203.0.113.0/24', 1, [], []", // then withdrawn
+		"'c1', " + a + ", 'loc_rib', 2, 10, 'not-a-prefix', 0, [64500], []",
+		// Router A's previous session, and its Adj-RIB-In: neither counts.
+		"'c1', " + a + ", 'loc_rib', 1, 1, '192.0.2.0/24', 0, [64999], []",
+		"'c1', " + a + ", 'in_pre', 2, 11, '100.64.0.0/10', 0, [64998], []",
+		// Router B, not the reference.
+		"'c1', " + b + ", 'loc_rib', 4, 1, '172.16.0.0/12', 0, [64997], []",
+	} {
+		chtest.Exec(t, c, "INSERT INTO "+vdb+".route_unicast_current (collector_id, router_ip, rib, session_id, seq, prefix, is_withdraw, as_path, communities) VALUES ("+row+")")
+	}
+	apply(t, c, Statements(read("feeds/rib_vantage.sql")))
+	refresh := func() {
+		chtest.Exec(t, c, "SYSTEM REFRESH VIEW "+db+".rib_feed")
+		chtest.Exec(t, c, "SYSTEM WAIT VIEW "+db+".rib_feed")
+	}
+	refresh()
+	want := "10.0.0.0/8 0 [] []|198.51.100.0/24 64501 [64500,64501] [1]|2001:db8::/32 64502 [64500,64502] []"
+	rib := func() string {
+		return strings.Join(chtest.Strings(t, c, "SELECT concat_ws(' ', prefix, toString(origin_as), toString(as_path), toString(communities)) FROM "+db+".rib_routes ORDER BY prefix"), "|")
+	}
+	if got := rib(); got != want {
+		t.Errorf("rib_routes:\n%s\nwant\n%s", got, want)
+	}
+
+	// Vantage goes away: the refresh fails, the RIB stays, and enrichment
+	// still uses it.
+	chtest.Exec(t, c, "DROP TABLE "+vdb+".route_unicast_current")
+	_ = c.Do(context.Background(), ch.Query{Body: "SYSTEM REFRESH VIEW " + db + ".rib_feed"})
+	_ = c.Do(context.Background(), ch.Query{Body: "SYSTEM WAIT VIEW " + db + ".rib_feed"})
+	if got := rib(); got != want {
+		t.Errorf("rib_routes after Vantage went away:\n%s\nwant it kept", got)
+	}
+	reload(t, c, db)
+	if got := enrichedRow(t, c, db, 0, 0); !strings.HasPrefix(got, "64501|64502|[64500,64502]|") {
+		t.Errorf("enrichment after Vantage went away: %s", got)
 	}
 }
