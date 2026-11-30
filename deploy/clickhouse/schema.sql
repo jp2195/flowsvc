@@ -83,6 +83,16 @@ ENGINE = Null;
 -- The 14 days is a default. A deployment that wants another retention sets
 -- it once with ALTER TABLE flows.raw MODIFY TTL; this file never changes an
 -- existing table.
+--
+-- non_replicated_deduplication_window makes a retried insert safe. The
+-- writer retries a failed block whole, with the same
+-- insert_deduplication_token, and sets
+-- deduplicate_blocks_in_dependent_materialized_views; ClickHouse then stores
+-- the block in raw once. Without the window a non-replicated MergeTree
+-- keeps no insert history and stores it twice, and without the setting the
+-- view does not deduplicate at all (both measured against 26.8). 1000
+-- blocks is about a quarter of an hour of inserts at one a second. A
+-- ReplicatedMergeTree deduplicates by default.
 CREATE TABLE IF NOT EXISTS flows.raw
 (
     ts                     DateTime64(9) CODEC(DoubleDelta, ZSTD(1)),
@@ -120,7 +130,8 @@ CREATE TABLE IF NOT EXISTS flows.raw
 ENGINE = MergeTree
 PARTITION BY toDate(ts)
 ORDER BY (toStartOfMinute(ts), exporter_ip, in_if, out_if)
-TTL toDateTime(ts) + INTERVAL 14 DAY;
+TTL toDateTime(ts) + INTERVAL 14 DAY
+SETTINGS non_replicated_deduplication_window = 1000;
 
 -- ingest_mv copies each block inserted into ingest to raw. Enrichment
 -- (AS from the RIB, sites and roles from NetBox) will be computed here.

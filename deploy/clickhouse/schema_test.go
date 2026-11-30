@@ -114,6 +114,32 @@ func TestIngestReachesRaw(t *testing.T) {
 	}
 }
 
+// TestRetriedInsertIsStoredOnce: the writer's retry of a block, same token,
+// lands in raw once; a different block with a different token lands too.
+func TestRetriedInsertIsStoredOnce(t *testing.T) {
+	c, db := chtest.Require(t)
+	apply(t, c, Schema(db))
+	insert := func(token string) {
+		t.Helper()
+		err := c.Do(context.Background(), ch.Query{
+			Body: strings.Replace(insertRow, "%s", db, 1),
+			Settings: []ch.Setting{
+				ch.SettingInt("deduplicate_blocks_in_dependent_materialized_views", 1),
+				{Key: "insert_deduplication_token", Value: token},
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	insert("1-10")
+	insert("1-10") // the retry
+	insert("11-20")
+	if n := chtest.Strings(t, c, "SELECT toString(count()) FROM "+db+".raw"); n[0] != "2" {
+		t.Errorf("raw has %s rows after a block, its retry and another block; want 2", n[0])
+	}
+}
+
 // TestRawKeysAndTTL: raw is partitioned, sorted and expired on ts, the
 // collector's clock.
 func TestRawKeysAndTTL(t *testing.T) {
