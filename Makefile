@@ -11,20 +11,27 @@ help: ## Show this help
 check: ## Go gate: build every package, vet, gofmt, unit tests (RACE=1 for the race detector)
 	@./scripts/go-check.sh
 
-# buf and protoc-gen-go are pinned to the versions CI installs, matching
-# Vantage. Install them with:
+# buf and the two Go plugins are pinned to the versions CI installs. Install
+# them with:
 #   go install github.com/bufbuild/buf/cmd/buf@v1.73.0
 #   go install google.golang.org/protobuf/cmd/protoc-gen-go@v1.36.12
+#   go install github.com/planetscale/vtprotobuf/cmd/protoc-gen-go-vtproto@v0.6.0
 GOBIN := $(shell go env GOPATH)/bin
 
-generate: ## Regenerate protobuf code from proto/ (pinned buf/protoc-gen-go)
+generate: ## Regenerate protobuf code from proto/ (pinned buf and plugins)
 	@if [ -z "$$(find proto -name '*.proto' -print -quit)" ]; then \
 	  echo "no .proto files under proto/ yet; nothing to generate"; \
 	else \
 	  PATH="$(GOBIN):$$PATH" $(GOBIN)/buf lint && PATH="$(GOBIN):$$PATH" $(GOBIN)/buf generate; \
 	fi
 
-test: ## Full Go gate, as CI runs it: race detector
+# make check skips the database tests when no ClickHouse answers; make test
+# requires one, as CI does. Point it at the dev stack or any server whose
+# user can create databases and users.
+FLOWSVC_TEST_CLICKHOUSE_ADDR ?= 127.0.0.1:9000
+
+test: ## Full Go gate, as CI runs it: race detector and a live ClickHouse
+	FLOWSVC_REQUIRE_CLICKHOUSE=1 FLOWSVC_TEST_CLICKHOUSE_ADDR=$(FLOWSVC_TEST_CLICKHOUSE_ADDR) \
 	go test ./... -race -count=1
 
 VERSION  ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
