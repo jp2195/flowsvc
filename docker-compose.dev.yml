@@ -48,12 +48,17 @@ services:
       CLICKHOUSE_PASSWORD: flowsvc
       CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"
     # The entrypoint runs these once, on a fresh volume, in name order: the
-    # schema, the roles that need its tables, then this stack's users.
+    # schema, the roles that need its tables, this stack's users, then the
+    # tiered storage policy for rollup_1h.
     volumes:
       - clickhouse-data:/var/lib/clickhouse
       - ./deploy/clickhouse/schema.sql:/docker-entrypoint-initdb.d/1-schema.sql:ro
       - ./deploy/clickhouse/roles.sql:/docker-entrypoint-initdb.d/2-roles.sql:ro
       - ./deploy/dev/clickhouse-users.sql:/docker-entrypoint-initdb.d/3-users.sql:ro
+      - ./deploy/clickhouse/storage/tiered.sql:/docker-entrypoint-initdb.d/4-tiered.sql:ro
+      # A local directory as the cold volume tiered.sql moves old hourly
+      # rollups to, where a deployment would use S3.
+      - ./deploy/dev/clickhouse-storage.xml:/etc/clickhouse-server/config.d/flowsvc-storage.xml:ro
     ports:
       - "127.0.0.1:${FLOWSVC_CH_HTTP_PORT:-8123}:8123"
       - "127.0.0.1:${FLOWSVC_CH_NATIVE_PORT:-9000}:9000"

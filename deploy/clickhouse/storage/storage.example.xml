@@ -1,0 +1,33 @@
+<!--
+  An example of the storage policy storage/tiered.sql needs: the default
+  local disk as the hot volume and an S3 bucket as the cold one. Put it in
+  the server's config.d/, with your bucket's endpoint, and give the server
+  credentials for it (here, from its environment or instance role). See
+  ClickHouse's documentation on S3 disks for the rest: a cache in front of
+  the bucket is worth having for queries that reach cold data.
+-->
+<clickhouse>
+  <storage_configuration>
+    <disks>
+      <cold_s3>
+        <type>s3</type>
+        <endpoint>https://example-bucket.s3.us-east-1.amazonaws.com/flowsvc/cold/</endpoint>
+        <use_environment_credentials>true</use_environment_credentials>
+      </cold_s3>
+    </disks>
+    <policies>
+      <flowsvc_tiered>
+        <volumes>
+          <!-- Named default, not hot: a table moving to this policy from the
+               default one must find that policy's volume, by name. -->
+          <default>
+            <disk>default</disk>
+          </default>
+          <cold>
+            <disk>cold_s3</disk>
+          </cold>
+        </volumes>
+      </flowsvc_tiered>
+    </policies>
+  </storage_configuration>
+</clickhouse>

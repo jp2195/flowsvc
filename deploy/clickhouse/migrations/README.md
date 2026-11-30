@@ -20,3 +20,4 @@ need.
 |---|---|---|
 | `001-enrichment.sql` | 1 to 2 | enriched columns, reference data, dictionaries |
 | `002-prefix-constraints.sql` | 2 to 3 | ref_prefixes and rib_routes refuse malformed prefixes |
+| `003-rollups.sql` | 3 to 4 | rollup_1m and rollup_1h |

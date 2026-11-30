@@ -148,6 +148,13 @@ func TestRetriedInsertIsStoredOnce(t *testing.T) {
 	if n := chtest.Strings(t, c, "SELECT toString(count()) FROM "+db+".raw"); n[0] != "2" {
 		t.Errorf("raw has %s rows after a block, its retry and another block; want 2", n[0])
 	}
+	// The rollups count the two blocks, not the retry.
+	for _, r := range []string{"rollup_1m", "rollup_1h"} {
+		got := chtest.Strings(t, c, "SELECT concat_ws(' ', toString(sum(flows)), toString(sum(bytes)), toString(sum(packets))) FROM "+db+"."+r)
+		if got[0] != "2 9000000 6000" {
+			t.Errorf("%s holds %s (flows bytes packets), want 2 9000000 6000", r, got[0])
+		}
+	}
 }
 
 // TestRawKeysAndTTL: raw is partitioned, sorted and expired on ts, the
@@ -454,5 +461,35 @@ func TestRIBFeed(t *testing.T) {
 	reload(t, c, db)
 	if got := enrichedRow(t, c, db, 0, 0); !strings.HasPrefix(got, "64501|64502|[64500,64502]|") {
 		t.Errorf("enrichment after Vantage went away: %s", got)
+	}
+}
+
+// TestTieredStorage: storage/tiered.sql puts rollup_1h on flowsvc_tiered and
+// moves what is over 30 days old to its cold volume. It needs that policy on
+// the server (deploy/dev/clickhouse-storage.xml); CI installs it and sets
+// FLOWSVC_REQUIRE_TIERED, so there it cannot be skipped.
+func TestTieredStorage(t *testing.T) {
+	c, db := chtest.Require(t)
+	if n := chtest.Strings(t, c, "SELECT toString(count()) FROM system.storage_policies WHERE policy_name = 'flowsvc_tiered'"); n[0] == "0" {
+		if os.Getenv("FLOWSVC_REQUIRE_TIERED") != "" {
+			t.Fatal("FLOWSVC_REQUIRE_TIERED is set and the server has no flowsvc_tiered storage policy")
+		}
+		t.Skip("the server has no flowsvc_tiered storage policy (deploy/dev/clickhouse-storage.xml)")
+	}
+	deploy(t, c, db)
+	b, err := os.ReadFile("storage/tiered.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	apply(t, c, Statements(inDatabase(string(b), db)))
+	if p := chtest.Strings(t, c, "SELECT storage_policy FROM system.tables WHERE database = '"+db+"' AND name = 'rollup_1h'"); p[0] != "flowsvc_tiered" {
+		t.Fatalf("rollup_1h's storage policy: %s", p[0])
+	}
+	chtest.Exec(t, c, "INSERT INTO "+db+".rollup_1h (ts, bytes) VALUES (toStartOfHour(now()) - INTERVAL 40 DAY, 1), (toStartOfHour(now()), 2)")
+	chtest.Exec(t, c, "ALTER TABLE "+db+".rollup_1h MATERIALIZE TTL SETTINGS mutations_sync = 2")
+	got := chtest.Strings(t, c, "SELECT concat(toString(sum(rows)), ' ', disk_name) FROM system.parts WHERE database = '"+db+
+		"' AND table = 'rollup_1h' AND active GROUP BY disk_name ORDER BY disk_name")
+	if strings.Join(got, "|") != "1 cold_local|1 default" {
+		t.Errorf("rows by disk: %v, want the 40-day-old one on cold_local and the new one on default", got)
 	}
 }

@@ -1,0 +1,29 @@
+<!--
+  The dev stack's tiered storage: the default disk is hot, and a second
+  local directory stands in for the S3 bucket a deployment would use as
+  cold (see deploy/clickhouse/storage/storage.example.xml). The policy's
+  name and volume names are the ones storage/tiered.sql expects.
+-->
+<clickhouse>
+  <storage_configuration>
+    <disks>
+      <cold_local>
+        <path>/var/lib/clickhouse/cold/</path>
+      </cold_local>
+    </disks>
+    <policies>
+      <flowsvc_tiered>
+        <volumes>
+          <!-- Named default, not hot: a table moving to this policy from the
+               default one must find that policy's volume, by name. -->
+          <default>
+            <disk>default</disk>
+          </default>
+          <cold>
+            <disk>cold_local</disk>
+          </cold>
+        </volumes>
+      </flowsvc_tiered>
+    </policies>
+  </storage_configuration>
+</clickhouse>

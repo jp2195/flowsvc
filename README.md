@@ -75,6 +75,15 @@ clickhouse-client --multiquery < deploy/clickhouse/schema.sql
 clickhouse-client --multiquery < deploy/clickhouse/roles.sql
 ```
 
+Where the server has a cold volume (an S3 bucket, say), apply
+`deploy/clickhouse/storage/tiered.sql` as well: hourly rollups older than 30
+days move there. It needs the storage policy `flowsvc_tiered`;
+`deploy/clickhouse/storage/storage.example.xml` is one to start from.
+
+Flows are kept 14 days in `raw`, 90 days by the minute in `rollup_1m` and two
+years by the hour in `rollup_1h`; `ALTER TABLE ... MODIFY TTL` changes any of
+them.
+
 `roles.sql` is not optional: it creates `flowsvc_dict`, the password-less,
 localhost-only, read-only user the dictionaries read as, and grants the
 writer's role what `ingest_mv` needs. To upgrade an existing database, stop
