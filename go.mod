@@ -5,11 +5,14 @@ go 1.27.0
 toolchain go1.27.4
 
 require (
-	github.com/ClickHouse/ch-go v0.76.0
+	github.com/ClickHouse/ch-go v0.75.0
 	github.com/jp2195/netkit v0.1.0
 	github.com/nats-io/nats.go v1.54.0
+	github.com/netsampler/goflow2/v2 v2.2.7
 	github.com/planetscale/vtprotobuf v0.6.0
 	github.com/prometheus/client_golang v1.25.0
+	golang.org/x/net v0.62.0
+	golang.org/x/sys v0.50.0
 	google.golang.org/protobuf v1.36.12
 	gopkg.in/yaml.v3 v3.0.1
 )
@@ -49,7 +52,6 @@ require (
 	golang.org/x/crypto v0.59.0 // indirect
 	golang.org/x/mod v0.37.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
-	golang.org/x/sys v0.50.0 // indirect
 	golang.org/x/time v0.16.0 // indirect
 	golang.org/x/tools v0.47.0 // indirect
 )
