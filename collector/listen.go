@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"os"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -141,6 +142,12 @@ type ReadConfig struct {
 	// BufSize is each datagram's buffer. Default 65535, the largest a UDP
 	// datagram can be, so nothing an exporter sends is cut short.
 	BufSize int
+	// Tick, if set with OnTick, makes Run call OnTick at least this often,
+	// from its own goroutine, whether or not datagrams arrive: the reader
+	// otherwise blocks until one does, and a quiet socket would never flush
+	// what it holds.
+	Tick   time.Duration
+	OnTick func(now time.Time)
 }
 
 // batchReader is ipv4.PacketConn or ipv6.PacketConn; their Message types
@@ -175,11 +182,27 @@ func (s *Socket) Run(ctx context.Context, rc ReadConfig, handle func(Datagram)) 
 	stop := context.AfterFunc(ctx, func() { s.conn.Close() })
 	defer stop()
 	defer s.conn.Close()
+	ticking := rc.Tick > 0 && rc.OnTick != nil
+	lastTick := time.Now()
+	tick := func(now time.Time) {
+		if ticking && now.Sub(lastTick) >= rc.Tick {
+			lastTick = now
+			rc.OnTick(now)
+		}
+	}
 	for {
+		if ticking {
+			// The deadline wakes the read when nothing arrives.
+			_ = s.conn.SetReadDeadline(lastTick.Add(rc.Tick))
+		}
 		n, err := br.ReadBatch(msgs, 0)
 		if err != nil {
 			if ctx.Err() != nil || errors.Is(err, net.ErrClosed) {
 				return nil
+			}
+			if errors.Is(err, os.ErrDeadlineExceeded) {
+				tick(time.Now())
+				continue
 			}
 			s.readErrors.Add(1)
 			continue
@@ -204,5 +227,7 @@ func (s *Socket) Run(ctx context.Context, rc ReadConfig, handle func(Datagram)) 
 			s.bytes.Add(uint64(m.N))
 			handle(Datagram{Data: m.Buffers[0][:m.N], Src: src, Received: now})
 		}
+		// A busy socket never reaches its deadline; it ticks here.
+		tick(now)
 	}
 }
