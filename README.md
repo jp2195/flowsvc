@@ -88,6 +88,13 @@ Flows are enriched at insert time from reference data flowsvc keeps itself
 importer, and from the RIB in `rib_routes`. With none of it, flows keep the
 exporter's AS numbers and empty names.
 
+Where Vantage writes to the same ClickHouse, apply
+`deploy/clickhouse/feeds/rib_vantage.sql` too: every 60 s it replaces
+`rib_routes` with one reference router's current Loc-RIB (the lowest
+address, unless you name one in the file), so flows the exporter sent
+without AS numbers get them from routing. If Vantage goes away, the last RIB
+stays.
+
 `flow-writer -config writer.yaml`, where every key is optional:
 
 ```yaml

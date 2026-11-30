@@ -34,7 +34,7 @@ CREATE DATABASE IF NOT EXISTS flows;
 
 -- schema_version lets flow-writer refuse to start against a shape it does
 -- not expect, rather than insert into the wrong columns quietly. This file
--- is version 2; it must equal clickhouse.ExpectedSchemaVersion, and
+-- is version 3; it must equal clickhouse.ExpectedSchemaVersion, and
 -- TestSchemaVersionMatches fails if either moves alone.
 CREATE TABLE IF NOT EXISTS flows.schema_version
 (
@@ -44,7 +44,7 @@ CREATE TABLE IF NOT EXISTS flows.schema_version
 ENGINE = MergeTree ORDER BY version;
 
 INSERT INTO flows.schema_version (version)
-SELECT 2 WHERE (SELECT count() FROM flows.schema_version) = 0;
+SELECT 3 WHERE (SELECT count() FROM flows.schema_version) = 0;
 
 -- ingest is the one table flow-writer writes. Its columns are flow.v1's, one
 -- for one, plus the batch fields every record of a batch shares.
@@ -179,7 +179,11 @@ CREATE TABLE IF NOT EXISTS flows.ref_prefixes
     source      LowCardinality(String),
     generation  UInt64,
     updated_at  DateTime64(3) DEFAULT now64(3),
-    deleted     UInt8 DEFAULT 0
+    deleted     UInt8 DEFAULT 0,
+    -- address/length, the length within the family's: an insert holding
+    -- any other prefix is refused whole (see prefixes_current).
+    CONSTRAINT prefix_valid CHECK ifNull(length(splitByChar('/', prefix)) = 2 AND toIPv6OrNull(splitByChar('/', prefix)[1]) IS NOT NULL
+        AND toUInt8OrNull(splitByChar('/', prefix)[2]) <= if(position(prefix, ':') > 0, 128, 32), 0)
 )
 ENGINE = ReplacingMergeTree(updated_at, deleted)
 ORDER BY (source, generation, prefix);
@@ -227,9 +231,9 @@ ENGINE = MergeTree
 ORDER BY (ref, source, generation);
 
 -- A prefix the dictionary cannot parse would fail its whole load, and with
--- it every insert, so prefixes_current passes only well-formed ones:
--- address/length, the length within the family's. What enters ref_prefixes
--- is validated before it gets there; this is the second line.
+-- it every insert (measured), so prefixes_current passes only well-formed
+-- ones: address/length, the length within the family's. ref_prefixes'
+-- constraint refuses any other at insert; this is the second line.
 CREATE VIEW IF NOT EXISTS flows.prefixes_current AS
 SELECT prefix, argMin(site, rank) AS site, argMin(role, rank) AS role
 FROM
@@ -270,13 +274,17 @@ GROUP BY exporter_ip, if_index;
 -- rib_routes is the RIB the dictionary reads: one reference router's
 -- Loc-RIB, one row per prefix. Nothing in this file fills it;
 -- feeds/rib_vantage.sql does, where Vantage runs on the same ClickHouse.
--- Empty, every AS comes from the exporter or is 0.
+-- Empty, every AS comes from the exporter or is 0. rib_dict reads it
+-- directly, so its constraint is the only guard against a prefix that would
+-- fail the dictionary's load, and every insert with it.
 CREATE TABLE IF NOT EXISTS flows.rib_routes
 (
     prefix      String,
     origin_as   UInt32,
     as_path     Array(UInt32),
-    communities Array(UInt32)
+    communities Array(UInt32),
+    CONSTRAINT prefix_valid CHECK ifNull(length(splitByChar('/', prefix)) = 2 AND toIPv6OrNull(splitByChar('/', prefix)[1]) IS NOT NULL
+        AND toUInt8OrNull(splitByChar('/', prefix)[2]) <= if(position(prefix, ':') > 0, 128, 32), 0)
 )
 ENGINE = MergeTree
 ORDER BY prefix;
