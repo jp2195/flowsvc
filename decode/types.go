@@ -112,6 +112,9 @@ type Packet struct {
 	// TemplatesMissing counts data sets skipped because their template has
 	// not arrived yet from this exporter and observation domain.
 	TemplatesMissing int
+	// TemplatesRejected counts templates in this datagram that were not
+	// stored because they exceeded a TemplateLimits bound.
+	TemplatesRejected int
 	// SamplesSkipped counts sFlow counter and drop samples, which carry no
 	// flows.
 	SamplesSkipped int

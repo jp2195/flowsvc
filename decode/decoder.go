@@ -16,6 +16,10 @@ import (
 // NetFlow v9, IPFIX or sFlow v5.
 var ErrUnknownVersion = errors.New("decode: unknown export protocol version")
 
+// ErrDecoderPanic wraps a panic recovered from GoFlow2. One malformed
+// datagram must cost that datagram, never the process.
+var ErrDecoderPanic = errors.New("decode: decoder panicked")
+
 // Error is a datagram that could not be decoded. Protocol says which decoder
 // rejected it (ProtocolUnknown with ErrUnknownVersion when none would take
 // it), and is the label the collector counts decode errors by.
@@ -55,10 +59,18 @@ func NewDecoder(t *Templates) *Decoder {
 // A data set whose template has not arrived is skipped and counted in
 // Packet.TemplatesMissing; that is not an error. An error means the datagram
 // as a whole was rejected, and returns no records.
-func (d *Decoder) Decode(exporter netip.Addr, data []byte) (*Packet, error) {
+func (d *Decoder) Decode(exporter netip.Addr, data []byte) (p *Packet, err error) {
 	d.pkt = Packet{Records: d.pkt.Records[:0], Options: d.pkt.Options[:0]}
 	d.fields = d.fields[:0]
 	d.scratch = d.scratch[:0]
+	d.view.rejected = 0
+
+	proto := ProtocolUnknown
+	defer func() {
+		if r := recover(); r != nil {
+			p, err = d.fail(proto, fmt.Errorf("%w: %v", ErrDecoderPanic, r))
+		}
+	}()
 
 	// GoFlow2 reads from a *bytes.Buffer. Copying the datagram into one the
 	// Decoder owns costs a memmove and no allocation once it has grown, and
@@ -68,12 +80,22 @@ func (d *Decoder) Decode(exporter netip.Addr, data []byte) (*Packet, error) {
 
 	switch {
 	case len(data) >= 4 && binary.BigEndian.Uint32(data) == 5:
+		proto = ProtocolSFlowV5
+		if err := checkSFlow(data); err != nil {
+			return d.fail(proto, err)
+		}
 		return d.decodeSFlow()
 	case len(data) >= 2 && binary.BigEndian.Uint16(data) == 5:
+		proto = ProtocolNetFlowV5
 		return d.decodeNetFlowV5()
-	case len(data) >= 2 && (binary.BigEndian.Uint16(data) == 9 || binary.BigEndian.Uint16(data) == 10):
+	case len(data) >= 2 && binary.BigEndian.Uint16(data) == 9:
+		proto = ProtocolNetFlowV9
 		d.view.exporter = exporter
-		return d.decodeNetFlow(binary.BigEndian.Uint16(data))
+		return d.decodeNetFlow(9)
+	case len(data) >= 2 && binary.BigEndian.Uint16(data) == 10:
+		proto = ProtocolIPFIX
+		d.view.exporter = exporter
+		return d.decodeNetFlow(10)
 	}
 	return nil, &Error{Protocol: ProtocolUnknown, Err: ErrUnknownVersion}
 }
@@ -101,6 +123,7 @@ func (d *Decoder) decodeNetFlow(version uint16) (*Packet, error) {
 		return d.fail(proto, err)
 	}
 	d.pkt.Protocol = proto
+	d.pkt.TemplatesRejected = d.view.rejected
 	var sets []any
 	if version == 9 {
 		d.pkt.ObservationDomain = d.v9.SourceId
@@ -200,6 +223,61 @@ func (d *Decoder) decodeNetFlowV5() (*Packet, error) {
 }
 
 // sFlow v5.
+
+// maxSFlowRecords is the most flow records one sFlow sample may claim, the
+// same limit GoFlow2 applies to every sample type except expanded flow
+// samples.
+const maxSFlowRecords = 1000
+
+// checkSFlow walks the datagram's sample headers the way GoFlow2 will, and
+// rejects an expanded flow sample (format 3) claiming more flow records than
+// maxSFlowRecords or than its own length could hold. GoFlow2 v2.2.7 sizes
+// that sample's record slice from the claimed count without a bound, so a
+// single datagram claiming 2^32-1 records would ask for about 100 GB.
+// GoFlow2's main branch caps it since v2.2.7; this check can go once a
+// release includes that.
+func checkSFlow(b []byte) error {
+	// version, agent address type, agent address, sub-agent ID, sequence,
+	// uptime, sample count.
+	if len(b) < 8 {
+		return nil // too short for GoFlow2 too; it reports the error
+	}
+	off := 8
+	switch binary.BigEndian.Uint32(b[4:8]) {
+	case 1:
+		off += 4
+	case 2:
+		off += 16
+	default:
+		return nil
+	}
+	off += 12
+	if len(b) < off+4 {
+		return nil
+	}
+	n := binary.BigEndian.Uint32(b[off:])
+	off += 4
+	for i := uint32(0); i < n && len(b)-off >= 8; i++ {
+		format := binary.BigEndian.Uint32(b[off:])
+		length := int(binary.BigEndian.Uint32(b[off+4:]))
+		off += 8
+		if length > len(b)-off {
+			return nil // GoFlow2 stops at a sample that overruns the datagram
+		}
+		body := b[off : off+length]
+		off += length
+		// Expanded flow sample: sequence, source type, source index, rate,
+		// pool, drops, input format, input, output format, output, then the
+		// record count at byte 40. Each record is at least an 8-byte header.
+		if format == 3 && len(body) >= 44 {
+			count := binary.BigEndian.Uint32(body[40:44])
+			if count > maxSFlowRecords || int(count) > (len(body)-44)/8 {
+				return fmt.Errorf("expanded flow sample %d claims %d flow records in %d bytes", i, count, len(body))
+			}
+		}
+	}
+	return nil
+}
 
 // sFlow interface format, the top two bits of a compact sample's input and
 // output: 0 is an ifIndex, 1 a discard reason, 2 a count of interfaces.

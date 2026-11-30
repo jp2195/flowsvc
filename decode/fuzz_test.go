@@ -23,6 +23,7 @@ func seedDatagrams() [][]byte {
 			sflowFlowSample(512, 10, 20, sflowRawHeader(sflowHeaderEthernet, 1518, hdr),
 				sflowExtSwitch(100, 200), sflowExtGateway(ip4("203.0.113.254"), 64496, 0, 0, 64511)),
 			sflowCounterSample()),
+		sflowDatagram(ip4("192.0.2.9"), 0, expandedSampleClaiming(1, sflowExtSwitch(1, 2))),
 	}
 }
 

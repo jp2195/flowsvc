@@ -21,6 +21,19 @@ GoFlow2 accepts only the standard formats (enterprise 0) and returns an
 error for any other, which fails the whole datagram rather than skipping
 that sample. Such a datagram is counted as an sFlow decode error.
 
+### An sFlow expanded flow sample's record count is not bounded
+
+GoFlow2 caps the record count it will allocate for at 1000 for every sFlow
+sample type except expanded flow samples (format 3), where it sizes the
+slice from whatever count the datagram claims. One datagram claiming
+2^32-1 records asks for about 100 GB. `decode` walks the sample headers
+first and rejects the datagram if an expanded flow sample claims more than
+1000 records or more than its own length could hold.
+Tested by `TestSFlowExpandedRecordCountIsBounded`.
+
+GoFlow2's main branch applies the same 1000-record cap to expanded flow
+samples since v2.2.7. Once a release includes it, `checkSFlow` can go.
+
 ### Only the first AS-path segment of an sFlow extended gateway record is read
 
 The extended gateway record can carry several AS-path segments. GoFlow2
