@@ -8,6 +8,7 @@ require (
 	github.com/ClickHouse/ch-go v0.76.0
 	github.com/jp2195/netkit v0.1.0
 	github.com/nats-io/nats.go v1.54.0
+	github.com/netsampler/goflow2/v2 v2.2.7
 	github.com/planetscale/vtprotobuf v0.6.0
 	google.golang.org/protobuf v1.36.12
 )
