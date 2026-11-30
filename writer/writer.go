@@ -257,10 +257,21 @@ func (w *Writer) flush(ctx context.Context) error {
 				Body:  "INSERT INTO " + w.cfg.Database + ".ingest " + w.blk.input.Columns() + " VALUES",
 				Input: w.blk.input,
 				// The token is what makes a retry safe (see the package
-				// doc). The other two are ClickHouse 26.8's defaults, set
-				// explicitly so a server profile cannot switch them off:
-				// the second carries the token through ingest_mv to raw.
+				// doc). insert_deduplicate and
+				// deduplicate_blocks_in_dependent_materialized_views are
+				// ClickHouse 26.8's defaults, set explicitly so a server
+				// profile cannot switch them off; the second carries the
+				// token through ingest_mv to raw.
+				//
+				// async_insert is not the default: 26.2 turned it on. An
+				// async insert is buffered on the server, is deduplicated
+				// under async_insert_deduplicate (off by default) instead
+				// of the token, and returns before its rows are written
+				// if a profile sets wait_for_async_insert = 0 -- and the
+				// writer acks on return. The writer batches already, so
+				// the server's buffer would add only latency.
 				Settings: []ch.Setting{
+					ch.SettingInt("async_insert", 0),
 					{Key: "insert_deduplication_token", Value: token},
 					ch.SettingInt("insert_deduplicate", 1),
 					ch.SettingInt("deduplicate_blocks_in_dependent_materialized_views", 1),

@@ -230,6 +230,24 @@ func TestLostInsertAnswerIsStoredOnce(t *testing.T) {
 	}
 }
 
+// TestInsertsAreSynchronous: ClickHouse 26.2 and later make inserts
+// asynchronous by default. The writer's must not be (see flush), and the
+// server's own query log is the record of how it actually ran them.
+func TestInsertsAreSynchronous(t *testing.T) {
+	e := setup(t)
+	w := New(e.cons, e.ch, Config{Database: e.db, MaxWait: 100 * time.Millisecond})
+	e.publish(t, batch("192.0.2.1", 3, 0))
+	start(t, w)
+	waitFor(t, "3 rows", func() bool { return w.Stats().Rows == 3 })
+	chtest.Exec(t, e.ch, "SYSTEM FLUSH LOGS")
+	got := chtest.Strings(t, e.ch, `SELECT concat(Settings['async_insert'], '|', Settings['insert_deduplication_token'] != '' ? 'token' : 'none')
+		FROM system.query_log
+		WHERE type = 'QueryFinish' AND query_kind = 'Insert' AND has(tables, '`+e.db+`.ingest')`)
+	if len(got) != 1 || got[0] != "0|token" {
+		t.Errorf("the writer's inserts as ClickHouse logged them: %q, want one with async_insert 0 and a token", got)
+	}
+}
+
 // TestMalformedBatchIsTerminated: a message that is not a FlowBatch is
 // terminated rather than redelivered forever, and the good ones around it
 // are written.
