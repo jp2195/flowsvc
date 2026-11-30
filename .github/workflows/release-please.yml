@@ -1,0 +1,23 @@
+# Release Please reads Conventional Commits on main and keeps one release
+# pull request open. Merging it tags vX.Y.Z. The workflow that builds and
+# publishes images, the chart and the CLI from that tag arrives with the
+# first component worth releasing, modelled on Vantage's.
+name: release-please
+
+on:
+  push:
+    branches: [main]
+
+permissions: {}
+
+jobs:
+  release-please:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
+        with:
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json

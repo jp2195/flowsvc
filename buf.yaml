@@ -1,0 +1,8 @@
+version: v2
+modules:
+  - path: proto
+lint:
+  use: [STANDARD]
+# flow.v1 is additive-only: CI runs buf breaking against the base branch.
+breaking:
+  use: [WIRE_JSON]

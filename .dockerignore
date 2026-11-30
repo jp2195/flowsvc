@@ -1,0 +1,8 @@
+# Not part of any image build context.
+.git
+bin
+.idea/
+.worktrees/
+.claude/
+**/nats-tls
+.tls/
