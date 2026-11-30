@@ -24,7 +24,13 @@ generate: ## Regenerate protobuf code from proto/ (pinned buf/protoc-gen-go)
 	  PATH="$(GOBIN):$$PATH" $(GOBIN)/buf lint && PATH="$(GOBIN):$$PATH" $(GOBIN)/buf generate; \
 	fi
 
-test: ## Full Go gate, as CI runs it: race detector
+# make check skips the database tests when no ClickHouse answers; make test
+# requires one, as CI does. Point it at the dev stack or any server whose
+# user can create databases and users.
+FLOWSVC_TEST_CLICKHOUSE_ADDR ?= 127.0.0.1:9000
+
+test: ## Full Go gate, as CI runs it: race detector and a live ClickHouse
+	FLOWSVC_REQUIRE_CLICKHOUSE=1 FLOWSVC_TEST_CLICKHOUSE_ADDR=$(FLOWSVC_TEST_CLICKHOUSE_ADDR) \
 	go test ./... -race -count=1
 
 VERSION  ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)

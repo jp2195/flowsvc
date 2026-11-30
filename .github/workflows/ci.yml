@@ -27,6 +27,26 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: read
+    # A live ClickHouse for the schema tests (chtest.Require) and, later,
+    # the writer's. The image is pinned by digest, the same one Vantage's CI
+    # runs. Access management is on so the role tests can create users. The
+    # health check is a real query, because service containers start
+    # alongside the job and may not answer yet when the first step runs.
+    services:
+      clickhouse:
+        # clickhouse/clickhouse-server:26.8.7.19-alpine (multi-platform index)
+        image: clickhouse/clickhouse-server@sha256:2bece7c646f08865eadc2000a60427e2964adf2b46908a6d476dfa7cc5408720
+        ports:
+          - 9000:9000
+        env:
+          CLICKHOUSE_USER: flowsvc
+          CLICKHOUSE_PASSWORD: flowsvc
+          CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"
+        options: >-
+          --health-cmd "clickhouse-client --query 'SELECT 1'"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -62,7 +82,25 @@ jobs:
           go mod tidy
           git diff --exit-code -- go.mod go.sum
 
+      # The tests apply the schema statement by statement. This applies it
+      # the way an operator will, one clickhouse-client --multiquery run per
+      # file, which is a different path and the one that fails first if a
+      # statement is malformed for the client.
+      - name: apply the ClickHouse schema as an operator would
+        env:
+          CLICKHOUSE_CONTAINER: ${{ job.services.clickhouse.id }}
+        run: |
+          for f in deploy/clickhouse/schema.sql deploy/clickhouse/roles.sql; do
+            docker exec -i "$CLICKHOUSE_CONTAINER" clickhouse-client -u flowsvc --password flowsvc --multiquery < "$f"
+          done
+          docker exec "$CLICKHOUSE_CONTAINER" clickhouse-client -u flowsvc --password flowsvc \
+            --query "SELECT version FROM flows.schema_version"
+
+      # FLOWSVC_REQUIRE_CLICKHOUSE turns the database tests' skip into a
+      # failure: CI must never pass by skipping the tests that check the SQL.
       - name: go test -race
+        env:
+          FLOWSVC_REQUIRE_CLICKHOUSE: "1"
         run: go test -race -count=1 ./...
 
       - name: install pinned buf/protoc-gen-go
