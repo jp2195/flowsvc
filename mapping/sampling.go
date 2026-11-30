@@ -3,6 +3,7 @@ package mapping
 import (
 	"net/netip"
 	"sync"
+	"time"
 
 	"github.com/jp2195/flowsvc/decode"
 )
@@ -16,11 +17,24 @@ type samplerKey struct {
 	sampler  uint64
 }
 
-// MaxLearnedRates bounds the rates Sampling learns from options records.
-// Options records arrive over UDP like everything else, so a forged stream
-// of exporters and sampler IDs must not grow the store without limit. A
-// rate beyond the bound is not learned; refreshing a known one always is.
-const MaxLearnedRates = 65536
+type learnedRate struct {
+	rate      uint32
+	refreshed time.Time
+}
+
+// SamplingLimits bounds the rates Sampling learns from options records.
+// Options records arrive over UDP, whose source anyone can forge, so the
+// store is bounded per exporter address, so one sender cannot take every
+// slot, and in total. A rate beyond a bound is not learned; refreshing a
+// known one always is, and Expire frees the slots of rates no longer sent.
+type SamplingLimits struct {
+	Total       int
+	PerExporter int
+}
+
+// DefaultSamplingLimits allow far more samplers per exporter than any real
+// device has.
+var DefaultSamplingLimits = SamplingLimits{Total: 65536, PerExporter: 256}
 
 // Sampling holds the sampling rates exporters announce in NetFlow v9 and
 // IPFIX options records, and per-exporter rates set in configuration. It is
@@ -34,26 +48,57 @@ const MaxLearnedRates = 65536
 //  3. a rate learned for the sampler or selector ID the record names
 //  4. a rate learned for the exporter and observation domain as a whole
 type Sampling struct {
-	overrides map[netip.Addr]uint32 // read-only after NewSampling
+	overrides map[netip.Addr]uint32 // read-only after construction
+	limits    SamplingLimits
+	now       func() time.Time
 
-	mu      sync.RWMutex
-	learned map[samplerKey]uint32
+	mu          sync.RWMutex
+	learned     map[samplerKey]learnedRate
+	perExporter map[netip.Addr]int
 }
 
-// NewSampling returns a store with these configured per-exporter rates. A
-// rate of 0 in overrides is ignored.
+// NewSampling returns a store with these configured per-exporter rates and
+// DefaultSamplingLimits. A rate of 0 in overrides is ignored.
 func NewSampling(overrides map[netip.Addr]uint32) *Sampling {
+	return NewSamplingWithLimits(overrides, DefaultSamplingLimits)
+}
+
+// NewSamplingWithLimits is NewSampling with explicit limits.
+func NewSamplingWithLimits(overrides map[netip.Addr]uint32, l SamplingLimits) *Sampling {
 	o := make(map[netip.Addr]uint32, len(overrides))
 	for a, r := range overrides {
 		if r > 0 {
 			o[a.Unmap()] = r
 		}
 	}
-	return &Sampling{overrides: o, learned: make(map[samplerKey]uint32)}
+	return &Sampling{
+		overrides: o, limits: l, now: time.Now,
+		learned:     make(map[samplerKey]learnedRate),
+		perExporter: make(map[netip.Addr]int),
+	}
+}
+
+// Expire forgets every learned rate not refreshed since cutoff and returns
+// how many it forgot. Exporters resend their options on a schedule, so the
+// caller picks cutoff from that schedule.
+func (s *Sampling) Expire(cutoff time.Time) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n := 0
+	for k, v := range s.learned {
+		if v.refreshed.Before(cutoff) {
+			delete(s.learned, k)
+			if s.perExporter[k.exporter]--; s.perExporter[k.exporter] <= 0 {
+				delete(s.perExporter, k.exporter)
+			}
+			n++
+		}
+	}
+	return n
 }
 
 // Learn records the rates in a datagram's options records. It returns how
-// many rates it could not store because of MaxLearnedRates.
+// many rates it could not store because of the limits.
 func (s *Sampling) Learn(exporter netip.Addr, domain uint32, opts []decode.OptionsRecord) (dropped int) {
 	exporter = exporter.Unmap()
 	for i := range opts {
@@ -69,8 +114,11 @@ func (s *Sampling) Learn(exporter netip.Addr, domain uint32, opts []decode.Optio
 			k.sampler = id
 		}
 		s.mu.Lock()
-		if _, known := s.learned[k]; known || len(s.learned) < MaxLearnedRates {
-			s.learned[k] = rate
+		if _, known := s.learned[k]; known {
+			s.learned[k] = learnedRate{rate, s.now()}
+		} else if len(s.learned) < s.limits.Total && s.perExporter[exporter] < s.limits.PerExporter {
+			s.learned[k] = learnedRate{rate, s.now()}
+			s.perExporter[exporter]++
 		} else {
 			dropped++
 		}
@@ -98,10 +146,10 @@ func (s *Sampling) rate(exporter netip.Addr, domain uint32, rec *decode.Record) 
 	defer s.mu.RUnlock()
 	if id, ok := samplerIn(rec.Fields); ok {
 		if r, ok := s.learned[samplerKey{exporter, domain, id}]; ok {
-			return r
+			return r.rate
 		}
 	}
-	return s.learned[samplerKey{exporter: exporter, domain: domain}]
+	return s.learned[samplerKey{exporter: exporter, domain: domain}].rate
 }
 
 // rateIn finds a 1-in-N rate among fields: samplingInterval (34),

@@ -5,6 +5,7 @@ import (
 	"net/netip"
 	"slices"
 	"testing"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -297,22 +298,36 @@ func TestSamplingPrecedence(t *testing.T) {
 }
 
 func TestSamplingLearnIsBounded(t *testing.T) {
-	s := NewSampling(nil)
-	opts := func(id uint32) []decode.OptionsRecord {
-		return []decode.OptionsRecord{{Scopes: []decode.Field{u32(ieSelectorID, id)}, Options: []decode.Field{u32(ieSamplingInterval, 10)}}}
-	}
-	for i := range uint32(MaxLearnedRates) {
-		if d := s.Learn(exporter, 0, opts(i)); d != 0 {
-			t.Fatalf("dropped a rate at %d of %d", i, MaxLearnedRates)
+	s := NewSamplingWithLimits(nil, SamplingLimits{Total: 5, PerExporter: 3})
+	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
+	s.now = func() time.Time { return now }
+	other := netip.MustParseAddr("192.0.2.2")
+	opts := func(ids ...uint32) []decode.OptionsRecord {
+		var o []decode.OptionsRecord
+		for _, id := range ids {
+			o = append(o, decode.OptionsRecord{Scopes: []decode.Field{u32(ieSelectorID, id)},
+				Options: []decode.Field{u32(ieSamplingInterval, 10)}})
 		}
+		return o
 	}
-	if d := s.Learn(exporter, 0, opts(MaxLearnedRates)); d != 1 {
-		t.Errorf("one past the bound: dropped = %d, want 1", d)
+	// One sender cannot take more than its share.
+	if d := s.Learn(exporter, 0, opts(1, 2, 3, 4)); d != 1 {
+		t.Errorf("4 rates from one exporter with a per-exporter limit of 3: dropped = %d, want 1", d)
 	}
-	if d := s.Learn(exporter, 0, opts(0)); d != 0 {
-		t.Errorf("refreshing a known rate at the bound: dropped = %d, want 0", d)
+	// So another exporter still learns, up to the total.
+	if d := s.Learn(other, 0, opts(1, 2, 3)); d != 1 {
+		t.Errorf("3 more with a total of 5: dropped = %d, want 1", d)
 	}
-	if s.Len() != MaxLearnedRates {
-		t.Errorf("Len = %d, want %d", s.Len(), MaxLearnedRates)
+	// Refreshing a known rate at the limits always works.
+	now = now.Add(time.Hour)
+	if d := s.Learn(exporter, 0, opts(1)); d != 0 {
+		t.Errorf("refresh at the limit: dropped = %d, want 0", d)
+	}
+	// Expiry frees the stale ones, and their exporters can learn again.
+	if n := s.Expire(now.Add(-time.Minute)); n != 4 {
+		t.Errorf("Expire forgot %d, want 4", n)
+	}
+	if d := s.Learn(other, 0, opts(7, 8, 9)); d != 0 || s.Len() != 4 {
+		t.Errorf("after expiry: dropped = %d, Len = %d; want 0, 4", d, s.Len())
 	}
 }
