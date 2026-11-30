@@ -11,13 +11,14 @@ help: ## Show this help
 check: ## Go gate: build every package, vet, gofmt, unit tests (RACE=1 for the race detector)
 	@./scripts/go-check.sh
 
-# buf and protoc-gen-go are pinned to the versions CI installs, matching
-# Vantage. Install them with:
+# buf and the two Go plugins are pinned to the versions CI installs. Install
+# them with:
 #   go install github.com/bufbuild/buf/cmd/buf@v1.73.0
 #   go install google.golang.org/protobuf/cmd/protoc-gen-go@v1.36.12
+#   go install github.com/planetscale/vtprotobuf/cmd/protoc-gen-go-vtproto@v0.6.0
 GOBIN := $(shell go env GOPATH)/bin
 
-generate: ## Regenerate protobuf code from proto/ (pinned buf/protoc-gen-go)
+generate: ## Regenerate protobuf code from proto/ (pinned buf and plugins)
 	@if [ -z "$$(find proto -name '*.proto' -print -quit)" ]; then \
 	  echo "no .proto files under proto/ yet; nothing to generate"; \
 	else \
