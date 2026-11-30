@@ -1,0 +1,48 @@
+# Quirks
+
+Behaviour of exporters and of the decoders under `decode/` that a reader of
+the code would not predict. Each entry says what happens, what this
+service does about it, and where that is tested.
+
+## GoFlow2 v2.2.7
+
+### The IPFIX enterprise bit is cleared in data templates, not options templates
+
+GoFlow2 clears the enterprise bit (0x8000) of an element ID when it decodes
+an IPFIX data template, but keeps it set when it decodes an options
+template. `decode` clears it in both cases, so an enterprise-specific
+element has the same ID wherever it appears.
+Tested by `TestIPFIXOptions`.
+
+### An sFlow sample in a vendor format rejects the whole datagram
+
+sFlow sample formats carry an enterprise number in their top 20 bits.
+GoFlow2 accepts only the standard formats (enterprise 0) and returns an
+error for any other, which fails the whole datagram rather than skipping
+that sample. Such a datagram is counted as an sFlow decode error.
+
+### Only the first AS-path segment of an sFlow extended gateway record is read
+
+The extended gateway record can carry several AS-path segments. GoFlow2
+reads the first and stops, so a record with more than one segment either
+fails to decode or yields a destination AS taken from the first segment.
+`decode` takes the destination AS from the last AS of what GoFlow2
+returns, as GoFlow2's own producer does.
+
+### A data set whose template is missing does not fail the datagram
+
+NetFlow v9 and IPFIX data sets that arrive before their template come back
+from GoFlow2 as raw sets, with the error joined into the result rather
+than returned on its own. `decode` counts them in
+`Packet.TemplatesMissing`, keeps every other set in the datagram, and does
+not report an error. Tested by `TestTemplateMissingThenArrives`.
+
+## sFlow
+
+### Interface values are only ifIndexes when their format bits say so
+
+The input and output of a compact flow sample pack a 2-bit format above a
+30-bit value: format 0 is an ifIndex, 1 a discard reason, 2 a count of
+interfaces. GoFlow2 hands the raw 32-bit value through. `decode` emits an
+interface element only for format 0, so a discard reason is never reported
+as an ifIndex. Tested by `TestSFlow`.
