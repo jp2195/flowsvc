@@ -42,6 +42,9 @@ when another stack holds it: `FLOWSVC_NATS_PORT`, `FLOWSVC_CH_NATIVE_PORT`,
 moved it). `docker compose -f docker-compose.dev.yml down -v` removes the
 stack and its data.
 
+`make loadtest` runs the same stack under load and checks it against the
+performance targets; see [docs/measurements.md](docs/measurements.md).
+
 ### Replaying a capture
 
 `flowctl replay` sends an exporter's datagrams from a packet capture

@@ -1,4 +1,4 @@
-.PHONY: help check generate test build fuzz images go-versions
+.PHONY: help check generate test build fuzz images go-versions loadtest
 
 # Default target: an index derived from the recipes, so it cannot fall behind
 # the targets it describes.
@@ -44,6 +44,9 @@ build: ## Build every command into bin/, stamped with VERSION
 	  go build -ldflags "$(LDFLAGS)" -o bin/$$b ./cmd/$$b || exit 1; \
 	done
 	@echo "built $(COMMANDS) into bin/ at $(VERSION)"
+
+loadtest: ## Run the ingest path under load and check the performance targets (RATE, DURATION)
+	@./scripts/loadtest.sh
 
 FUZZTIME ?= 30s
 

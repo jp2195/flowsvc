@@ -1,0 +1,59 @@
+# compose.load.yml layers a load test over docker-compose.dev.yml; run it
+# with scripts/loadtest.sh. The collector is held to LOAD_COLLECTOR_CPUS
+# (default 8), and eight generators, each its own container and so its own
+# exporter address, send LOAD_RATE_PER_EXPORTER flows/s each (default
+# 12,500: 100,000 in all), alternating IPFIX and NetFlow v9, two
+# observation domains apiece.
+services:
+  collector:
+    cpus: ${LOAD_COLLECTOR_CPUS:-8}
+    command: ["-config", "/etc/flowsvc-load/collector.yaml"]
+    volumes: ["./deploy/load:/etc/flowsvc-load:ro"]
+  load-1:
+    build: { context: ., dockerfile: Dockerfile.flowctl }
+    command: ["gen", "-target", "collector:4739", "-protocol", "ipfix", "-rate", "${LOAD_RATE_PER_EXPORTER:-12500}",
+              "-domains", "2", "-per-datagram", "${LOAD_FLOWS_PER_DATAGRAM:-25}", "-duration", "0", "-seed", "101", "-pool", "50000"]
+    depends_on: [collector]
+    profiles: [load]
+  load-2:
+    build: { context: ., dockerfile: Dockerfile.flowctl }
+    command: ["gen", "-target", "collector:2055", "-protocol", "nfv9", "-rate", "${LOAD_RATE_PER_EXPORTER:-12500}",
+              "-domains", "2", "-per-datagram", "${LOAD_FLOWS_PER_DATAGRAM:-25}", "-duration", "0", "-seed", "102", "-pool", "50000"]
+    depends_on: [collector]
+    profiles: [load]
+  load-3:
+    build: { context: ., dockerfile: Dockerfile.flowctl }
+    command: ["gen", "-target", "collector:4739", "-protocol", "ipfix", "-rate", "${LOAD_RATE_PER_EXPORTER:-12500}",
+              "-domains", "2", "-per-datagram", "${LOAD_FLOWS_PER_DATAGRAM:-25}", "-duration", "0", "-seed", "103", "-pool", "50000"]
+    depends_on: [collector]
+    profiles: [load]
+  load-4:
+    build: { context: ., dockerfile: Dockerfile.flowctl }
+    command: ["gen", "-target", "collector:2055", "-protocol", "nfv9", "-rate", "${LOAD_RATE_PER_EXPORTER:-12500}",
+              "-domains", "2", "-per-datagram", "${LOAD_FLOWS_PER_DATAGRAM:-25}", "-duration", "0", "-seed", "104", "-pool", "50000"]
+    depends_on: [collector]
+    profiles: [load]
+  load-5:
+    build: { context: ., dockerfile: Dockerfile.flowctl }
+    command: ["gen", "-target", "collector:4739", "-protocol", "ipfix", "-rate", "${LOAD_RATE_PER_EXPORTER:-12500}",
+              "-domains", "2", "-per-datagram", "${LOAD_FLOWS_PER_DATAGRAM:-25}", "-duration", "0", "-seed", "105", "-pool", "50000"]
+    depends_on: [collector]
+    profiles: [load]
+  load-6:
+    build: { context: ., dockerfile: Dockerfile.flowctl }
+    command: ["gen", "-target", "collector:2055", "-protocol", "nfv9", "-rate", "${LOAD_RATE_PER_EXPORTER:-12500}",
+              "-domains", "2", "-per-datagram", "${LOAD_FLOWS_PER_DATAGRAM:-25}", "-duration", "0", "-seed", "106", "-pool", "50000"]
+    depends_on: [collector]
+    profiles: [load]
+  load-7:
+    build: { context: ., dockerfile: Dockerfile.flowctl }
+    command: ["gen", "-target", "collector:4739", "-protocol", "ipfix", "-rate", "${LOAD_RATE_PER_EXPORTER:-12500}",
+              "-domains", "2", "-per-datagram", "${LOAD_FLOWS_PER_DATAGRAM:-25}", "-duration", "0", "-seed", "107", "-pool", "50000"]
+    depends_on: [collector]
+    profiles: [load]
+  load-8:
+    build: { context: ., dockerfile: Dockerfile.flowctl }
+    command: ["gen", "-target", "collector:2055", "-protocol", "nfv9", "-rate", "${LOAD_RATE_PER_EXPORTER:-12500}",
+              "-domains", "2", "-per-datagram", "${LOAD_FLOWS_PER_DATAGRAM:-25}", "-duration", "0", "-seed", "108", "-pool", "50000"]
+    depends_on: [collector]
+    profiles: [load]
