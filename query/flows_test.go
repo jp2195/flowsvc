@@ -111,6 +111,9 @@ func TestFlowsRefusals(t *testing.T) {
 		"cursor, new range":  {TimeRange: TimeRange{From: tr.From, To: tr.To.Add(time.Second)}, Cursor: page.NextCursor},
 		"cursor, new filter": {TimeRange: tr, Cursor: page.NextCursor, Filter: ptr(cond("src_as", OpIn, 1))},
 		"bad filter":         {TimeRange: tr, Filter: ptr(cond("src_as", OpInCIDR, "10.0.0.0/8"))},
+		"forged skip": {TimeRange: tr, Cursor: cursor{TS: l.base.Add(time.Minute).UnixNano(), Skip: maxCursorSkip + 1,
+			FP: fingerprint(tr.From, tr.To, nil)}.encode()},
+		"negative skip": {TimeRange: tr, Cursor: cursor{TS: l.base.UnixNano(), Skip: -1, FP: fingerprint(tr.From, tr.To, nil)}.encode()},
 	} {
 		if _, err := l.q.Flows(ctx, r); !IsInvalid(err) {
 			t.Errorf("%s: %v, want an InvalidError", name, err)

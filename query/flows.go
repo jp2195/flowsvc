@@ -28,6 +28,12 @@ type FlowsRequest struct {
 const (
 	DefaultFlowsLimit = 100
 	MaxFlowsLimit     = 1000
+	// maxCursorSkip bounds a cursor's skip, which becomes an OFFSET. A real
+	// skip counts flows sharing one nanosecond ts, which one datagram
+	// bounds (a 64 KiB datagram holds about 1,500 flows at most), so only
+	// a forged cursor exceeds it. The cursor is not signed: with the skip
+	// bounded, a forged one asks for nothing a fresh request could not.
+	maxCursorSkip = 65536
 )
 
 // Flow is one raw flow record, enriched as stored.
@@ -145,7 +151,7 @@ func (c cursor) encode() string {
 func decodeCursor(s, fp string) (cursor, error) {
 	var c cursor
 	b, err := base64.RawURLEncoding.DecodeString(s)
-	if err != nil || json.Unmarshal(b, &c) != nil || c.Skip < 0 {
+	if err != nil || json.Unmarshal(b, &c) != nil || c.Skip < 0 || c.Skip > maxCursorSkip {
 		return c, invalid("cursor: not one this API issued")
 	}
 	if c.FP != fp {
