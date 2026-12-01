@@ -93,23 +93,31 @@ type plan struct {
 }
 
 // planQuery validates the parts every query shares and chooses its source.
-func planQuery(tr TimeRange, gran string, dimNames []string, maxDims int, metric Metric, filter *Filter) (plan, error) {
+//
+// gran "" is a query with no buckets (top-N, Sankey): its range is widened
+// to whole minutes, and read from rollup_1h when it falls on whole hours.
+func planQuery(tr TimeRange, gran string, dimNames []string, minDims, maxDims int, metric Metric, filter *Filter) (plan, error) {
 	var p plan
-	step, ok := granularity(gran)
-	if !ok {
-		return p, invalid("granularity: unknown %q", gran)
+	bucketed := gran != ""
+	step := time.Minute
+	if bucketed {
+		var ok bool
+		if step, ok = granularity(gran); !ok {
+			return p, invalid("granularity: unknown %q", gran)
+		}
 	}
 	if tr.From.IsZero() || tr.To.IsZero() || !tr.From.Before(tr.To) {
 		return p, invalid("time_range: from must be before to")
 	}
 	// Align outward to whole buckets, so every bucket is complete.
-	from := time.Unix(tr.From.Unix()/int64(step.Seconds())*int64(step.Seconds()), 0).UTC()
-	to := time.Unix((tr.To.Unix()+int64(step.Seconds())-1)/int64(step.Seconds())*int64(step.Seconds()), 0).UTC()
-	if n := to.Sub(from) / step; n > maxBuckets {
+	sec := int64(step.Seconds())
+	from := time.Unix(tr.From.Unix()/sec*sec, 0).UTC()
+	to := time.Unix((tr.To.Unix()+sec-1)/sec*sec, 0).UTC()
+	if n := to.Sub(from) / step; bucketed && n > maxBuckets {
 		return p, invalid("time_range: %d buckets of %s; at most %d, so use a coarser granularity", n, gran, maxBuckets)
 	}
-	if len(dimNames) > maxDims {
-		return p, invalid("dimensions: at most %d", maxDims)
+	if len(dimNames) < minDims || len(dimNames) > maxDims {
+		return p, invalid("dimensions: %d to %d", minDims, maxDims)
 	}
 	rollup := true
 	seen := map[string]bool{}
@@ -136,9 +144,10 @@ func planQuery(tr TimeRange, gran string, dimNames []string, maxDims int, metric
 		}
 		rollup = rollup && ok
 	}
+	hourly := step >= time.Hour || (!bucketed && from.Unix()%3600 == 0 && to.Unix()%3600 == 0)
 	src := SourceRaw
 	switch {
-	case rollup && step >= time.Hour:
+	case rollup && hourly:
 		src = SourceRollup1h
 	case rollup && step >= time.Minute:
 		src = SourceRollup1m

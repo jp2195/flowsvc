@@ -58,6 +58,59 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "500": { $ref: "#/components/responses/Internal" }
 
+  /v1/query/topn:
+    post:
+      operationId: queryTopN
+      tags: [query]
+      summary: The top keys of one to three dimensions by a metric over a time range.
+      description: >
+        Ranks every key over the whole range and returns the top `limit`,
+        largest first, with what the rest add up to and the total. The
+        range is widened to whole minutes, and read from rollup_1h when it
+        then falls on whole hours, rollup_1m otherwise, and raw flows when a
+        dimension or filter needs a field the rollups lack (at most a week).
+        Rates are per second over the whole range.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TopNRequest" }
+      responses:
+        "200":
+          description: The top keys.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TopNResponse" }
+        "400": { $ref: "#/components/responses/InvalidParam" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { $ref: "#/components/responses/Internal" }
+
+  /v1/query/sankey:
+    post:
+      operationId: querySankey
+      tags: [query]
+      summary: How traffic flows through two to four dimensions.
+      description: >
+        The top `limit` paths (one value per dimension, in the order given)
+        by the metric, drawn as nodes and links: a node per dimension and
+        value, a link between nodes of consecutive dimensions, summed over
+        the paths that share it. The range and table are chosen as for
+        top-N.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SankeyRequest" }
+      responses:
+        "200":
+          description: The nodes and links.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SankeyResponse" }
+        "400": { $ref: "#/components/responses/InvalidParam" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { $ref: "#/components/responses/Internal" }
+
   /v1/dimensions:
     get:
       operationId: getDimensions
@@ -170,6 +223,152 @@ components:
           minimum: 1
           maximum: 50
           description: How many keys get their own series. Absent means 10.
+
+    TopNRequest:
+      type: object
+      additionalProperties: false
+      required: [time_range, metric, dimensions]
+      properties:
+        time_range: { $ref: "#/components/schemas/TimeRange" }
+        metric: { $ref: "#/components/schemas/Metric" }
+        dimensions:
+          type: array
+          minItems: 1
+          maxItems: 3
+          uniqueItems: true
+          items: { $ref: "#/components/schemas/DimensionName" }
+        filter:
+          anyOf:
+            - $ref: "#/components/schemas/Filter"
+            - type: "null"
+          description: Which flows to count. Absent or null means all.
+        limit:
+          type: integer
+          minimum: 1
+          maximum: 1000
+          description: How many keys to return. Absent means 10.
+
+    SankeyRequest:
+      type: object
+      additionalProperties: false
+      required: [time_range, metric, dimensions]
+      properties:
+        time_range: { $ref: "#/components/schemas/TimeRange" }
+        metric: { $ref: "#/components/schemas/Metric" }
+        dimensions:
+          type: array
+          minItems: 2
+          maxItems: 4
+          uniqueItems: true
+          items: { $ref: "#/components/schemas/DimensionName" }
+          description: The columns of the diagram, left to right.
+        filter:
+          anyOf:
+            - $ref: "#/components/schemas/Filter"
+            - type: "null"
+          description: Which flows to count. Absent or null means all.
+        limit:
+          type: integer
+          minimum: 1
+          maximum: 500
+          description: How many paths to draw. Absent means 50.
+
+    DimensionKey:
+      type: object
+      additionalProperties: { type: [integer, string] }
+      description: >
+        Each requested dimension's value: an integer, a string, or an
+        address in plain form ("192.0.2.1", never "::ffff:192.0.2.1").
+
+    TopNResponse:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          type: object
+          required: [rows, other, total]
+          properties:
+            rows:
+              type: array
+              description: The top keys, largest first. Empty when no flow matched.
+              items:
+                type: object
+                required: [key, value]
+                properties:
+                  key: { $ref: "#/components/schemas/DimensionKey" }
+                  value: { type: number }
+            other:
+              type: [number, "null"]
+              description: >
+                The metric over every key outside rows. Null when rows holds
+                every key there is.
+            total:
+              type: number
+              description: The metric over every matching flow.
+        meta: { $ref: "#/components/schemas/RangeMeta" }
+
+    SankeyResponse:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          type: object
+          required: [nodes, links, other, total]
+          properties:
+            nodes:
+              type: array
+              description: >
+                One per dimension and value on a drawn path. The same value
+                in two dimensions is two nodes.
+              items:
+                type: object
+                required: [dimension, value]
+                properties:
+                  dimension: { $ref: "#/components/schemas/DimensionName" }
+                  value: { type: [integer, string] }
+            links:
+              type: array
+              description: Largest first.
+              items:
+                type: object
+                required: [source, target, value]
+                properties:
+                  source:
+                    type: integer
+                    description: An index into nodes, in the earlier dimension.
+                  target:
+                    type: integer
+                    description: An index into nodes, in the next dimension.
+                  value: { type: number }
+            other:
+              type: [number, "null"]
+              description: >
+                The metric over every path not drawn. Null when every path
+                is drawn.
+            total:
+              type: number
+              description: The metric over every matching flow.
+        meta: { $ref: "#/components/schemas/RangeMeta" }
+
+    RangeMeta:
+      type: object
+      required: [source, metric, dimensions, time_range]
+      properties:
+        source:
+          type: string
+          enum: [raw, rollup_1m, rollup_1h]
+          description: The table that answered.
+        metric: { $ref: "#/components/schemas/Metric" }
+        dimensions:
+          type: array
+          items: { $ref: "#/components/schemas/DimensionName" }
+        time_range:
+          type: object
+          required: [from, to]
+          description: The range answered, widened to whole minutes.
+          properties:
+            from: { type: string, format: date-time }
+            to: { type: string, format: date-time }
 
     TimeRange:
       type: object

@@ -140,3 +140,47 @@ func TestCatalog(t *testing.T) {
 		t.Errorf("catalog = %+v", c)
 	}
 }
+
+func TestTopNAndSankeyWireShape(t *testing.T) {
+	topn := goldenTopN()
+	b, _ := json.Marshal(newTopNResponse(&topn))
+	for _, want := range []string{
+		`"rows":[{"key":{"dst_addr":"203.0.113.1","src_as":64496},"value":3000}`,
+		`"other":12.5,"total":3512.5`,
+		`"meta":{"source":"rollup_1h","metric":"bytes","dimensions":["src_as","dst_addr"]`,
+	} {
+		if !strings.Contains(string(b), want) {
+			t.Errorf("top-N lacks %s:\n%s", want, b)
+		}
+	}
+	sk := goldenSankey()
+	b, _ = json.Marshal(newSankeyResponse(&sk))
+	for _, want := range []string{
+		`"nodes":[{"dimension":"src_site","value":"ams1"},{"dimension":"dst_as","value":64511}]`,
+		`"links":[{"source":0,"target":1,"value":7}]`,
+		`"other":null,"total":7`,
+	} {
+		if !strings.Contains(string(b), want) {
+			t.Errorf("Sankey lacks %s:\n%s", want, b)
+		}
+	}
+}
+
+func TestTopNAndSankeyErrors(t *testing.T) {
+	s := newTestServer(t)
+	for path, c := range map[string]struct {
+		body string
+		code int
+	}{
+		"/v1/query/topn":   {`{"time_range": {"from": "2026-11-30T00:00:00Z", "to": "2026-11-30T01:00:00Z"}, "metric": "bytes", "dimensions": ["src_as"], "limit": 999}`, 500},
+		"/v1/query/sankey": {`{"time_range": {"from": "2026-11-30T00:00:00Z", "to": "2026-11-30T01:00:00Z"}, "metric": "bytes", "dimensions": ["src_as", "dst_as"], "limit": 499}`, 400},
+	} {
+		req := httptest.NewRequest("POST", path, strings.NewReader(c.body))
+		req.Header.Set("Authorization", "Bearer "+testToken)
+		rec := httptest.NewRecorder()
+		s.Handler().ServeHTTP(rec, req)
+		if rec.Code != c.code {
+			t.Errorf("%s: %d, want %d: %s", path, rec.Code, c.code, rec.Body)
+		}
+	}
+}

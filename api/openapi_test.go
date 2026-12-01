@@ -11,6 +11,7 @@ package api
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -189,6 +190,10 @@ func TestAuthGateMatchesTheContractsSecurity(t *testing.T) {
 func goldens() map[string][]any {
 	ui := "/ui/flows/"
 	full, total := goldenTimeseries(), goldenTotal()
+	topn, sankey := goldenTopN(), goldenSankey()
+	emptyTopN := query.TopN{Source: query.SourceRaw, Metric: query.MetricBPS, Dimensions: []string{"dst_port"}, Rows: []query.Row{}}
+	emptySankey := query.Sankey{Source: query.SourceRollup1m, Metric: query.MetricBytes, Dimensions: []string{"src_as", "dst_as"},
+		Nodes: []query.Node{}, Links: []query.Link{}}
 	tr := query.TimeRange{From: goldenTime(), To: goldenTime().Add(time.Hour)}
 	condition := query.Filter{Dimension: "src_addr", Op: query.OpInCIDR, Values: rawValues("192.0.2.0/24", "2001:db8::/32")}
 	tree := query.Filter{And: []query.Filter{
@@ -213,6 +218,18 @@ func goldens() map[string][]any {
 		"Series":             {newTimeseriesResponse(&full).Data.Series[0], newTimeseriesResponse(&full).Data.Series[2]},
 		"QueryMeta":          {newTimeseriesResponse(&full).Meta},
 		"Catalog":            {newCatalog()},
+		"TopNRequest": {
+			query.TopNRequest{TimeRange: tr, Metric: query.MetricBytes, Dimensions: []string{"src_as", "dst_as", "proto"}, Filter: &tree, Limit: 1000},
+			map[string]any{"time_range": tr, "metric": "pps", "dimensions": []string{"dst_port"}},
+		},
+		"SankeyRequest": {
+			query.SankeyRequest{TimeRange: tr, Metric: query.MetricFlows, Dimensions: []string{"src_site", "dst_site", "dst_as", "proto"}, Limit: 500},
+			map[string]any{"time_range": tr, "metric": "bytes", "dimensions": []string{"src_as", "dst_as"}, "filter": nil},
+		},
+		"DimensionKey":   {map[string]any{"src_as": 64496, "dst_addr": "2001:db8::1"}, map[string]any{}},
+		"TopNResponse":   {newTopNResponse(&topn), newTopNResponse(&emptyTopN)},
+		"SankeyResponse": {newSankeyResponse(&sankey), newSankeyResponse(&emptySankey)},
+		"RangeMeta":      {newTopNResponse(&topn).Meta},
 		"Module": {
 			Module{ID: ModuleID, Title: "Flows", Version: "v1.2.3", APIBase: "/v1", UIEntry: &ui, Capabilities: []string{"example"}},
 			Module{ID: ModuleID, Title: "Flows", Version: "dev", APIBase: "/v1", UIEntry: nil, Capabilities: []string{}},
@@ -391,6 +408,10 @@ var optionalByDesign = map[string]bool{
 	"TimeseriesRequest.dimensions": true,
 	"TimeseriesRequest.filter":     true,
 	"TimeseriesRequest.limit":      true,
+	"TopNRequest.filter":           true,
+	"TopNRequest.limit":            true,
+	"SankeyRequest.filter":         true,
+	"SankeyRequest.limit":          true,
 }
 
 // requestExamples is a valid body for each operation that takes one.
@@ -399,6 +420,11 @@ var requestExamples = map[string]string{
 		"granularity": "5m", "metric": "bps", "dimensions": ["src_as"],
 		"filter": {"or": [{"dimension": "src_as", "op": "in", "values": [64496]},
 		                  {"dimension": "src_addr", "op": "in_cidr", "values": ["192.0.2.0/24"]}]}}`,
+	"POST /v1/query/topn": `{"time_range": {"from": "2026-11-30T00:00:00Z", "to": "2026-12-01T00:00:00Z"},
+		"metric": "bytes", "dimensions": ["src_as", "dst_as"], "limit": 20,
+		"filter": {"dimension": "dst_site", "op": "not_in", "values": ["ams1"]}}`,
+	"POST /v1/query/sankey": `{"time_range": {"from": "2026-11-30T00:00:00Z", "to": "2026-12-01T00:00:00Z"},
+		"metric": "flows", "dimensions": ["src_site", "dst_site", "dst_as"]}`,
 }
 
 // validateRequest checks a request body against the operation's schema.
@@ -460,6 +486,35 @@ func TestCatalogsMatchTheContract(t *testing.T) {
 	} {
 		if !slices.Equal(pair[0], pair[1]) {
 			t.Errorf("%s: the contract lists %v, the query package %v", name, pair[0], pair[1])
+		}
+	}
+}
+
+// TestRequestBoundsMatchTheContract: each request's dimension count and
+// limit bounds, and its documented default limit, are the query package's.
+func TestRequestBoundsMatchTheContract(t *testing.T) {
+	doc := loadContract(t)
+	for name, b := range query.RequestBounds {
+		ref := doc.Components.Schemas[name]
+		if ref == nil {
+			t.Errorf("no schema %s", name)
+			continue
+		}
+		dims := ref.Value.Properties["dimensions"].Value
+		limit := ref.Value.Properties["limit"].Value
+		maxDims := -1
+		if dims.MaxItems != nil {
+			maxDims = int(*dims.MaxItems)
+		}
+		maxLimit := -1
+		if limit.Max != nil {
+			maxLimit = int(*limit.Max)
+		}
+		wantDefault := fmt.Sprintf("Absent means %d.", b.DefaultLimit)
+		if int(dims.MinItems) != b.MinDims || maxDims != b.MaxDims || maxLimit != b.MaxLimit ||
+			limit.Min == nil || *limit.Min != 1 || !strings.Contains(limit.Description, wantDefault) {
+			t.Errorf("%s: contract dimensions %d..%d, limit ..%d (%q); code %+v",
+				name, dims.MinItems, maxDims, maxLimit, limit.Description, b)
 		}
 	}
 }

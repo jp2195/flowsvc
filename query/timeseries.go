@@ -58,7 +58,10 @@ type Series struct {
 
 // Timeseries runs r.
 func (q *Q) Timeseries(ctx context.Context, r TimeseriesRequest) (*Timeseries, error) {
-	pl, err := planQuery(r.TimeRange, r.Granularity, r.Dimensions, maxTimeseriesDims, r.Metric, r.Filter)
+	if r.Granularity == "" {
+		return nil, invalid("granularity: required")
+	}
+	pl, err := planQuery(r.TimeRange, r.Granularity, r.Dimensions, 0, maxTimeseriesDims, r.Metric, r.Filter)
 	if err != nil {
 		return nil, err
 	}

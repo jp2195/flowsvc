@@ -20,6 +20,8 @@ import (
 // Querier answers queries; *query.Q is the real one.
 type Querier interface {
 	Timeseries(ctx context.Context, r query.TimeseriesRequest) (*query.Timeseries, error)
+	TopN(ctx context.Context, r query.TopNRequest) (*query.TopN, error)
+	Sankey(ctx context.Context, r query.SankeyRequest) (*query.Sankey, error)
 }
 
 // Request limits.
@@ -46,6 +48,38 @@ func (s *Server) handleTimeseries(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, newTimeseriesResponse(ts))
+}
+
+// handleTopN answers POST /v1/query/topn.
+func (s *Server) handleTopN(w http.ResponseWriter, r *http.Request) {
+	var req query.TopNRequest
+	if !s.decode(w, r, &req) {
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), queryTimeout)
+	defer cancel()
+	t, err := s.opts.Query.TopN(ctx, req)
+	if err != nil {
+		s.writeQueryError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, newTopNResponse(t))
+}
+
+// handleSankey answers POST /v1/query/sankey.
+func (s *Server) handleSankey(w http.ResponseWriter, r *http.Request) {
+	var req query.SankeyRequest
+	if !s.decode(w, r, &req) {
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), queryTimeout)
+	defer cancel()
+	sk, err := s.opts.Query.Sankey(ctx, req)
+	if err != nil {
+		s.writeQueryError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, newSankeyResponse(sk))
 }
 
 // handleDimensions answers GET /v1/dimensions.
@@ -208,12 +242,102 @@ func newTimeseriesResponse(ts *query.Timeseries) TimeseriesResponse {
 	for i, s := range ts.Series {
 		ws := WireSeries{Other: s.Other, Values: s.Values}
 		if !s.Other {
-			ws.Key = make(map[string]any, len(s.Key))
-			for j, v := range s.Key {
-				ws.Key[ts.Dimensions[j]] = v
-			}
+			ws.Key = keyObject(ts.Dimensions, s.Key)
 		}
 		out.Data.Series[i] = ws
+	}
+	return out
+}
+
+// RangeMeta says how a query over a whole time range was answered.
+type RangeMeta struct {
+	Source     string        `json:"source"`
+	Metric     string        `json:"metric"`
+	Dimensions []string      `json:"dimensions"`
+	TimeRange  WireTimeRange `json:"time_range"`
+}
+
+func newRangeMeta(src query.Source, m query.Metric, dims []string, from, to time.Time) RangeMeta {
+	return RangeMeta{Source: string(src), Metric: string(m), Dimensions: dims,
+		TimeRange: WireTimeRange{From: from.UTC().Format(timeFormat), To: to.UTC().Format(timeFormat)}}
+}
+
+// keyObject maps each dimension to its value in key.
+func keyObject(dims []string, key []any) map[string]any {
+	out := make(map[string]any, len(key))
+	for i, v := range key {
+		out[dims[i]] = v
+	}
+	return out
+}
+
+// TopNResponse is POST /v1/query/topn's answer.
+type TopNResponse struct {
+	Data TopNData  `json:"data"`
+	Meta RangeMeta `json:"meta"`
+}
+
+// TopNData is the top keys, what the rest add up to, and the total.
+type TopNData struct {
+	Rows  []WireRow `json:"rows"`
+	Other *float64  `json:"other"`
+	Total float64   `json:"total"`
+}
+
+// WireRow is one key and its value.
+type WireRow struct {
+	Key   map[string]any `json:"key"`
+	Value float64        `json:"value"`
+}
+
+func newTopNResponse(t *query.TopN) TopNResponse {
+	out := TopNResponse{
+		Data: TopNData{Rows: make([]WireRow, len(t.Rows)), Other: t.Other, Total: t.Total},
+		Meta: newRangeMeta(t.Source, t.Metric, t.Dimensions, t.From, t.To),
+	}
+	for i, r := range t.Rows {
+		out.Data.Rows[i] = WireRow{Key: keyObject(t.Dimensions, r.Key), Value: r.Value}
+	}
+	return out
+}
+
+// SankeyResponse is POST /v1/query/sankey's answer.
+type SankeyResponse struct {
+	Data SankeyData `json:"data"`
+	Meta RangeMeta  `json:"meta"`
+}
+
+// SankeyData is the top paths as nodes and links.
+type SankeyData struct {
+	Nodes []WireNode `json:"nodes"`
+	Links []WireLink `json:"links"`
+	Other *float64   `json:"other"`
+	Total float64    `json:"total"`
+}
+
+// WireNode is one value of one dimension.
+type WireNode struct {
+	Dimension string `json:"dimension"`
+	Value     any    `json:"value"`
+}
+
+// WireLink joins two nodes, by their indexes in nodes.
+type WireLink struct {
+	Source int     `json:"source"`
+	Target int     `json:"target"`
+	Value  float64 `json:"value"`
+}
+
+func newSankeyResponse(s *query.Sankey) SankeyResponse {
+	out := SankeyResponse{
+		Data: SankeyData{Nodes: make([]WireNode, len(s.Nodes)), Links: make([]WireLink, len(s.Links)), Other: s.Other, Total: s.Total},
+		Meta: newRangeMeta(s.Source, s.Metric, s.Dimensions, s.From, s.To),
+	}
+	for i, n := range s.Nodes {
+		out.Data.Nodes[i] = WireNode{Dimension: n.Dimension, Value: n.Value}
+	}
+	for i, l := range s.Links {
+		out.Data.Links[i] = WireLink{Source: l.Source, Target: l.Target, Value: l.Value}
 	}
 	return out
 }
