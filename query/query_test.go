@@ -293,6 +293,8 @@ func TestTimeseriesLive(t *testing.T) {
 			cond("src_as", OpIn, 64497), cond("dst_as", OpIn, 64512)}}}, SourceRollup1m, "[]=510"},
 		{"and of conditions", TimeseriesRequest{Granularity: "1m", Filter: &Filter{And: []Filter{
 			cond("src_as", OpIn, 64496), cond("src_port", OpIn, 2000)}}}, SourceRaw, "[]=1000"},
+		{"by site, from the rollup", TimeseriesRequest{Granularity: "1m", Dimensions: []string{"src_site"}}, SourceRollup1m, "[]=3510"},
+		{"by flow type, from raw", TimeseriesRequest{Granularity: "1m", Dimensions: []string{"flow_type", "src_role"}}, SourceRaw, "[ipfix ]=3510"},
 		{"flows", TimeseriesRequest{Granularity: "1m", Metric: MetricFlows}, SourceRollup1m, "[]=5"},
 		{"flows from raw", TimeseriesRequest{Granularity: "10s", Metric: MetricFlows}, SourceRaw, "[]=5"},
 		{"packets", TimeseriesRequest{Granularity: "1h", Metric: MetricPackets}, SourceRollup1h, "[]=36"},

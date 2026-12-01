@@ -46,6 +46,8 @@ func TestTopNLive(t *testing.T) {
 			"[64496]=3000 [64497]=500 total=3500"},
 		{"flows", TopNRequest{TimeRange: hours, Metric: MetricFlows, Dimensions: []string{"src_as"}}, SourceRollup1h,
 			"[64496]=3 [64497]=1 [64498]=1 total=5"},
+		{"string dimensions", TopNRequest{TimeRange: hours, Dimensions: []string{"src_site", "flow_type", "exporter_name"}}, SourceRaw,
+			"[ ipfix ]=3510 total=3510"},
 		{"nothing matches", TopNRequest{TimeRange: hours, Dimensions: []string{"src_as"}, Filter: ptr(cond("src_as", OpIn, 1))}, SourceRollup1h,
 			" total=0"},
 	} {
@@ -103,6 +105,12 @@ func TestSankeyLive(t *testing.T) {
 	}
 	if s.Other != nil || s.Total != 3510 {
 		t.Errorf("other %v, total %g", s.Other, s.Total)
+	}
+
+	s, err = l.q.Sankey(context.Background(), SankeyRequest{TimeRange: hours, Metric: MetricBytes,
+		Dimensions: []string{"dst_site", "flow_type"}})
+	if err != nil || len(s.Nodes) != 2 || s.Nodes[1].Value != "ipfix" {
+		t.Errorf("string dimensions: %v, nodes %+v", err, s.Nodes)
 	}
 
 	s, err = l.q.Sankey(context.Background(), SankeyRequest{TimeRange: hours, Metric: MetricBytes,

@@ -72,7 +72,9 @@ func (d Dimension) expr() string {
 	case KindInteger:
 		return "toUInt64(" + d.Name + ")"
 	case KindString:
-		return "toString(" + d.Name + ")"
+		// CAST, not toString: toString keeps LowCardinality, which a
+		// String result column refuses.
+		return "CAST(" + d.Name + " AS String)"
 	}
 	return d.Name
 }
