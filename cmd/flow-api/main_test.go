@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -44,10 +45,11 @@ func TestLoadConfig(t *testing.T) {
 		t.Errorf("defaults = %+v", cfg)
 	}
 	for name, body := range map[string]string{
-		"no tokens":     "",
-		"empty list":    "tokens: []\n",
-		"misspelt key":  oneToken + "listn: :1\n",
-		"bad log level": oneToken + "log_level: loud\n",
+		"no tokens":      "",
+		"empty list":     "tokens: []\n",
+		"misspelt key":   oneToken + "listn: :1\n",
+		"bad log level":  oneToken + "log_level: loud\n",
+		"no connections": oneToken + "clickhouse_max_conns: -1\n",
 	} {
 		if _, err := LoadConfig(writeFile(t, "a.yaml", body)); err == nil {
 			t.Errorf("%s: accepted", name)
@@ -103,6 +105,22 @@ func get(t *testing.T, url, token string) (int, string) {
 	return resp.StatusCode, string(b)
 }
 
+func post(t *testing.T, url, token, body string) (int, string) {
+	t.Helper()
+	req, err := http.NewRequest("POST", url, strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(resp.Body)
+	return resp.StatusCode, string(b)
+}
+
 // TestRun runs flow-api against a live ClickHouse as a flow_read user: the
 // API answers behind its gate, /readyz is ready, /metrics counts requests,
 // and cancel stops it cleanly.
@@ -128,6 +146,18 @@ func TestRun(t *testing.T) {
 	}
 	if code, _ := get(t, base+"/v1/module", ""); code != 401 {
 		t.Errorf("/v1/module without a token = %d, want 401", code)
+	}
+	from := time.Now().UTC().Truncate(time.Hour)
+	q := fmt.Sprintf(`{"time_range": {"from": %q, "to": %q}, "granularity": "1m", "metric": "bps", "dimensions": ["src_as"]}`,
+		from.Format(time.RFC3339), from.Add(time.Hour).Format(time.RFC3339))
+	if code, body := post(t, base+"/v1/query/timeseries", "ops-token", q); code != 200 || !strings.Contains(body, `"source":"rollup_1m"`) {
+		t.Errorf("/v1/query/timeseries = %d %s", code, body)
+	}
+	if code, body := post(t, base+"/v1/query/timeseries", "ops-token", q[:len(q)-1]+`, "dimensions": ["src_port"]}`); code != 400 {
+		t.Errorf("a duplicate key: %d %s", code, body)
+	}
+	if code, body := get(t, base+"/v1/dimensions", "ops-token"); code != 200 || !strings.Contains(body, `"name":"src_as"`) {
+		t.Errorf("/v1/dimensions = %d %s", code, body)
 	}
 	if code, body := get(t, metrics+"/readyz", ""); code != 200 {
 		t.Errorf("/readyz = %d %q", code, body)

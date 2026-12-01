@@ -11,12 +11,17 @@ package api
 
 import (
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/getkin/kin-openapi/openapi3"
+
+	"github.com/jp2195/flowsvc/query"
 )
 
 const testToken = "test-token-0123456789"
@@ -26,6 +31,7 @@ func newTestServer(t *testing.T) *Server {
 	s, err := NewServer(Options{
 		Tokens:  []Token{{Name: "test", Token: apiToken(testToken)}},
 		Version: "v0.0.0-test",
+		Query:   fakeQuerier{},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -182,13 +188,39 @@ func TestAuthGateMatchesTheContractsSecurity(t *testing.T) {
 // unchecked.
 func goldens() map[string][]any {
 	ui := "/ui/flows/"
+	full, total := goldenTimeseries(), goldenTotal()
+	tr := query.TimeRange{From: goldenTime(), To: goldenTime().Add(time.Hour)}
+	condition := query.Filter{Dimension: "src_addr", Op: query.OpInCIDR, Values: rawValues("192.0.2.0/24", "2001:db8::/32")}
+	tree := query.Filter{And: []query.Filter{
+		{Or: []query.Filter{{Dimension: "src_as", Op: query.OpIn, Values: rawValues(64496)}, condition}},
+		{Dimension: "dst_site", Op: query.OpNotIn, Values: rawValues("ams1")},
+	}}
 	return map[string][]any{
+		"TimeseriesRequest": {
+			query.TimeseriesRequest{TimeRange: tr, Granularity: "5m", Metric: query.MetricBPS,
+				Dimensions: []string{"src_as", "dst_site"}, Filter: &tree, Limit: 20},
+			map[string]any{"time_range": tr, "granularity": "1h", "metric": "bytes"},
+		},
+		"TimeRange":          {tr},
+		"Granularity":        {"10s", "1d"},
+		"Metric":             {"bytes", "pps"},
+		"DimensionName":      {"exporter_ip", "flow_type"},
+		"Filter":             {tree, condition},
+		"FilterAnd":          {tree},
+		"FilterOr":           {tree.And[0], query.Filter{Or: []query.Filter{condition}}},
+		"FilterCondition":    {condition},
+		"TimeseriesResponse": {newTimeseriesResponse(&full), newTimeseriesResponse(&total)},
+		"Series":             {newTimeseriesResponse(&full).Data.Series[0], newTimeseriesResponse(&full).Data.Series[2]},
+		"QueryMeta":          {newTimeseriesResponse(&full).Meta},
+		"Catalog":            {newCatalog()},
 		"Module": {
 			Module{ID: ModuleID, Title: "Flows", Version: "v1.2.3", APIBase: "/v1", UIEntry: &ui, Capabilities: []string{"example"}},
 			Module{ID: ModuleID, Title: "Flows", Version: "dev", APIBase: "/v1", UIEntry: nil, Capabilities: []string{}},
 		},
 		"ErrorResponse": {
 			ErrorResponse{Error: ErrorBody{Code: ErrUnauthorized, Message: "missing or unrecognized bearer token"}},
+			ErrorResponse{Error: ErrorBody{Code: ErrInvalidParam, Message: "granularity: unknown \"2m\""}},
+			ErrorResponse{Error: ErrorBody{Code: ErrInternal, Message: "internal error; the server log records the cause under ref=0123456789abcdef"}},
 		},
 	}
 }
@@ -235,10 +267,23 @@ func TestResponsesMatchTheirSchemas(t *testing.T) {
 	checked := 0
 	for path, ops := range documented(t, doc) {
 		for method, op := range ops {
-			req := httptest.NewRequest(method, path, nil)
+			var body io.Reader
+			if op.RequestBody != nil {
+				example, ok := requestExamples[method+" "+path]
+				if !ok {
+					t.Errorf("%s %s takes a body but requestExamples has none", method, path)
+					continue
+				}
+				validateRequest(t, op, method+" "+path, example)
+				body = strings.NewReader(example)
+			}
+			req := httptest.NewRequest(method, path, body)
 			req.Header.Set("Authorization", "Bearer "+testToken)
 			rec := httptest.NewRecorder()
 			s.Handler().ServeHTTP(rec, req)
+			if rec.Code != http.StatusOK {
+				t.Errorf("%s %s answered %d to its example: %s", method, path, rec.Code, rec.Body)
+			}
 			resp := op.Responses.Status(rec.Code)
 			if resp == nil || resp.Value == nil {
 				t.Errorf("%s %s answered %d, which it does not document", method, path, rec.Code)
@@ -253,12 +298,12 @@ func TestResponsesMatchTheirSchemas(t *testing.T) {
 			if ct != "application/json" {
 				continue
 			}
-			var body any
-			if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+			var got any
+			if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 				t.Errorf("%s %s: body is not JSON: %v", method, path, err)
 				continue
 			}
-			if err := mt.Schema.Value.VisitJSON(body); err != nil {
+			if err := mt.Schema.Value.VisitJSON(got); err != nil {
 				t.Errorf("%s %s: %v\n%s", method, path, err, rec.Body)
 			}
 			checked++
@@ -307,7 +352,7 @@ func TestEveryDocumentedPropertyIsRequired(t *testing.T) {
 		}
 		for name, prop := range s.Properties {
 			checked++
-			if !required[name] {
+			if !required[name] && !optionalByDesign[path+"."+name] {
 				t.Errorf("%s.%s is not in its schema's required list", path, name)
 			}
 			if prop.Ref == "" {
@@ -337,6 +382,85 @@ func TestEveryDocumentedPropertyIsRequired(t *testing.T) {
 	}
 	if checked == 0 {
 		t.Fatal("no property was checked")
+	}
+}
+
+// optionalByDesign are request properties a caller may leave out. Every
+// response property stays required.
+var optionalByDesign = map[string]bool{
+	"TimeseriesRequest.dimensions": true,
+	"TimeseriesRequest.filter":     true,
+	"TimeseriesRequest.limit":      true,
+}
+
+// requestExamples is a valid body for each operation that takes one.
+var requestExamples = map[string]string{
+	"POST /v1/query/timeseries": `{"time_range": {"from": "2026-11-30T00:00:00Z", "to": "2026-11-30T01:00:00Z"},
+		"granularity": "5m", "metric": "bps", "dimensions": ["src_as"],
+		"filter": {"or": [{"dimension": "src_as", "op": "in", "values": [64496]},
+		                  {"dimension": "src_addr", "op": "in_cidr", "values": ["192.0.2.0/24"]}]}}`,
+}
+
+// validateRequest checks a request body against the operation's schema.
+func validateRequest(t *testing.T, op *openapi3.Operation, name, body string) {
+	t.Helper()
+	mt := op.RequestBody.Value.Content.Get("application/json")
+	if mt == nil {
+		t.Errorf("%s: no application/json request body", name)
+		return
+	}
+	var v any
+	if err := json.Unmarshal([]byte(body), &v); err != nil {
+		t.Fatalf("%s: example is not JSON: %v", name, err)
+	}
+	if err := mt.Schema.Value.VisitJSON(v); err != nil {
+		t.Errorf("%s: example does not match the request schema: %v", name, err)
+	}
+}
+
+// TestCatalogsMatchTheContract: the contract's enums are exactly the query
+// package's catalogs, so neither can offer what the other refuses.
+func TestCatalogsMatchTheContract(t *testing.T) {
+	doc := loadContract(t)
+	enum := func(name string) []string {
+		ref := doc.Components.Schemas[name]
+		if ref == nil {
+			t.Fatalf("no schema %s", name)
+		}
+		var out []string
+		for _, v := range ref.Value.Enum {
+			out = append(out, v.(string))
+		}
+		return out
+	}
+	var dims, metrics, grans, ops []string
+	for _, d := range query.Dimensions() {
+		dims = append(dims, d.Name)
+	}
+	for _, m := range query.Metrics {
+		metrics = append(metrics, string(m))
+	}
+	for _, g := range query.Granularities {
+		grans = append(grans, g.Name)
+	}
+	for op := range query.Ops {
+		ops = append(ops, string(op))
+	}
+	var contractOps []string
+	for _, v := range doc.Components.Schemas["FilterCondition"].Value.Properties["op"].Value.Enum {
+		contractOps = append(contractOps, v.(string))
+	}
+	slices.Sort(ops)
+	slices.Sort(contractOps)
+	for name, pair := range map[string][2][]string{
+		"DimensionName":      {enum("DimensionName"), dims},
+		"Metric":             {enum("Metric"), metrics},
+		"Granularity":        {enum("Granularity"), grans},
+		"FilterCondition.op": {contractOps, ops},
+	} {
+		if !slices.Equal(pair[0], pair[1]) {
+			t.Errorf("%s: the contract lists %v, the query package %v", name, pair[0], pair[1])
+		}
 	}
 }
 

@@ -11,7 +11,9 @@ package api
 
 import (
 	_ "embed"
+	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -30,11 +32,16 @@ type Options struct {
 	Tokens []Token
 	// Version is the build version /v1/module reports.
 	Version string
+	// Query answers the query endpoints. Required.
+	Query Querier
+	// Logger records failures; nil means slog.Default().
+	Logger *slog.Logger
 }
 
 // Server is the HTTP API.
 type Server struct {
 	opts    Options
+	logger  *slog.Logger
 	handler http.Handler
 	metrics *httpMetrics
 }
@@ -54,18 +61,27 @@ type route struct {
 // routes is the routing table, in contract order.
 func (s *Server) routes() []route {
 	return []route{
+		{pattern: "POST /v1/query/timeseries", handler: s.handleTimeseries},
+		{pattern: "GET /v1/dimensions", handler: s.handleDimensions},
 		{pattern: "GET /v1/module", handler: s.handleModule},
 		{pattern: "GET /v1/openapi.yaml", public: true, handler: s.serveOpenAPI},
 	}
 }
 
-// NewServer builds the API. It fails if the token list does.
+// NewServer builds the API. It fails if the token list does, or without a
+// Querier.
 func NewServer(opts Options) (*Server, error) {
 	auth, err := newAuth(opts.Tokens)
 	if err != nil {
 		return nil, fmt.Errorf("api: %w", err)
 	}
-	s := &Server{opts: opts}
+	if opts.Query == nil {
+		return nil, errors.New("api: no Querier")
+	}
+	s := &Server{opts: opts, logger: opts.Logger}
+	if s.logger == nil {
+		s.logger = slog.Default()
+	}
 	mux := http.NewServeMux()
 	public := map[string]bool{}
 	for _, rt := range s.routes() {

@@ -29,6 +29,9 @@ type Config struct {
 	// ClickHousePasswordFile, if set, holds the password instead of the
 	// DSN. Trailing newlines are dropped.
 	ClickHousePasswordFile string `yaml:"clickhouse_password_file"`
+	// ClickHouseMaxConns bounds the connections, and so the queries, open
+	// at once.
+	ClickHouseMaxConns int `yaml:"clickhouse_max_conns"`
 
 	LogLevel  string `yaml:"log_level"`
 	LogFormat string `yaml:"log_format"`
@@ -62,6 +65,9 @@ func LoadConfig(path string) (Config, error) {
 	if cfg.ClickHouseDSN.Empty() {
 		cfg.ClickHouseDSN = secret.NewClickHouseDSN("clickhouse://flowsvc_api@127.0.0.1:9000/flows")
 	}
+	if cfg.ClickHouseMaxConns == 0 {
+		cfg.ClickHouseMaxConns = 8
+	}
 	if cfg.LogLevel == "" {
 		cfg.LogLevel = logging.LevelInfo
 	}
@@ -71,6 +77,9 @@ func LoadConfig(path string) (Config, error) {
 	var errs []error
 	if err := logging.Validate(cfg.LogLevel, cfg.LogFormat); err != nil {
 		errs = append(errs, err)
+	}
+	if cfg.ClickHouseMaxConns < 1 || cfg.ClickHouseMaxConns > 256 {
+		errs = append(errs, errors.New("clickhouse_max_conns: 1 to 256"))
 	}
 	if len(cfg.Tokens) == 0 {
 		errs = append(errs, errors.New("tokens: none configured; flow-api serves only authenticated callers"))

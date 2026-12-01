@@ -1,0 +1,178 @@
+// Package query turns flow-api's structured queries into ClickHouse SQL and
+// runs them. A query names dimensions, a metric and a filter from fixed
+// catalogs; dimension and table names reach SQL only from those catalogs,
+// and every value a caller supplies travels as a query parameter.
+//
+// Each query is answered from the cheapest table that can: rollup_1h for a
+// granularity of an hour or more, rollup_1m for a minute or more, and raw
+// otherwise, or whenever a dimension or filter needs a column the rollups
+// lack. Raw queries are limited to a week.
+package query
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/ClickHouse/ch-go"
+	"github.com/ClickHouse/ch-go/chpool"
+)
+
+// Source is the table a query reads.
+type Source string
+
+const (
+	SourceRaw      Source = "raw"
+	SourceRollup1m Source = "rollup_1m"
+	SourceRollup1h Source = "rollup_1h"
+)
+
+// MaxRawRange is the longest time range a query may read from raw.
+const MaxRawRange = 7 * 24 * time.Hour
+
+// maxBuckets bounds the points in one series.
+const maxBuckets = 4000
+
+// Granularities maps each granularity a query may ask for to its length,
+// in the order GET /v1/dimensions lists them.
+var Granularities = []struct {
+	Name   string
+	Length time.Duration
+}{
+	{"10s", 10 * time.Second},
+	{"1m", time.Minute},
+	{"5m", 5 * time.Minute},
+	{"15m", 15 * time.Minute},
+	{"1h", time.Hour},
+	{"6h", 6 * time.Hour},
+	{"1d", 24 * time.Hour},
+}
+
+func granularity(name string) (time.Duration, bool) {
+	for _, g := range Granularities {
+		if g.Name == name {
+			return g.Length, true
+		}
+	}
+	return 0, false
+}
+
+// InvalidError is a request the caller can fix: an unknown dimension, a
+// range too long for its source, a malformed filter.
+type InvalidError struct{ msg string }
+
+func (e *InvalidError) Error() string { return e.msg }
+
+func invalid(format string, args ...any) error {
+	return &InvalidError{msg: fmt.Sprintf(format, args...)}
+}
+
+// IsInvalid reports whether err is the caller's to fix.
+func IsInvalid(err error) bool {
+	var e *InvalidError
+	return errors.As(err, &e)
+}
+
+// TimeRange is a half-open interval [From, To).
+type TimeRange struct {
+	From time.Time `json:"from"`
+	To   time.Time `json:"to"`
+}
+
+// plan is a validated query: where it reads, over which buckets, split by
+// which dimensions.
+type plan struct {
+	source   Source
+	gran     string
+	step     time.Duration
+	from, to time.Time // aligned to step
+	dims     []Dimension
+	metric   Metric
+	filter   *Filter
+}
+
+// planQuery validates the parts every query shares and chooses its source.
+func planQuery(tr TimeRange, gran string, dimNames []string, maxDims int, metric Metric, filter *Filter) (plan, error) {
+	var p plan
+	step, ok := granularity(gran)
+	if !ok {
+		return p, invalid("granularity: unknown %q", gran)
+	}
+	if tr.From.IsZero() || tr.To.IsZero() || !tr.From.Before(tr.To) {
+		return p, invalid("time_range: from must be before to")
+	}
+	// Align outward to whole buckets, so every bucket is complete.
+	from := time.Unix(tr.From.Unix()/int64(step.Seconds())*int64(step.Seconds()), 0).UTC()
+	to := time.Unix((tr.To.Unix()+int64(step.Seconds())-1)/int64(step.Seconds())*int64(step.Seconds()), 0).UTC()
+	if n := to.Sub(from) / step; n > maxBuckets {
+		return p, invalid("time_range: %d buckets of %s; at most %d, so use a coarser granularity", n, gran, maxBuckets)
+	}
+	if len(dimNames) > maxDims {
+		return p, invalid("dimensions: at most %d", maxDims)
+	}
+	rollup := true
+	seen := map[string]bool{}
+	dims := make([]Dimension, 0, len(dimNames))
+	for _, name := range dimNames {
+		d, ok := lookupDimension(name)
+		if !ok {
+			return p, invalid("dimensions: unknown %q", name)
+		}
+		if seen[name] {
+			return p, invalid("dimensions: %q twice", name)
+		}
+		seen[name] = true
+		rollup = rollup && d.Rollup
+		dims = append(dims, d)
+	}
+	if !contains(Metrics, metric) {
+		return p, invalid("metric: unknown %q", metric)
+	}
+	if filter != nil {
+		ok, err := filter.validate()
+		if err != nil {
+			return p, err
+		}
+		rollup = rollup && ok
+	}
+	src := SourceRaw
+	switch {
+	case rollup && step >= time.Hour:
+		src = SourceRollup1h
+	case rollup && step >= time.Minute:
+		src = SourceRollup1m
+	}
+	if src == SourceRaw && to.Sub(from) > MaxRawRange {
+		why := "a granularity under 1m"
+		if !rollup {
+			why = "a dimension or filter the rollups do not carry"
+		}
+		return p, invalid("time_range: this query needs raw flows (%s), which answer at most %d days", why, int(MaxRawRange.Hours()/24))
+	}
+	return plan{source: src, gran: gran, step: step, from: from, to: to, dims: dims,
+		metric: metric, filter: filter}, nil
+}
+
+// where renders the time range and filter, adding values to p.
+func (pl plan) where(p *params) string {
+	w := fmt.Sprintf("ts >= toDateTime(%d, 'UTC') AND ts < toDateTime(%d, 'UTC')", pl.from.Unix(), pl.to.Unix())
+	if pl.filter != nil {
+		w += " AND " + pl.filter.sql(p)
+	}
+	return w
+}
+
+// Q runs queries against one database through a connection pool.
+type Q struct {
+	pool *chpool.Pool
+	db   string
+}
+
+// New returns a Q over pool, reading database db. db must be an
+// identifier; it is written into SQL.
+func New(pool *chpool.Pool, db string) *Q { return &Q{pool: pool, db: db} }
+
+func (q *Q) do(ctx context.Context, query ch.Query) error {
+	return q.pool.Do(ctx, query)
+}

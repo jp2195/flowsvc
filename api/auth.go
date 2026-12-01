@@ -81,6 +81,13 @@ func newAuth(tokens []Token) (func(http.Handler) http.Handler, error) {
 	}, nil
 }
 
+// CheckTokens reports whether tokens would build a gate, so a daemon can
+// fail on a bad list before it reaches anything else.
+func CheckTokens(tokens []Token) error {
+	_, err := newAuth(tokens)
+	return err
+}
+
 // match returns the name of the configured token the header presents.
 //
 // The comparison is constant-time and every token is compared, with no

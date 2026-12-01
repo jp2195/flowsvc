@@ -47,8 +47,14 @@ func TestNewServerRefusesBadTokens(t *testing.T) {
 	}
 }
 
+func TestNewServerRequiresAQuerier(t *testing.T) {
+	if _, err := NewServer(Options{Tokens: []Token{{Name: "a", Token: apiToken("t")}}}); err == nil {
+		t.Error("accepted no Querier")
+	}
+}
+
 func TestGate(t *testing.T) {
-	s, err := NewServer(Options{Tokens: []Token{
+	s, err := NewServer(Options{Query: fakeQuerier{}, Tokens: []Token{
 		{Name: "alpha", Token: apiToken("alpha-token")},
 		{Name: "beta", Token: apiToken("beta-token")},
 	}})

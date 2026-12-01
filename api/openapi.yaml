@@ -24,9 +24,58 @@ security:
   - bearerAuth: []
 
 tags:
+  - name: query
   - name: meta
 
 paths:
+  /v1/query/timeseries:
+    post:
+      operationId: queryTimeseries
+      tags: [query]
+      summary: A metric over time, split by up to two dimensions.
+      description: >
+        Answered from the cheapest table that can: rollup_1h for a
+        granularity of an hour or more, rollup_1m for a minute or more, and
+        raw flows otherwise, or whenever a dimension or filter needs a field
+        the rollups lack (GET /v1/dimensions says which). Raw flows answer
+        at most a week. The time range is widened to whole buckets. The
+        top `limit` keys, ranked by the metric's total over the range, each
+        get a series; the rest are summed into one series with other set.
+        Every series has one value per timestamp, 0 where there was no
+        traffic.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TimeseriesRequest" }
+      responses:
+        "200":
+          description: The series.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TimeseriesResponse" }
+        "400": { $ref: "#/components/responses/InvalidParam" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { $ref: "#/components/responses/Internal" }
+
+  /v1/dimensions:
+    get:
+      operationId: getDimensions
+      tags: [query]
+      summary: What a query may ask for.
+      description: >
+        The dimensions a query may split or filter by, with each one's value
+        type, the filter operators it takes and whether the rollups carry
+        it; the metrics; the granularities; and the longest range raw flows
+        answer.
+      responses:
+        "200":
+          description: The catalog.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Catalog" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
   /v1/module:
     get:
       operationId: getModule
@@ -68,6 +117,21 @@ components:
         to start with none configured.
 
   responses:
+    InvalidParam:
+      description: >
+        The request cannot be answered as written: malformed JSON, an
+        unknown field, dimension, metric or granularity, a malformed filter,
+        or a range too long for the table it needs. The message says which.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorResponse" }
+    Internal:
+      description: >
+        The query failed for a reason that is not the request's: ClickHouse
+        unreachable or erroring, or the query timing out.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorResponse" }
     Unauthorized:
       description: >
         The request did not present exactly one recognized bearer token: no
@@ -82,6 +146,214 @@ components:
           schema: { $ref: "#/components/schemas/ErrorResponse" }
 
   schemas:
+    TimeseriesRequest:
+      type: object
+      additionalProperties: false
+      required: [time_range, granularity, metric]
+      properties:
+        time_range: { $ref: "#/components/schemas/TimeRange" }
+        granularity: { $ref: "#/components/schemas/Granularity" }
+        metric: { $ref: "#/components/schemas/Metric" }
+        dimensions:
+          type: array
+          maxItems: 2
+          uniqueItems: true
+          items: { $ref: "#/components/schemas/DimensionName" }
+          description: What to split by. Absent or empty means one total series.
+        filter:
+          oneOf:
+            - $ref: "#/components/schemas/Filter"
+            - type: "null"
+          description: Which flows to count. Absent or null means all.
+        limit:
+          type: integer
+          minimum: 1
+          maximum: 50
+          description: How many keys get their own series. Absent means 10.
+
+    TimeRange:
+      type: object
+      additionalProperties: false
+      required: [from, to]
+      description: A half-open interval [from, to).
+      properties:
+        from: { type: string, format: date-time }
+        to: { type: string, format: date-time }
+
+    Granularity:
+      type: string
+      enum: ["10s", "1m", "5m", "15m", "1h", "6h", "1d"]
+      description: The length of each bucket.
+
+    Metric:
+      type: string
+      enum: [bytes, packets, flows, bps, pps]
+      description: >
+        bytes and packets are scaled by each flow's sampling rate; flows
+        counts flow records as exported. bps and pps are bits and packets
+        per second, averaged over each bucket.
+
+    DimensionName:
+      type: string
+      enum: [exporter_ip, in_if, out_if, src_as, dst_as, proto, src_site, dst_site, etype,
+             src_addr, dst_addr, src_port, dst_port, src_role, dst_role, exporter_name,
+             exporter_site, src_vlan, dst_vlan, flow_type]
+
+    Filter:
+      description: >
+        A tree of conditions: and, or, or one condition. At most 64 nodes,
+        nested at most 6 deep. The three shapes are mutually exclusive, each
+        allowing only its own properties, so exactly one ever matches; the
+        contract says anyOf because validators that stop at a recursive
+        reference would otherwise report two matches.
+      anyOf:
+        - $ref: "#/components/schemas/FilterAnd"
+        - $ref: "#/components/schemas/FilterOr"
+        - $ref: "#/components/schemas/FilterCondition"
+
+    FilterAnd:
+      type: object
+      additionalProperties: false
+      required: [and]
+      properties:
+        and:
+          type: array
+          minItems: 1
+          items: { $ref: "#/components/schemas/Filter" }
+
+    FilterOr:
+      type: object
+      additionalProperties: false
+      required: [or]
+      properties:
+        or:
+          type: array
+          minItems: 1
+          items: { $ref: "#/components/schemas/Filter" }
+
+    FilterCondition:
+      type: object
+      additionalProperties: false
+      required: [dimension, op, values]
+      properties:
+        dimension: { $ref: "#/components/schemas/DimensionName" }
+        op:
+          type: string
+          enum: [in, not_in, in_cidr, not_in_cidr]
+          description: >
+            in and not_in match any of the values. in_cidr and not_in_cidr
+            take prefixes ("192.0.2.0/24", "2001:db8::/32") and apply only
+            to address dimensions.
+        values:
+          type: array
+          minItems: 1
+          maxItems: 1000
+          items: { type: [integer, string] }
+          description: >
+            Integers for integer dimensions; strings for the rest. Addresses
+            in plain form.
+
+    TimeseriesResponse:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          type: object
+          required: [timestamps, series]
+          properties:
+            timestamps:
+              type: array
+              items: { type: string, format: date-time }
+              description: Each bucket's start, in UTC, from time_range.from in steps of granularity.
+            series:
+              type: array
+              items: { $ref: "#/components/schemas/Series" }
+              description: >
+                Largest total first, the other series last. Empty when no
+                flow matched.
+        meta: { $ref: "#/components/schemas/QueryMeta" }
+
+    Series:
+      type: object
+      required: [key, other, values]
+      properties:
+        key:
+          type: [object, "null"]
+          additionalProperties: { type: [integer, string] }
+          description: >
+            Each requested dimension's value: an integer, a string, or an
+            address in plain form ("192.0.2.1", never "::ffff:192.0.2.1").
+            An empty object for a total series with no dimensions; null for
+            the other series.
+        other:
+          type: boolean
+          description: True for the series that sums every key outside the top limit.
+        values:
+          type: array
+          items: { type: number }
+          description: >
+            One per timestamp. Counts are exact up to 2^53, which a single
+            bucket does not reach in practice.
+
+    QueryMeta:
+      type: object
+      required: [source, granularity, metric, dimensions, time_range]
+      properties:
+        source:
+          type: string
+          enum: [raw, rollup_1m, rollup_1h]
+          description: The table that answered.
+        granularity: { $ref: "#/components/schemas/Granularity" }
+        metric: { $ref: "#/components/schemas/Metric" }
+        dimensions:
+          type: array
+          items: { $ref: "#/components/schemas/DimensionName" }
+        time_range:
+          type: object
+          required: [from, to]
+          description: The range answered, widened to whole buckets.
+          properties:
+            from: { type: string, format: date-time }
+            to: { type: string, format: date-time }
+
+    Catalog:
+      type: object
+      required: [dimensions, metrics, granularities, max_raw_range_seconds]
+      properties:
+        dimensions:
+          type: array
+          items:
+            type: object
+            required: [name, type, ops, rollup, description]
+            properties:
+              name: { $ref: "#/components/schemas/DimensionName" }
+              type:
+                type: string
+                enum: [ip, integer, string]
+              ops:
+                type: array
+                items: { type: string, enum: [in, not_in, in_cidr, not_in_cidr] }
+              rollup:
+                type: boolean
+                description: >
+                  Whether the rollups carry it. A query that splits or
+                  filters by a dimension they lack reads raw flows.
+              description: { type: string }
+        metrics:
+          type: array
+          items: { $ref: "#/components/schemas/Metric" }
+        granularities:
+          type: array
+          items:
+            type: object
+            required: [name, seconds]
+            properties:
+              name: { $ref: "#/components/schemas/Granularity" }
+              seconds: { type: integer }
+        max_raw_range_seconds:
+          type: integer
+          description: The longest time range a query reading raw flows may cover.
+
     Module:
       type: object
       required: [id, title, version, api_base, ui_entry, capabilities]
@@ -124,7 +396,12 @@ components:
           properties:
             code:
               type: string
-              enum: [unauthorized]
+              enum: [invalid_param, unauthorized, internal]
             message:
               type: string
-              description: Human-readable, and never carries a credential.
+              description: >
+                Human-readable, and never carries a credential. For internal
+                it is exactly "internal error; the server log records the
+                cause under ref=" and 16 hex digits, and the server logs the
+                cause under the same ref; it never carries driver or SQL
+                text.
