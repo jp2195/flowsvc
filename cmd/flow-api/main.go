@@ -1,24 +1,186 @@
 // Command flow-api serves the versioned flow query API.
 //
-// Only the -version flag exists so far, so the build, image and release
-// plumbing can be proven before the component is written.
+//	flow-api -config api.yaml
+//
+// It reads ClickHouse and writes nothing, so it can run in several copies
+// and be restarted at any time. It refuses to start without a token, or
+// against a database whose schema version it was not built for.
 package main
 
 import (
+	"context"
+	"errors"
 	"flag"
 	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
 	"os"
+	"os/signal"
+	"runtime"
+	"strconv"
+	"syscall"
+	"time"
+
+	"github.com/ClickHouse/ch-go"
+	"github.com/ClickHouse/ch-go/proto"
 
 	"github.com/jp2195/netkit/buildinfo"
+	"github.com/jp2195/netkit/health"
+	"github.com/jp2195/netkit/logging"
+	"github.com/jp2195/netkit/redact"
+
+	"github.com/jp2195/flowsvc/api"
+	"github.com/jp2195/flowsvc/deploy/clickhouse"
+)
+
+// Listener timeouts. WriteTimeout covers handler time as well as the write,
+// so the API's is generous: a slow query cut off by it shows the caller a
+// reset connection, not an error.
+const (
+	readHeaderTimeout   = 5 * time.Second
+	readTimeout         = 10 * time.Second
+	idleTimeout         = 120 * time.Second
+	apiWriteTimeout     = 60 * time.Second
+	metricsWriteTimeout = 30 * time.Second
+	// shutdownGrace lets a request already running finish within its own
+	// write timeout.
+	shutdownGrace = 70 * time.Second
 )
 
 func main() {
+	cfgPath := flag.String("config", "", "path to YAML config")
 	version := flag.Bool("version", false, "print the version and exit")
 	flag.Parse()
 	if *version {
 		fmt.Println(buildinfo.Line("flow-api"))
 		return
 	}
-	fmt.Fprintln(os.Stderr, "flow-api: not implemented yet")
-	os.Exit(2)
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+	cfg, err := LoadConfig(*cfgPath)
+	if err == nil {
+		slog.SetDefault(logging.New(cfg.LogLevel, cfg.LogFormat, os.Stderr))
+		err = run(ctx, cfg, nil)
+	}
+	if err != nil && !errors.Is(err, context.Canceled) {
+		slog.Error("fatal", "err", err)
+		os.Exit(1)
+	}
+}
+
+// run is flow-api until ctx is done. onListen, if set, is told both
+// listeners' addresses once they are bound (tests listen on port 0).
+//
+// The order is: build the API (which checks the tokens), then reach
+// ClickHouse, so a bad token list fails on itself and not on whatever the
+// database was doing.
+func run(ctx context.Context, cfg Config, onListen func(apiAddr, metricsAddr string)) error {
+	slog.Info("flow-api starting", "version", buildinfo.Version,
+		"revision", buildinfo.Rev(), "goversion", runtime.Version())
+	srv, err := api.NewServer(api.Options{Tokens: cfg.Tokens, Version: buildinfo.Version})
+	if err != nil {
+		return err
+	}
+	chOpts, db, err := cfg.clickHouse()
+	if err != nil {
+		return err
+	}
+	if err := checkSchema(ctx, chOpts, db); err != nil {
+		return err
+	}
+
+	// /readyz reports whether ClickHouse answers, on a connection of its
+	// own, at most once per cache period.
+	metricsMux, err := health.MetricsMux("flowsvc", "api",
+		health.Cached(func(ctx context.Context) error { return pingClickHouse(ctx, chOpts) }),
+		srv.Metrics())
+	if err != nil {
+		return fmt.Errorf("metrics: %w", err)
+	}
+	apiLn, err := net.Listen("tcp", cfg.Listen)
+	if err != nil {
+		return fmt.Errorf("listen: %w", err)
+	}
+	metricsLn, err := net.Listen("tcp", cfg.MetricsListen)
+	if err != nil {
+		_ = apiLn.Close()
+		return fmt.Errorf("metrics listen: %w", err)
+	}
+	apiSrv := &http.Server{Handler: srv.Handler(), ReadHeaderTimeout: readHeaderTimeout,
+		ReadTimeout: readTimeout, WriteTimeout: apiWriteTimeout, IdleTimeout: idleTimeout}
+	metricsSrv := &http.Server{Handler: metricsMux, ReadHeaderTimeout: readHeaderTimeout,
+		ReadTimeout: readTimeout, WriteTimeout: metricsWriteTimeout, IdleTimeout: idleTimeout}
+
+	// The metrics listener is best-effort: its failure must not stop the
+	// API answering. The API listener's failure ends run.
+	go func() {
+		if err := metricsSrv.Serve(metricsLn); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			slog.Error("metrics server", "err", err)
+		}
+	}()
+	apiErr := make(chan error, 1)
+	go func() { apiErr <- apiSrv.Serve(apiLn) }()
+	slog.Info("listening", "api", apiLn.Addr().String(), "metrics", metricsLn.Addr().String(), "database", db)
+	if onListen != nil {
+		onListen(apiLn.Addr().String(), metricsLn.Addr().String())
+	}
+
+	select {
+	case <-ctx.Done():
+	case err := <-apiErr:
+		_ = metricsSrv.Close()
+		return fmt.Errorf("api server: %w", err)
+	}
+	// Background, not ctx: ctx is already done, and a done context makes
+	// Shutdown return without draining.
+	sctx, cancel := context.WithTimeout(context.Background(), shutdownGrace)
+	defer cancel()
+	slog.Info("shutting down", "grace", shutdownGrace)
+	err = apiSrv.Shutdown(sctx)
+	if err2 := metricsSrv.Shutdown(sctx); err == nil {
+		err = err2
+	}
+	return err
+}
+
+// errSchemaVersion is returned when the database's schema is not the one
+// this build expects.
+var errSchemaVersion = errors.New("flow-api: unexpected schema version")
+
+// checkSchema refuses a database whose schema_version is not
+// clickhouse.ExpectedSchemaVersion, so the API never answers from columns
+// it does not know.
+func checkSchema(ctx context.Context, o ch.Options, db string) error {
+	c, err := ch.Dial(ctx, o)
+	if err != nil {
+		return fmt.Errorf("connect clickhouse: %w", redact.Err(err))
+	}
+	defer c.Close()
+	var v proto.ColUInt32
+	err = c.Do(ctx, ch.Query{
+		Body:   "SELECT max(version) FROM " + db + ".schema_version",
+		Result: proto.Results{{Name: "max(version)", Data: &v}},
+	})
+	if err != nil {
+		return fmt.Errorf("read %s.schema_version: %w", db, redact.Err(err))
+	}
+	if v.Rows() != 1 || v.Row(0) != clickhouse.ExpectedSchemaVersion {
+		got := "none"
+		if v.Rows() == 1 {
+			got = strconv.FormatUint(uint64(v.Row(0)), 10)
+		}
+		return fmt.Errorf("%w: %s.schema_version is %s, this build needs %d",
+			errSchemaVersion, db, got, clickhouse.ExpectedSchemaVersion)
+	}
+	return nil
+}
+
+func pingClickHouse(ctx context.Context, o ch.Options) error {
+	c, err := ch.Dial(ctx, o)
+	if err != nil {
+		return redact.Err(err)
+	}
+	defer c.Close()
+	return redact.Err(c.Ping(ctx))
 }

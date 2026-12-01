@@ -1,0 +1,43 @@
+package api
+
+import (
+	"encoding/json"
+	"net/http"
+)
+
+// ErrorResponse is the contract's error body.
+type ErrorResponse struct {
+	Error ErrorBody `json:"error"`
+}
+
+// ErrorBody is an error's machine-readable code and human-readable message.
+type ErrorBody struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
+}
+
+// Error codes, as the contract's ErrorResponse enumerates them.
+const (
+	ErrUnauthorized = "unauthorized"
+)
+
+// ModuleID is this module's identifier in a console's discovery.
+const ModuleID = "flows"
+
+// Module is the discovery document GET /v1/module answers with.
+type Module struct {
+	ID           string   `json:"id"`
+	Title        string   `json:"title"`
+	Version      string   `json:"version"`
+	APIBase      string   `json:"api_base"`
+	UIEntry      *string  `json:"ui_entry"`
+	Capabilities []string `json:"capabilities"`
+}
+
+// writeJSON writes v as the response body with status code.
+func writeJSON(w http.ResponseWriter, code int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	// The status is already written; a failed write means the client left.
+	_ = json.NewEncoder(w).Encode(v)
+}

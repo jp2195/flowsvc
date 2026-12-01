@@ -31,9 +31,11 @@ GRANT dictGet ON flows.prefixes_dict TO flow_writer;
 GRANT dictGet ON flows.devices_dict TO flow_writer;
 
 -- flow_read reads flows: raw, the rollups, and the dictionaries a query
--- looks names up in. Grafana's datasource and other read-only consumers
--- hold it; it can change nothing.
+-- looks names up in, plus schema_version, which flow-api checks at startup.
+-- flow-api, Grafana's datasource and other read-only consumers hold it; it
+-- can change nothing.
 CREATE ROLE IF NOT EXISTS flow_read;
+GRANT SELECT ON flows.schema_version TO flow_read;
 GRANT SELECT ON flows.raw TO flow_read;
 GRANT SELECT ON flows.rollup_1m TO flow_read;
 GRANT SELECT ON flows.rollup_1h TO flow_read;

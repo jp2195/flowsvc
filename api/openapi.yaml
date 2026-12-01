@@ -1,0 +1,130 @@
+# The flow-api contract. Hand-written, and the source of truth: api/'s tests
+# hold the routing table to it in both directions (no undocumented route, no
+# documented path left unrouted) and validate golden responses against its
+# schemas. The daemon serves the copy compiled into it at /v1/openapi.yaml.
+#
+# Conventions:
+#
+#   - Paths are versioned, and changes within /v1 are additive only. A
+#     breaking change goes to /v2.
+#   - Every property is required: a documented key is always present. Where
+#     a value can be absent, the schema says so with null.
+openapi: 3.1.0
+info:
+  title: flow-api
+  version: "1.0.0"
+  description: >
+    Query API over flowsvc's flow store: enriched flow records and their
+    per-minute and per-hour rollups in ClickHouse.
+
+servers:
+  - url: /
+
+security:
+  - bearerAuth: []
+
+tags:
+  - name: meta
+
+paths:
+  /v1/module:
+    get:
+      operationId: getModule
+      tags: [meta]
+      summary: The module discovery document.
+      description: >
+        What this module is and what it offers, for a console that mounts
+        several modules: its id, build version, API base path, UI entry and
+        capabilities. A console enables a module from its own configuration
+        and confirms it here.
+      responses:
+        "200":
+          description: The discovery document.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Module" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /v1/openapi.yaml:
+    get:
+      security: []
+      operationId: getOpenAPI
+      tags: [meta]
+      summary: This document.
+      responses:
+        "200":
+          description: The contract, as compiled into the running binary.
+          content:
+            application/yaml:
+              schema: { type: string }
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: >
+        Static named tokens from flow-api's configuration. flow-api refuses
+        to start with none configured.
+
+  responses:
+    Unauthorized:
+      description: >
+        The request did not present exactly one recognized bearer token: no
+        Authorization header, a scheme other than Bearer, an unknown token,
+        or more than one Authorization header. The body never echoes what
+        was presented.
+      headers:
+        WWW-Authenticate:
+          schema: { type: string, const: Bearer }
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorResponse" }
+
+  schemas:
+    Module:
+      type: object
+      required: [id, title, version, api_base, ui_entry, capabilities]
+      properties:
+        id:
+          type: string
+          const: flows
+          description: The module's stable identifier.
+        title:
+          type: string
+          description: A display name for navigation.
+        version:
+          type: string
+          description: flow-api's build version.
+        api_base:
+          type: string
+          const: /v1
+          description: >
+            The prefix of this module's API paths, relative to the origin
+            serving it.
+        ui_entry:
+          type: [string, "null"]
+          description: >
+            Where this module's UI package is served from, relative to the
+            same origin. Null when this build serves no UI.
+        capabilities:
+          type: array
+          items: { type: string }
+          description: >
+            Optional features this deployment offers. An empty array means
+            none, not unknown.
+
+    ErrorResponse:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code:
+              type: string
+              enum: [unauthorized]
+            message:
+              type: string
+              description: Human-readable, and never carries a credential.
