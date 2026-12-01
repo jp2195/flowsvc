@@ -1,9 +1,9 @@
 # docker-compose.dev.yml is the whole ingest path on a laptop:
 #
 #   gen-* (synthetic exporters) -> flow-collector -> NATS JetStream (FLOWS)
-#     -> flow-writer -> ClickHouse (flows.raw)
+#     -> flow-writer -> ClickHouse (flows.raw) -> flow-api
 #
-# with Prometheus scraping both daemons and Grafana showing the Ingest
+# with Prometheus scraping the three daemons and Grafana showing the Ingest
 # health dashboard. Bring it up with
 #
 #   docker compose -f docker-compose.dev.yml up -d --build
@@ -79,6 +79,17 @@ services:
     ports: ["127.0.0.1:${FLOWSVC_WRITER_METRICS_PORT:-9481}:9481"]
     depends_on:
       streams: { condition: service_completed_successfully }
+      clickhouse: { condition: service_healthy }
+    restart: on-failure
+
+  api:
+    build: { context: ., dockerfile: Dockerfile.api }
+    command: ["-config", "/etc/flowsvc/api.yaml"]
+    volumes: ["./deploy/dev:/etc/flowsvc:ro"]
+    ports:
+      - "127.0.0.1:${FLOWSVC_API_PORT:-9482}:9482"
+      - "127.0.0.1:${FLOWSVC_API_METRICS_PORT:-9483}:9483"
+    depends_on:
       clickhouse: { condition: service_healthy }
     restart: on-failure
 

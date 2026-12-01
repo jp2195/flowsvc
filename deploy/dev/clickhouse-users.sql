@@ -11,3 +11,9 @@ SET DEFAULT ROLE flow_writer TO flowsvc_writer;
 CREATE USER IF NOT EXISTS flowsvc_grafana IDENTIFIED BY 'flowsvc_grafana' SETTINGS readonly = 2;
 GRANT flow_read TO flowsvc_grafana;
 SET DEFAULT ROLE flow_read TO flowsvc_grafana;
+
+-- flow-api: read-only, like Grafana. readonly = 1, since it sets no
+-- settings of its own.
+CREATE USER IF NOT EXISTS flowsvc_api IDENTIFIED BY 'flowsvc_api' SETTINGS readonly = 1;
+GRANT flow_read TO flowsvc_api;
+SET DEFAULT ROLE flow_read TO flowsvc_api;

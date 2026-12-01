@@ -7,9 +7,10 @@ with [Vantage](https://github.com/jp2195/vantage) through
 [netkit](https://github.com/jp2195/netkit), and is built, released and
 deployed on its own.
 
-**Status: ingest works, query does not exist yet.** `flow-collector`,
-`flow-writer` and `flowctl` take flows from UDP to ClickHouse; `flow-api`
-only answers `-version`.
+**Status: ingest works, query is being built.** `flow-collector`,
+`flow-writer` and `flowctl` take flows from UDP to ClickHouse. `flow-api`
+serves its contract (`/v1/openapi.yaml`) and module discovery
+(`/v1/module`) behind bearer tokens; the query endpoints come next.
 
 | Command | Role |
 |---|---|
@@ -21,9 +22,9 @@ only answers `-version`.
 ## Dev stack
 
 `docker-compose.dev.yml` runs the whole ingest path on a laptop: NATS,
-ClickHouse with the schema applied, `flow-collector`, `flow-writer`, three
-synthetic exporters (`flowctl gen`, IPFIX, NetFlow v9 and v5, about 3,000
-flows/s together), Prometheus and Grafana.
+ClickHouse with the schema applied, `flow-collector`, `flow-writer`,
+`flow-api`, three synthetic exporters (`flowctl gen`, IPFIX, NetFlow v9 and
+v5, about 3,000 flows/s together), Prometheus and Grafana.
 
 ```
 docker compose -f docker-compose.dev.yml up -d --build
@@ -33,7 +34,9 @@ Grafana is at http://127.0.0.1:3000 (anonymous viewer; admin password
 `flowsvc`) with five dashboards: **ingest health** (Prometheus), and **top
 talkers**, **interfaces**, **AS traffic** and **site to site** (ClickHouse,
 as a user with the read-only `flow_read` role). Sites and interface names
-appear once there is reference data: `flowctl ref` adds it. The collector
+appear once there is reference data: `flowctl ref` adds it. `flow-api` is at
+http://127.0.0.1:9482 with the stack's token:
+`curl -H 'Authorization: Bearer flowsvc-dev-token' http://127.0.0.1:9482/v1/module`. The collector
 listens on UDP 2055, 4739 and 6343 for real exporters too, though on Docker
 Desktop every LAN exporter arrives from the same NATed address, so use a
 Linux host for those. Every host port moves with an environment variable
