@@ -1,0 +1,285 @@
+{
+  "uid": "flowsvc-as-traffic",
+  "title": "flowsvc AS traffic",
+  "description": "Traffic by source and destination AS, from the rollups. AS numbers are the exporter's, or the RIB's where it sent none.",
+  "tags": [
+    "flowsvc"
+  ],
+  "editable": true,
+  "graphTooltip": 1,
+  "refresh": "1m",
+  "schemaVersion": 39,
+  "version": 1,
+  "time": {
+    "from": "now-6h",
+    "to": "now"
+  },
+  "timepicker": {},
+  "annotations": {
+    "list": []
+  },
+  "links": [],
+  "templating": {
+    "list": [
+      {
+        "type": "custom",
+        "name": "res",
+        "label": "Resolution",
+        "query": "rollup_1m,rollup_1h",
+        "current": {
+          "text": "rollup_1m",
+          "value": "rollup_1m"
+        },
+        "options": [],
+        "hide": 0,
+        "description": "rollup_1m: by the minute, 90 days. rollup_1h: by the hour, two years."
+      },
+      {
+        "type": "query",
+        "name": "exporter",
+        "label": "Exporter",
+        "datasource": {
+          "type": "grafana-clickhouse-datasource",
+          "uid": "flowsvc-clickhouse"
+        },
+        "query": "SELECT DISTINCT replaceRegexpOne(toString(exporter_ip), '^::ffff:', '') FROM flows.rollup_1m WHERE $__timeFilter(ts) ORDER BY 1",
+        "definition": "",
+        "refresh": 2,
+        "multi": true,
+        "includeAll": true,
+        "sort": 1,
+        "hide": 0,
+        "current": {
+          "text": "All",
+          "value": "$__all"
+        }
+      }
+    ]
+  },
+  "panels": [
+    {
+      "type": "timeseries",
+      "id": 1,
+      "title": "Top source ASes",
+      "description": "AS0 is traffic whose AS is unknown: the exporter sent none and the RIB has no route for it.",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "flowsvc-clickhouse"
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 0,
+        "y": 0
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "flowsvc-clickhouse"
+          },
+          "editorType": "sql",
+          "queryType": "sql",
+          "format": 0,
+          "rawSql": "WITH top AS (\n  SELECT src_as FROM flows.${res} WHERE $__timeFilter(ts) AND replaceRegexpOne(toString(exporter_ip), '^::ffff:', '') IN (${exporter:singlequote}) GROUP BY src_as ORDER BY sum(bytes) DESC LIMIT 10\n)\nSELECT toStartOfInterval(ts, toIntervalSecond(greatest(intDiv(${__interval_ms}, 1000), if('${res}' = 'rollup_1h', 3600, 60)))) AS time, concat('AS', toString(src_as)) AS asn, sum(bytes) * 8 / greatest(intDiv(${__interval_ms}, 1000), if('${res}' = 'rollup_1h', 3600, 60)) AS bps\nFROM flows.${res}\nWHERE $__timeFilter(ts) AND ts < toStartOfInterval(now(), toIntervalSecond(greatest(intDiv(${__interval_ms}, 1000), if('${res}' = 'rollup_1h', 3600, 60)))) AND replaceRegexpOne(toString(exporter_ip), '^::ffff:', '') IN (${exporter:singlequote}) AND src_as IN top\nGROUP BY time, asn ORDER BY time",
+          "refId": "A"
+        }
+      ],
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "right",
+          "calcs": [
+            "mean",
+            "max"
+          ],
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bps",
+          "min": 0,
+          "displayName": "${__field.labels.asn}",
+          "custom": {
+            "fillOpacity": 10,
+            "lineWidth": 1,
+            "showPoints": "never",
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            }
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "type": "timeseries",
+      "id": 2,
+      "title": "Top destination ASes",
+      "description": "AS0 is traffic whose AS is unknown: the exporter sent none and the RIB has no route for it.",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "flowsvc-clickhouse"
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 12,
+        "y": 0
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "flowsvc-clickhouse"
+          },
+          "editorType": "sql",
+          "queryType": "sql",
+          "format": 0,
+          "rawSql": "WITH top AS (\n  SELECT dst_as FROM flows.${res} WHERE $__timeFilter(ts) AND replaceRegexpOne(toString(exporter_ip), '^::ffff:', '') IN (${exporter:singlequote}) GROUP BY dst_as ORDER BY sum(bytes) DESC LIMIT 10\n)\nSELECT toStartOfInterval(ts, toIntervalSecond(greatest(intDiv(${__interval_ms}, 1000), if('${res}' = 'rollup_1h', 3600, 60)))) AS time, concat('AS', toString(dst_as)) AS asn, sum(bytes) * 8 / greatest(intDiv(${__interval_ms}, 1000), if('${res}' = 'rollup_1h', 3600, 60)) AS bps\nFROM flows.${res}\nWHERE $__timeFilter(ts) AND ts < toStartOfInterval(now(), toIntervalSecond(greatest(intDiv(${__interval_ms}, 1000), if('${res}' = 'rollup_1h', 3600, 60)))) AND replaceRegexpOne(toString(exporter_ip), '^::ffff:', '') IN (${exporter:singlequote}) AND dst_as IN top\nGROUP BY time, asn ORDER BY time",
+          "refId": "A"
+        }
+      ],
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "right",
+          "calcs": [
+            "mean",
+            "max"
+          ],
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bps",
+          "min": 0,
+          "displayName": "${__field.labels.asn}",
+          "custom": {
+            "fillOpacity": 10,
+            "lineWidth": 1,
+            "showPoints": "never",
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            }
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "type": "table",
+      "id": 3,
+      "title": "Source AS to destination AS",
+      "description": "",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "flowsvc-clickhouse"
+      },
+      "gridPos": {
+        "h": 12,
+        "w": 24,
+        "x": 0,
+        "y": 9
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "flowsvc-clickhouse"
+          },
+          "editorType": "sql",
+          "queryType": "sql",
+          "format": 1,
+          "rawSql": "SELECT src_as, dst_as, sum(bytes) AS total_bytes, sum(packets) AS total_packets, sum(flows) AS total_flows,\n       sum(bytes) * 8 / greatest(dateDiff('second', $__fromTime, $__toTime), 1) AS avg_bps\nFROM flows.${res}\nWHERE $__timeFilter(ts) AND replaceRegexpOne(toString(exporter_ip), '^::ffff:', '') IN (${exporter:singlequote})\nGROUP BY src_as, dst_as ORDER BY total_bytes DESC LIMIT 50",
+          "refId": "A"
+        }
+      ],
+      "transformations": [],
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "total_bytes"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "decbytes"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "avg_bps"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "bps"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "total_packets"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "short"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "total_flows"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "short"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "type": "text",
+      "id": 4,
+      "title": "",
+      "gridPos": {
+        "h": 3,
+        "w": 24,
+        "x": 0,
+        "y": 21
+      },
+      "options": {
+        "mode": "markdown",
+        "content": "AS numbers are shown without names. Where Vantage's `vantage.asnames` dictionary is on the same ClickHouse, names can be added with `dictGetOrDefault('vantage.asnames', 'name', asn, '')`; it is left out here because the query fails where that dictionary does not exist."
+      }
+    }
+  ]
+}

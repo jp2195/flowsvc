@@ -29,8 +29,11 @@ flows/s together), Prometheus and Grafana.
 docker compose -f docker-compose.dev.yml up -d --build
 ```
 
-Grafana is at http://127.0.0.1:3000 with the **flowsvc ingest health**
-dashboard (anonymous viewer; admin password `flowsvc`). The collector
+Grafana is at http://127.0.0.1:3000 (anonymous viewer; admin password
+`flowsvc`) with five dashboards: **ingest health** (Prometheus), and **top
+talkers**, **interfaces**, **AS traffic** and **site to site** (ClickHouse,
+as a user with the read-only `flow_read` role). Sites and interface names
+appear once there is reference data: `flowctl ref` adds it. The collector
 listens on UDP 2055, 4739 and 6343 for real exporters too, though on Docker
 Desktop every LAN exporter arrives from the same NATed address, so use a
 Linux host for those. Every host port moves with an environment variable

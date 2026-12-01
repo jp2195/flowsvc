@@ -30,6 +30,18 @@ GRANT dictGet ON flows.rib_dict TO flow_writer;
 GRANT dictGet ON flows.prefixes_dict TO flow_writer;
 GRANT dictGet ON flows.devices_dict TO flow_writer;
 
+-- flow_read reads flows: raw, the rollups, and the dictionaries a query
+-- looks names up in. Grafana's datasource and other read-only consumers
+-- hold it; it can change nothing.
+CREATE ROLE IF NOT EXISTS flow_read;
+GRANT SELECT ON flows.raw TO flow_read;
+GRANT SELECT ON flows.rollup_1m TO flow_read;
+GRANT SELECT ON flows.rollup_1h TO flow_read;
+GRANT dictGet ON flows.interfaces_dict TO flow_read;
+GRANT dictGet ON flows.devices_dict TO flow_read;
+GRANT dictGet ON flows.prefixes_dict TO flow_read;
+GRANT dictGet ON flows.rib_dict TO flow_read;
+
 -- flow_ref edits the reference data: an operator's rows (flowctl ref, and
 -- later the API) and importers' snapshots. It reads and inserts the three
 -- tables and records imports; ALTER DELETE is for the lightweight DELETE an

@@ -130,13 +130,17 @@ services:
     image: grafana/grafana:13.3.1
     environment:
       GF_SECURITY_ADMIN_PASSWORD: flowsvc
+      # Pinned: the plugin decides how a query's columns become series, so
+      # an unpinned one could render the same dashboard differently. The
+      # _SYNC form installs it before provisioning reads the datasource.
+      GF_PLUGINS_PREINSTALL_SYNC: "grafana-clickhouse-datasource@4.20.0"
       GF_AUTH_ANONYMOUS_ENABLED: "true"
       GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
     volumes:
       - ./deploy/grafana/provisioning:/etc/grafana/provisioning:ro
       - ./deploy/grafana/dashboards:/var/lib/grafana/dashboards:ro
     ports: ["127.0.0.1:${FLOWSVC_GRAFANA_PORT:-3000}:3000"]
-    depends_on: [prometheus]
+    depends_on: [prometheus, clickhouse]
 
 volumes:
   nats-data:

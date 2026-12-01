@@ -1,0 +1,421 @@
+{
+  "uid": "flowsvc-interfaces",
+  "title": "flowsvc interfaces",
+  "description": "Traffic and utilization per interface, from the rollups. Names, descriptions and speeds come from flowsvc's interface reference data.",
+  "tags": [
+    "flowsvc"
+  ],
+  "editable": true,
+  "graphTooltip": 1,
+  "refresh": "1m",
+  "schemaVersion": 39,
+  "version": 1,
+  "time": {
+    "from": "now-6h",
+    "to": "now"
+  },
+  "timepicker": {},
+  "annotations": {
+    "list": []
+  },
+  "links": [],
+  "templating": {
+    "list": [
+      {
+        "type": "custom",
+        "name": "res",
+        "label": "Resolution",
+        "query": "rollup_1m,rollup_1h",
+        "current": {
+          "text": "rollup_1m",
+          "value": "rollup_1m"
+        },
+        "options": [],
+        "hide": 0,
+        "description": "rollup_1m: by the minute, 90 days. rollup_1h: by the hour, two years."
+      },
+      {
+        "type": "query",
+        "name": "exporter",
+        "label": "Exporter",
+        "datasource": {
+          "type": "grafana-clickhouse-datasource",
+          "uid": "flowsvc-clickhouse"
+        },
+        "query": "SELECT DISTINCT replaceRegexpOne(toString(exporter_ip), '^::ffff:', '') FROM flows.rollup_1m WHERE $__timeFilter(ts) ORDER BY 1",
+        "definition": "",
+        "refresh": 2,
+        "multi": false,
+        "includeAll": false,
+        "sort": 1,
+        "hide": 0,
+        "current": {}
+      },
+      {
+        "type": "query",
+        "name": "interface",
+        "label": "Interface",
+        "datasource": {
+          "type": "grafana-clickhouse-datasource",
+          "uid": "flowsvc-clickhouse"
+        },
+        "refresh": 2,
+        "multi": true,
+        "includeAll": true,
+        "hide": 0,
+        "sort": 3,
+        "current": {
+          "text": "All",
+          "value": "$__all"
+        },
+        "definition": "",
+        "query": "SELECT DISTINCT if_index FROM (\n  SELECT in_if AS if_index FROM flows.${res} WHERE $__timeFilter(ts) AND replaceRegexpOne(toString(exporter_ip), '^::ffff:', '') IN (${exporter:singlequote})\n  UNION ALL SELECT out_if FROM flows.${res} WHERE $__timeFilter(ts) AND replaceRegexpOne(toString(exporter_ip), '^::ffff:', '') IN (${exporter:singlequote})\n) WHERE if_index != 0 ORDER BY 1"
+      }
+    ]
+  },
+  "panels": [
+    {
+      "type": "timeseries",
+      "id": 1,
+      "title": "Inbound by interface",
+      "description": "Bits per second arriving on each interface, as the exporter's flows report it.",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "flowsvc-clickhouse"
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 0,
+        "y": 0
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "flowsvc-clickhouse"
+          },
+          "editorType": "sql",
+          "queryType": "sql",
+          "format": 0,
+          "rawSql": "SELECT toStartOfInterval(ts, toIntervalSecond(greatest(intDiv(${__interval_ms}, 1000), if('${res}' = 'rollup_1h', 3600, 60)))) AS time, dictGetOrDefault('flows.interfaces_dict', 'name', (exporter_ip, in_if), toString(in_if)) AS interface, sum(bytes) * 8 / greatest(intDiv(${__interval_ms}, 1000), if('${res}' = 'rollup_1h', 3600, 60)) AS bps\nFROM flows.${res}\nWHERE $__timeFilter(ts) AND ts < toStartOfInterval(now(), toIntervalSecond(greatest(intDiv(${__interval_ms}, 1000), if('${res}' = 'rollup_1h', 3600, 60)))) AND replaceRegexpOne(toString(exporter_ip), '^::ffff:', '') = '${exporter}' AND in_if IN (${interface})\nGROUP BY time, interface ORDER BY time",
+          "refId": "A"
+        }
+      ],
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "right",
+          "calcs": [
+            "mean",
+            "max"
+          ],
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bps",
+          "min": 0,
+          "displayName": "${__field.labels.interface}",
+          "custom": {
+            "fillOpacity": 10,
+            "lineWidth": 1,
+            "showPoints": "never",
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            }
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "type": "timeseries",
+      "id": 2,
+      "title": "Outbound by interface",
+      "description": "Bits per second leaving by each interface, as the exporter's flows report it.",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "flowsvc-clickhouse"
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 12,
+        "y": 0
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "flowsvc-clickhouse"
+          },
+          "editorType": "sql",
+          "queryType": "sql",
+          "format": 0,
+          "rawSql": "SELECT toStartOfInterval(ts, toIntervalSecond(greatest(intDiv(${__interval_ms}, 1000), if('${res}' = 'rollup_1h', 3600, 60)))) AS time, dictGetOrDefault('flows.interfaces_dict', 'name', (exporter_ip, out_if), toString(out_if)) AS interface, sum(bytes) * 8 / greatest(intDiv(${__interval_ms}, 1000), if('${res}' = 'rollup_1h', 3600, 60)) AS bps\nFROM flows.${res}\nWHERE $__timeFilter(ts) AND ts < toStartOfInterval(now(), toIntervalSecond(greatest(intDiv(${__interval_ms}, 1000), if('${res}' = 'rollup_1h', 3600, 60)))) AND replaceRegexpOne(toString(exporter_ip), '^::ffff:', '') = '${exporter}' AND out_if IN (${interface})\nGROUP BY time, interface ORDER BY time",
+          "refId": "A"
+        }
+      ],
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "right",
+          "calcs": [
+            "mean",
+            "max"
+          ],
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bps",
+          "min": 0,
+          "displayName": "${__field.labels.interface}",
+          "custom": {
+            "fillOpacity": 10,
+            "lineWidth": 1,
+            "showPoints": "never",
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            }
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "type": "timeseries",
+      "id": 3,
+      "title": "Inbound utilization",
+      "description": "Percent of the interface's speed. Only interfaces whose speed is known appear.",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "flowsvc-clickhouse"
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 0,
+        "y": 9
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "flowsvc-clickhouse"
+          },
+          "editorType": "sql",
+          "queryType": "sql",
+          "format": 0,
+          "rawSql": "SELECT toStartOfInterval(ts, toIntervalSecond(greatest(intDiv(${__interval_ms}, 1000), if('${res}' = 'rollup_1h', 3600, 60)))) AS time, dictGetOrDefault('flows.interfaces_dict', 'name', (exporter_ip, in_if), toString(in_if)) AS interface,\n       100 * sum(bytes) * 8 / greatest(intDiv(${__interval_ms}, 1000), if('${res}' = 'rollup_1h', 3600, 60)) / any(dictGetOrDefault('flows.interfaces_dict', 'speed_bps', (exporter_ip, in_if), toUInt64(0))) AS pct\nFROM flows.${res}\nWHERE $__timeFilter(ts) AND ts < toStartOfInterval(now(), toIntervalSecond(greatest(intDiv(${__interval_ms}, 1000), if('${res}' = 'rollup_1h', 3600, 60)))) AND replaceRegexpOne(toString(exporter_ip), '^::ffff:', '') = '${exporter}' AND in_if IN (${interface})\n  AND dictGetOrDefault('flows.interfaces_dict', 'speed_bps', (exporter_ip, in_if), toUInt64(0)) > 0\nGROUP BY time, interface ORDER BY time",
+          "refId": "A"
+        }
+      ],
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "right",
+          "calcs": [
+            "mean",
+            "max"
+          ],
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "min": 0,
+          "displayName": "${__field.labels.interface}",
+          "custom": {
+            "fillOpacity": 10,
+            "lineWidth": 1,
+            "showPoints": "never",
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            }
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "type": "timeseries",
+      "id": 4,
+      "title": "Outbound utilization",
+      "description": "Percent of the interface's speed. Only interfaces whose speed is known appear.",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "flowsvc-clickhouse"
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 12,
+        "y": 9
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "flowsvc-clickhouse"
+          },
+          "editorType": "sql",
+          "queryType": "sql",
+          "format": 0,
+          "rawSql": "SELECT toStartOfInterval(ts, toIntervalSecond(greatest(intDiv(${__interval_ms}, 1000), if('${res}' = 'rollup_1h', 3600, 60)))) AS time, dictGetOrDefault('flows.interfaces_dict', 'name', (exporter_ip, out_if), toString(out_if)) AS interface,\n       100 * sum(bytes) * 8 / greatest(intDiv(${__interval_ms}, 1000), if('${res}' = 'rollup_1h', 3600, 60)) / any(dictGetOrDefault('flows.interfaces_dict', 'speed_bps', (exporter_ip, out_if), toUInt64(0))) AS pct\nFROM flows.${res}\nWHERE $__timeFilter(ts) AND ts < toStartOfInterval(now(), toIntervalSecond(greatest(intDiv(${__interval_ms}, 1000), if('${res}' = 'rollup_1h', 3600, 60)))) AND replaceRegexpOne(toString(exporter_ip), '^::ffff:', '') = '${exporter}' AND out_if IN (${interface})\n  AND dictGetOrDefault('flows.interfaces_dict', 'speed_bps', (exporter_ip, out_if), toUInt64(0)) > 0\nGROUP BY time, interface ORDER BY time",
+          "refId": "A"
+        }
+      ],
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "right",
+          "calcs": [
+            "mean",
+            "max"
+          ],
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "min": 0,
+          "displayName": "${__field.labels.interface}",
+          "custom": {
+            "fillOpacity": 10,
+            "lineWidth": 1,
+            "showPoints": "never",
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            }
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "type": "table",
+      "id": 5,
+      "title": "Interfaces",
+      "description": "Every interface the exporter's flows name, busiest first. An interface with no name has no reference data: add it with flowctl ref, or import it.",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "flowsvc-clickhouse"
+      },
+      "gridPos": {
+        "h": 12,
+        "w": 24,
+        "x": 0,
+        "y": 18
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "flowsvc-clickhouse"
+          },
+          "editorType": "sql",
+          "queryType": "sql",
+          "format": 1,
+          "rawSql": "SELECT if_index, any(name) AS name, any(description) AS description, any(speed) AS speed,\n       sumIf(bytes, dir = 'in') * 8 / greatest(dateDiff('second', $__fromTime, $__toTime), 1) AS in_avg_bps,\n       sumIf(bytes, dir = 'out') * 8 / greatest(dateDiff('second', $__fromTime, $__toTime), 1) AS out_avg_bps,\n       sumIf(bytes, dir = 'in') AS in_bytes, sumIf(bytes, dir = 'out') AS out_bytes\nFROM (\n  SELECT exporter_ip, in_if AS if_index, 'in' AS dir, bytes FROM flows.${res} WHERE $__timeFilter(ts) AND replaceRegexpOne(toString(exporter_ip), '^::ffff:', '') = '${exporter}'\n  UNION ALL\n  SELECT exporter_ip, out_if, 'out', bytes FROM flows.${res} WHERE $__timeFilter(ts) AND replaceRegexpOne(toString(exporter_ip), '^::ffff:', '') = '${exporter}'\n)\nARRAY JOIN [dictGetOrDefault('flows.interfaces_dict', 'name', (exporter_ip, if_index), '')] AS name,\n           [dictGetOrDefault('flows.interfaces_dict', 'description', (exporter_ip, if_index), '')] AS description,\n           [dictGetOrDefault('flows.interfaces_dict', 'speed_bps', (exporter_ip, if_index), toUInt64(0))] AS speed\nWHERE if_index != 0\nGROUP BY if_index ORDER BY in_bytes + out_bytes DESC",
+          "refId": "A"
+        }
+      ],
+      "transformations": [],
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "speed"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "bps"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "in_avg_bps"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "bps"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "out_avg_bps"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "bps"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "in_bytes"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "decbytes"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "out_bytes"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "decbytes"
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

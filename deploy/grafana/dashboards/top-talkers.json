@@ -1,0 +1,383 @@
+{
+  "uid": "flowsvc-top-talkers",
+  "title": "flowsvc top talkers",
+  "description": "The busiest addresses and conversations, from raw (14 days).",
+  "tags": [
+    "flowsvc"
+  ],
+  "editable": true,
+  "graphTooltip": 1,
+  "refresh": "1m",
+  "schemaVersion": 39,
+  "version": 1,
+  "time": {
+    "from": "now-6h",
+    "to": "now"
+  },
+  "timepicker": {},
+  "annotations": {
+    "list": []
+  },
+  "links": [],
+  "templating": {
+    "list": [
+      {
+        "type": "query",
+        "name": "exporter",
+        "label": "Exporter",
+        "datasource": {
+          "type": "grafana-clickhouse-datasource",
+          "uid": "flowsvc-clickhouse"
+        },
+        "query": "SELECT DISTINCT replaceRegexpOne(toString(exporter_ip), '^::ffff:', '') FROM flows.raw WHERE $__timeFilter(ts) ORDER BY 1",
+        "definition": "",
+        "refresh": 2,
+        "multi": true,
+        "includeAll": true,
+        "sort": 1,
+        "hide": 0,
+        "current": {
+          "text": "All",
+          "value": "$__all"
+        }
+      }
+    ]
+  },
+  "panels": [
+    {
+      "type": "timeseries",
+      "id": 1,
+      "title": "Top sources",
+      "description": "The ten addresses that sent (or received) the most bytes in the range, in bits per second.",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "flowsvc-clickhouse"
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 0,
+        "y": 0
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "flowsvc-clickhouse"
+          },
+          "editorType": "sql",
+          "queryType": "sql",
+          "format": 0,
+          "rawSql": "WITH top AS (\n  SELECT src_addr FROM flows.raw WHERE $__timeFilter(ts) AND replaceRegexpOne(toString(exporter_ip), '^::ffff:', '') IN (${exporter:singlequote})\n  GROUP BY src_addr ORDER BY sum(bytes) DESC LIMIT 10\n)\nSELECT toStartOfInterval(ts, toIntervalSecond(greatest(intDiv(${__interval_ms}, 1000), 1))) AS time, replaceRegexpOne(toString(src_addr), '^::ffff:', '') AS addr, sum(bytes) * 8 / greatest(intDiv(${__interval_ms}, 1000), 1) AS bps\nFROM flows.raw\nWHERE $__timeFilter(ts) AND ts < toStartOfInterval(now(), toIntervalSecond(greatest(intDiv(${__interval_ms}, 1000), 1))) AND replaceRegexpOne(toString(exporter_ip), '^::ffff:', '') IN (${exporter:singlequote}) AND src_addr IN top\nGROUP BY time, addr ORDER BY time",
+          "refId": "A"
+        }
+      ],
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "right",
+          "calcs": [
+            "mean",
+            "max"
+          ],
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bps",
+          "min": 0,
+          "displayName": "${__field.labels.addr}",
+          "custom": {
+            "fillOpacity": 10,
+            "lineWidth": 1,
+            "showPoints": "never",
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            }
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "type": "timeseries",
+      "id": 2,
+      "title": "Top destinations",
+      "description": "The ten addresses that sent (or received) the most bytes in the range, in bits per second.",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "flowsvc-clickhouse"
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 12,
+        "y": 0
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "flowsvc-clickhouse"
+          },
+          "editorType": "sql",
+          "queryType": "sql",
+          "format": 0,
+          "rawSql": "WITH top AS (\n  SELECT dst_addr FROM flows.raw WHERE $__timeFilter(ts) AND replaceRegexpOne(toString(exporter_ip), '^::ffff:', '') IN (${exporter:singlequote})\n  GROUP BY dst_addr ORDER BY sum(bytes) DESC LIMIT 10\n)\nSELECT toStartOfInterval(ts, toIntervalSecond(greatest(intDiv(${__interval_ms}, 1000), 1))) AS time, replaceRegexpOne(toString(dst_addr), '^::ffff:', '') AS addr, sum(bytes) * 8 / greatest(intDiv(${__interval_ms}, 1000), 1) AS bps\nFROM flows.raw\nWHERE $__timeFilter(ts) AND ts < toStartOfInterval(now(), toIntervalSecond(greatest(intDiv(${__interval_ms}, 1000), 1))) AND replaceRegexpOne(toString(exporter_ip), '^::ffff:', '') IN (${exporter:singlequote}) AND dst_addr IN top\nGROUP BY time, addr ORDER BY time",
+          "refId": "A"
+        }
+      ],
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "right",
+          "calcs": [
+            "mean",
+            "max"
+          ],
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bps",
+          "min": 0,
+          "displayName": "${__field.labels.addr}",
+          "custom": {
+            "fillOpacity": 10,
+            "lineWidth": 1,
+            "showPoints": "never",
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            }
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "type": "table",
+      "id": 3,
+      "title": "Top conversations",
+      "description": "Source, destination, protocol and destination port, by bytes over the whole range.",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "flowsvc-clickhouse"
+      },
+      "gridPos": {
+        "h": 12,
+        "w": 24,
+        "x": 0,
+        "y": 9
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "flowsvc-clickhouse"
+          },
+          "editorType": "sql",
+          "queryType": "sql",
+          "format": 1,
+          "rawSql": "SELECT replaceRegexpOne(toString(src_addr), '^::ffff:', '') AS source, replaceRegexpOne(toString(dst_addr), '^::ffff:', '') AS destination, proto, dst_port,\n       if(argMax(src_site, ts) = '', '(no site)', argMax(src_site, ts)) AS src_site, if(argMax(dst_site, ts) = '', '(no site)', argMax(dst_site, ts)) AS dst_site,\n       sum(bytes) AS total_bytes, sum(packets) AS total_packets, count() AS total_flows,\n       sum(bytes) * 8 / greatest(dateDiff('second', $__fromTime, $__toTime), 1) AS avg_bps\nFROM flows.raw\nWHERE $__timeFilter(ts) AND replaceRegexpOne(toString(exporter_ip), '^::ffff:', '') IN (${exporter:singlequote})\nGROUP BY src_addr, dst_addr, proto, dst_port\nORDER BY total_bytes DESC LIMIT 50",
+          "refId": "A"
+        }
+      ],
+      "transformations": [],
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "total_bytes"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "decbytes"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "avg_bps"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "bps"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "total_packets"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "short"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "total_flows"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "short"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "type": "table",
+      "id": 4,
+      "title": "Top sources",
+      "description": "",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "flowsvc-clickhouse"
+      },
+      "gridPos": {
+        "h": 10,
+        "w": 12,
+        "x": 0,
+        "y": 21
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "flowsvc-clickhouse"
+          },
+          "editorType": "sql",
+          "queryType": "sql",
+          "format": 1,
+          "rawSql": "SELECT replaceRegexpOne(toString(src_addr), '^::ffff:', '') AS source, if(argMax(src_site, ts) = '', '(no site)', argMax(src_site, ts)) AS site, argMax(src_role, ts) AS role, argMax(src_as, ts) AS asn,\n       sum(bytes) AS total_bytes, sum(bytes) * 8 / greatest(dateDiff('second', $__fromTime, $__toTime), 1) AS avg_bps\nFROM flows.raw WHERE $__timeFilter(ts) AND replaceRegexpOne(toString(exporter_ip), '^::ffff:', '') IN (${exporter:singlequote})\nGROUP BY src_addr ORDER BY total_bytes DESC LIMIT 25",
+          "refId": "A"
+        }
+      ],
+      "transformations": [],
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "total_bytes"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "decbytes"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "avg_bps"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "bps"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "type": "table",
+      "id": 5,
+      "title": "Top destinations",
+      "description": "",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "flowsvc-clickhouse"
+      },
+      "gridPos": {
+        "h": 10,
+        "w": 12,
+        "x": 12,
+        "y": 21
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "flowsvc-clickhouse"
+          },
+          "editorType": "sql",
+          "queryType": "sql",
+          "format": 1,
+          "rawSql": "SELECT replaceRegexpOne(toString(dst_addr), '^::ffff:', '') AS destination, if(argMax(dst_site, ts) = '', '(no site)', argMax(dst_site, ts)) AS site, argMax(dst_role, ts) AS role, argMax(dst_as, ts) AS asn,\n       sum(bytes) AS total_bytes, sum(bytes) * 8 / greatest(dateDiff('second', $__fromTime, $__toTime), 1) AS avg_bps\nFROM flows.raw WHERE $__timeFilter(ts) AND replaceRegexpOne(toString(exporter_ip), '^::ffff:', '') IN (${exporter:singlequote})\nGROUP BY dst_addr ORDER BY total_bytes DESC LIMIT 25",
+          "refId": "A"
+        }
+      ],
+      "transformations": [],
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "total_bytes"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "decbytes"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "avg_bps"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "bps"
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}
