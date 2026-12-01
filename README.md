@@ -9,10 +9,10 @@ deployed on its own.
 
 **Status: ingest works, query is being built.** `flow-collector`,
 `flow-writer` and `flowctl` take flows from UDP to ClickHouse. `flow-api`
-answers time-series queries (`POST /v1/query/timeseries`) behind bearer
-tokens, from the rollups where they can and raw flows where they must;
-`GET /v1/dimensions` lists what a query may ask for, and
-`/v1/openapi.yaml` is the contract. Top-N, Sankey and raw-flow queries come
+answers time-series, top-N and Sankey queries (`POST /v1/query/timeseries`,
+`/topn`, `/sankey`) behind bearer tokens, from the rollups where they can
+and raw flows where they must; `GET /v1/dimensions` lists what a query may
+ask for, and `/v1/openapi.yaml` is the contract. Raw-flow search comes
 next.
 
 | Command | Role |

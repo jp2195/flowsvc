@@ -156,6 +156,14 @@ func TestRun(t *testing.T) {
 	if code, body := post(t, base+"/v1/query/timeseries", "ops-token", q[:len(q)-1]+`, "dimensions": ["src_port"]}`); code != 400 {
 		t.Errorf("a duplicate key: %d %s", code, body)
 	}
+	whole := fmt.Sprintf(`{"time_range": {"from": %q, "to": %q}, "metric": "bytes", "dimensions": ["src_as", "dst_addr"]}`,
+		from.Format(time.RFC3339), from.Add(time.Hour).Format(time.RFC3339))
+	if code, body := post(t, base+"/v1/query/topn", "ops-token", whole); code != 200 || !strings.Contains(body, `"source":"raw"`) {
+		t.Errorf("/v1/query/topn = %d %s", code, body)
+	}
+	if code, body := post(t, base+"/v1/query/sankey", "ops-token", whole); code != 200 || !strings.Contains(body, `"nodes":[]`) {
+		t.Errorf("/v1/query/sankey = %d %s", code, body)
+	}
 	if code, body := get(t, base+"/v1/dimensions", "ops-token"); code != 200 || !strings.Contains(body, `"name":"src_as"`) {
 		t.Errorf("/v1/dimensions = %d %s", code, body)
 	}

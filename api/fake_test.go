@@ -70,3 +70,42 @@ func goldenTotal() query.Timeseries {
 		Timestamps: []time.Time{t0}, Series: []query.Series{},
 	}
 }
+
+func (fakeQuerier) TopN(_ context.Context, r query.TopNRequest) (*query.TopN, error) {
+	if r.Limit == 999 {
+		return nil, errDatabase
+	}
+	t := goldenTopN()
+	return &t, nil
+}
+
+func (fakeQuerier) Sankey(_ context.Context, r query.SankeyRequest) (*query.Sankey, error) {
+	if r.Limit == 499 {
+		return nil, invalidErr
+	}
+	sk := goldenSankey()
+	return &sk, nil
+}
+
+func goldenTopN() query.TopN {
+	other := 12.5
+	return query.TopN{
+		Source: query.SourceRollup1h, From: goldenTime(), To: goldenTime().Add(time.Hour), Metric: query.MetricBytes,
+		Dimensions: []string{"src_as", "dst_addr"},
+		Rows: []query.Row{
+			{Key: []any{uint64(64496), "203.0.113.1"}, Value: 3000},
+			{Key: []any{uint64(64497), "2001:db8::2"}, Value: 500},
+		},
+		Other: &other, Total: 3512.5,
+	}
+}
+
+func goldenSankey() query.Sankey {
+	return query.Sankey{
+		Source: query.SourceRaw, From: goldenTime(), To: goldenTime().Add(time.Hour), Metric: query.MetricFlows,
+		Dimensions: []string{"src_site", "dst_as"},
+		Nodes:      []query.Node{{Dimension: "src_site", Value: "ams1"}, {Dimension: "dst_as", Value: uint64(64511)}},
+		Links:      []query.Link{{Source: 0, Target: 1, Value: 7}},
+		Total:      7,
+	}
+}

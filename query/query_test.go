@@ -58,7 +58,7 @@ func TestRouting(t *testing.T) {
 		{"raw, over a week", month, "1d", []string{"dst_addr"}, nil, ""},
 		{"rollup, a month", month, "1h", []string{"src_as"}, nil, SourceRollup1h},
 	} {
-		pl, err := planQuery(c.tr, c.gran, c.dims, 2, MetricBytes, c.filter)
+		pl, err := planQuery(c.tr, c.gran, c.dims, 0, 2, MetricBytes, c.filter)
 		switch {
 		case c.want == "" && err == nil:
 			t.Errorf("%s: routed to %s, want refused", c.name, pl.source)
@@ -74,7 +74,7 @@ func TestRouting(t *testing.T) {
 
 func TestAlignment(t *testing.T) {
 	tr := TimeRange{From: day.From.Add(90 * time.Second), To: day.From.Add(10*time.Minute + time.Second)}
-	pl, err := planQuery(tr, "5m", nil, 2, MetricBytes, nil)
+	pl, err := planQuery(tr, "5m", nil, 0, 2, MetricBytes, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -128,7 +128,7 @@ func TestPlanRefusals(t *testing.T) {
 		"bad prefix":          {day, "1m", nil, MetricBytes, ptr(cond("src_addr", OpInCIDR, "192.0.2.1"))},
 		"long string":         {day, "1m", nil, MetricBytes, ptr(cond("src_site", OpIn, strings.Repeat("x", maxStringValue+1)))},
 	} {
-		_, err := planQuery(c.tr, c.gran, c.dims, 2, c.metric, c.filter)
+		_, err := planQuery(c.tr, c.gran, c.dims, 0, 2, c.metric, c.filter)
 		if !IsInvalid(err) {
 			t.Errorf("%s: %v, want an InvalidError", name, err)
 		}
@@ -142,7 +142,7 @@ func ptr[T any](v T) *T { return &v }
 func TestNoCallerTextInSQL(t *testing.T) {
 	evil := "x') OR 1=1 --"
 	f := Filter{Or: []Filter{cond("src_site", OpIn, evil), cond("exporter_name", OpNotIn, evil)}}
-	pl, err := planQuery(day, "1m", []string{"src_site"}, 2, MetricBytes, &f)
+	pl, err := planQuery(day, "1m", []string{"src_site"}, 0, 2, MetricBytes, &f)
 	if err != nil {
 		t.Fatal(err)
 	}

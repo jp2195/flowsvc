@@ -130,3 +130,17 @@ func (m Metric) rate() (bool, float64) {
 	}
 	return false, 1
 }
+
+// Bounds are a request's limits: how many dimensions, and the largest and
+// default limit.
+type Bounds struct {
+	MinDims, MaxDims       int
+	DefaultLimit, MaxLimit int
+}
+
+// RequestBounds maps each query to its bounds, for the API's contract test.
+var RequestBounds = map[string]Bounds{
+	"TimeseriesRequest": {0, maxTimeseriesDims, DefaultLimit, MaxLimit},
+	"TopNRequest":       {1, maxTopNDims, DefaultTopNLimit, MaxTopNLimit},
+	"SankeyRequest":     {minSankeyDims, maxSankeyDims, DefaultSankeyLimit, MaxSankeyLimit},
+}
