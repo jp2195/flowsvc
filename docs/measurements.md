@@ -29,9 +29,38 @@ RATE=100000 DURATION=30m scripts/loadtest.sh
 
 ## Runs
 
-### The gate: 8 vCPU Linux, 30 minutes
+### The gate: 8 vCPUs on Linux, 30 minutes, 2026-12-01
 
-Not run yet.
+Every target met.
+
+Host: AMD Ryzen 9 9950X3D (16 cores, 32 threads), 91 GiB, Linux
+7.0.0-44-generic, Docker Engine 29.10.1, `rmem_max` 32 MiB. Docker had all
+32 CPUs; the collector was held to 8, and every other service ran on the
+same host, alongside unrelated workloads using about 2 cores.
+
+`RATE=100000 DURATION=30m scripts/loadtest.sh`, measured from
+21:32:34Z after a 60 s warm-up:
+
+| Measure | Value | Target | Result |
+|---|---|---|---|
+| Flows/s taken in | 100000 | >= 99% of 100000 | pass |
+| Kernel drops (%) | 0.0000 | < 0.1 | pass |
+| Flows dropped | 0 | 0 | pass |
+| Flows written to ClickHouse (ratio) | 1.0000 | >= 0.999 | pass |
+| Max writer lag (s) | 0.00 | < 5 | pass |
+| Publish ack p99 (ms) | 8 | | |
+| Collector CPU (cores) | 0.17 | | |
+| Writer CPU (cores) | 0.05 | | |
+| Collector peak RSS (MiB) | 67 | | |
+
+Checked outside Prometheus: `flows.raw` holds 179,999,975 rows timestamped
+inside the 30-minute window, 25 short of 100,000 × 1,800, which is one
+datagram straddling the window's edge.
+
+The dev stack caps FLOWS at 1 GiB, which the stream reached about two and
+a half minutes in; it then discarded its oldest messages for the rest of
+the run (about 178,000 batches) with no effect on intake, publish acks or
+writer lag.
 
 ### Dry run: Docker Desktop, 2026-11-30
 
