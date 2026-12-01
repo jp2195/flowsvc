@@ -4,3 +4,10 @@
 CREATE USER IF NOT EXISTS flowsvc_writer IDENTIFIED BY 'flowsvc_writer';
 GRANT flow_writer TO flowsvc_writer;
 SET DEFAULT ROLE flow_writer TO flowsvc_writer;
+
+-- Grafana's datasource: read-only. readonly = 2, not 1: it forbids every
+-- write just the same, but lets a query set its own limits, and the
+-- ClickHouse plugin sets max_execution_time on every query (refused under 1).
+CREATE USER IF NOT EXISTS flowsvc_grafana IDENTIFIED BY 'flowsvc_grafana' SETTINGS readonly = 2;
+GRANT flow_read TO flowsvc_grafana;
+SET DEFAULT ROLE flow_read TO flowsvc_grafana;

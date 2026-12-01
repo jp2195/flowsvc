@@ -1,0 +1,18 @@
+# The dev stack's ClickHouse, as flowsvc_grafana: read-only, with the
+# flow_read role (deploy/dev/clickhouse-users.sql). In a deployment, point
+# it at your ClickHouse with a user holding flow_read; the dashboards find
+# it by uid.
+apiVersion: 1
+datasources:
+  - name: ClickHouse
+    uid: flowsvc-clickhouse
+    type: grafana-clickhouse-datasource
+    access: proxy
+    jsonData:
+      host: clickhouse
+      port: 9000
+      protocol: native
+      defaultDatabase: flows
+      username: flowsvc_grafana
+    secureJsonData:
+      password: flowsvc_grafana

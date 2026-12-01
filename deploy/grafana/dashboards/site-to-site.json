@@ -1,0 +1,272 @@
+{
+  "uid": "flowsvc-site-to-site",
+  "title": "flowsvc site to site",
+  "description": "Traffic between sites, from the rollups. Sites come from flowsvc's prefix reference data; (no site) is traffic from or to a prefix with none.",
+  "tags": [
+    "flowsvc"
+  ],
+  "editable": true,
+  "graphTooltip": 1,
+  "refresh": "1m",
+  "schemaVersion": 39,
+  "version": 1,
+  "time": {
+    "from": "now-6h",
+    "to": "now"
+  },
+  "timepicker": {},
+  "annotations": {
+    "list": []
+  },
+  "links": [],
+  "templating": {
+    "list": [
+      {
+        "type": "custom",
+        "name": "res",
+        "label": "Resolution",
+        "query": "rollup_1m,rollup_1h",
+        "current": {
+          "text": "rollup_1m",
+          "value": "rollup_1m"
+        },
+        "options": [],
+        "hide": 0,
+        "description": "rollup_1m: by the minute, 90 days. rollup_1h: by the hour, two years."
+      },
+      {
+        "type": "query",
+        "name": "exporter",
+        "label": "Exporter",
+        "datasource": {
+          "type": "grafana-clickhouse-datasource",
+          "uid": "flowsvc-clickhouse"
+        },
+        "query": "SELECT DISTINCT replaceRegexpOne(toString(exporter_ip), '^::ffff:', '') FROM flows.rollup_1m WHERE $__timeFilter(ts) ORDER BY 1",
+        "definition": "",
+        "refresh": 2,
+        "multi": true,
+        "includeAll": true,
+        "sort": 1,
+        "hide": 0,
+        "current": {
+          "text": "All",
+          "value": "$__all"
+        }
+      }
+    ]
+  },
+  "panels": [
+    {
+      "type": "table",
+      "id": 1,
+      "title": "Matrix (bytes)",
+      "description": "Rows are source sites, columns destination sites.",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "flowsvc-clickhouse"
+      },
+      "gridPos": {
+        "h": 11,
+        "w": 24,
+        "x": 0,
+        "y": 0
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "flowsvc-clickhouse"
+          },
+          "editorType": "sql",
+          "queryType": "sql",
+          "format": 1,
+          "rawSql": "SELECT if(src_site = '', '(no site)', src_site) AS source, if(dst_site = '', '(no site)', dst_site) AS destination, sum(bytes) AS bytes\nFROM flows.${res}\nWHERE $__timeFilter(ts) AND replaceRegexpOne(toString(exporter_ip), '^::ffff:', '') IN (${exporter:singlequote})\nGROUP BY source, destination",
+          "refId": "A"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "groupingToMatrix",
+          "options": {
+            "columnField": "destination",
+            "rowField": "source",
+            "valueField": "bytes",
+            "emptyValue": "zero"
+          }
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "decbytes"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "source\\destination"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "string"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "type": "timeseries",
+      "id": 2,
+      "title": "Top site pairs",
+      "description": "",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "flowsvc-clickhouse"
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 24,
+        "x": 0,
+        "y": 11
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "flowsvc-clickhouse"
+          },
+          "editorType": "sql",
+          "queryType": "sql",
+          "format": 0,
+          "rawSql": "WITH top AS (\n  SELECT src_site, dst_site FROM flows.${res} WHERE $__timeFilter(ts) AND replaceRegexpOne(toString(exporter_ip), '^::ffff:', '') IN (${exporter:singlequote})\n  GROUP BY src_site, dst_site ORDER BY sum(bytes) DESC LIMIT 10\n)\nSELECT toStartOfInterval(ts, toIntervalSecond(greatest(intDiv(${__interval_ms}, 1000), if('${res}' = 'rollup_1h', 3600, 60)))) AS time, concat(if(src_site = '', '(no site)', src_site), ' \u2192 ', if(dst_site = '', '(no site)', dst_site)) AS pair, sum(bytes) * 8 / greatest(intDiv(${__interval_ms}, 1000), if('${res}' = 'rollup_1h', 3600, 60)) AS bps\nFROM flows.${res}\nWHERE $__timeFilter(ts) AND ts < toStartOfInterval(now(), toIntervalSecond(greatest(intDiv(${__interval_ms}, 1000), if('${res}' = 'rollup_1h', 3600, 60)))) AND replaceRegexpOne(toString(exporter_ip), '^::ffff:', '') IN (${exporter:singlequote}) AND (src_site, dst_site) IN top\nGROUP BY time, pair ORDER BY time",
+          "refId": "A"
+        }
+      ],
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "right",
+          "calcs": [
+            "mean",
+            "max"
+          ],
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bps",
+          "min": 0,
+          "displayName": "${__field.labels.pair}",
+          "custom": {
+            "fillOpacity": 10,
+            "lineWidth": 1,
+            "showPoints": "never",
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            }
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "type": "table",
+      "id": 3,
+      "title": "Site pairs",
+      "description": "",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "flowsvc-clickhouse"
+      },
+      "gridPos": {
+        "h": 10,
+        "w": 24,
+        "x": 0,
+        "y": 20
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "flowsvc-clickhouse"
+          },
+          "editorType": "sql",
+          "queryType": "sql",
+          "format": 1,
+          "rawSql": "SELECT if(src_site = '', '(no site)', src_site) AS source, if(dst_site = '', '(no site)', dst_site) AS destination, sum(bytes) AS total_bytes, sum(packets) AS total_packets,\n       sum(flows) AS total_flows, sum(bytes) * 8 / greatest(dateDiff('second', $__fromTime, $__toTime), 1) AS avg_bps\nFROM flows.${res}\nWHERE $__timeFilter(ts) AND replaceRegexpOne(toString(exporter_ip), '^::ffff:', '') IN (${exporter:singlequote})\nGROUP BY source, destination ORDER BY total_bytes DESC",
+          "refId": "A"
+        }
+      ],
+      "transformations": [],
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "total_bytes"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "decbytes"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "avg_bps"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "bps"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "total_packets"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "short"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "total_flows"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "short"
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}
