@@ -1,0 +1,142 @@
+package api
+
+import (
+	"bytes"
+	"encoding/json"
+	"log/slog"
+	"net/http/httptest"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jp2195/flowsvc/query"
+)
+
+const validBody = `{"time_range": {"from": "2026-11-30T00:00:00Z", "to": "2026-11-30T01:00:00Z"}, "granularity": "5m", "metric": "bytes"`
+
+func post(s *Server, body string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest("POST", "/v1/query/timeseries", strings.NewReader(body))
+	req.Header.Set("Authorization", "Bearer "+testToken)
+	rec := httptest.NewRecorder()
+	s.Handler().ServeHTTP(rec, req)
+	return rec
+}
+
+func errorOf(t *testing.T, rec *httptest.ResponseRecorder) ErrorBody {
+	t.Helper()
+	var e ErrorResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &e); err != nil {
+		t.Fatalf("not an ErrorResponse: %s", rec.Body)
+	}
+	return e.Error
+}
+
+func TestTimeseriesBadRequests(t *testing.T) {
+	s := newTestServer(t)
+	for name, c := range map[string]struct{ body, msg string }{
+		"not JSON":         {"{", "body:"},
+		"unknown field":    {validBody + `, "granularty": "1m"}`, "granularty"},
+		"trailing data":    {validBody + `} {}`, "after the JSON object"},
+		"duplicate key":    {validBody + `, "metric": "flows"}`, "twice"},
+		"wrong type":       {validBody + `, "limit": "ten"}`, "body:"},
+		"too large":        {validBody + `, "dimensions": ["` + strings.Repeat("x", maxBodyBytes) + `"]}`, "larger than"},
+		"query refuses it": {validBody + `, "limit": 49}`, "granularity"},
+	} {
+		rec := post(s, c.body)
+		if rec.Code != 400 {
+			t.Errorf("%s: %d, want 400", name, rec.Code)
+			continue
+		}
+		if e := errorOf(t, rec); e.Code != ErrInvalidParam || !strings.Contains(e.Message, c.msg) {
+			t.Errorf("%s: %+v, want invalid_param mentioning %q", name, e, c.msg)
+		}
+	}
+}
+
+func TestCheckDuplicateKeys(t *testing.T) {
+	for body, dup := range map[string]bool{
+		`{"a": 1, "b": 2}`:                          false,
+		`{"a": 1, "a": 2}`:                          true,
+		`{"a": {"b": 1}, "b": {"b": 2}}`:            false,
+		`{"a": {"b": 1, "b": 2}}`:                   true,
+		`{"a": [{"b": 1}, {"b": 2}], "c": "a"}`:     false,
+		`{"a": [{"b": 1, "b": 2}]}`:                 true,
+		`{"a": [1, "a", {"a": 1}], "b": 1, "b": 1}`: true,
+		`{"a": "b", "b": "a"}`:                      false,
+		`{"a": {}, "a": []}`:                        true,
+		`[{"a": 1}, {"a": 1}]`:                      false,
+	} {
+		if err := checkDuplicateKeys([]byte(body)); (err != nil) != dup {
+			t.Errorf("%s: %v, want duplicate=%v", body, err, dup)
+		}
+	}
+}
+
+// TestInternalErrorsGoToTheLog: a database failure answers 500 with a
+// reference, and only the log, under that reference, holds the cause.
+func TestInternalErrorsGoToTheLog(t *testing.T) {
+	var log bytes.Buffer
+	s, err := NewServer(Options{
+		Tokens: []Token{{Name: "ops", Token: apiToken(testToken)}},
+		Query:  fakeQuerier{}, Logger: slog.New(slog.NewTextHandler(&log, nil)),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := post(s, validBody+`, "limit": 50}`)
+	if rec.Code != 500 {
+		t.Fatalf("%d, want 500", rec.Code)
+	}
+	e := errorOf(t, rec)
+	m := regexp.MustCompile(`^internal error; the server log records the cause under ref=([0-9a-f]{16})$`).FindStringSubmatch(e.Message)
+	if e.Code != ErrInternal || m == nil {
+		t.Fatalf("%+v", e)
+	}
+	if strings.Contains(rec.Body.String(), "10.0.0.9") {
+		t.Errorf("the response carries the cause: %s", rec.Body)
+	}
+	line := log.String()
+	if !strings.Contains(line, "ref="+m[1]) || !strings.Contains(line, "10.0.0.9:9000") || !strings.Contains(line, "caller=ops") {
+		t.Errorf("log lacks the ref, cause or caller: %s", line)
+	}
+	if strings.Contains(line, "hunter2") {
+		t.Errorf("log carries a password: %s", line)
+	}
+}
+
+func TestTimeseriesWireShape(t *testing.T) {
+	ts := goldenTimeseries()
+	r := newTimeseriesResponse(&ts)
+	b, _ := json.Marshal(r)
+	for _, want := range []string{
+		`"timestamps":["2026-11-30T12:00:00Z","2026-11-30T12:05:00Z"]`,
+		`"key":{"exporter_ip":"192.0.2.1","src_as":64496}`,
+		`"key":null,"other":true`,
+		`"time_range":{"from":"2026-11-30T12:00:00Z","to":"2026-11-30T12:10:00Z"}`,
+	} {
+		if !strings.Contains(string(b), want) {
+			t.Errorf("response lacks %s:\n%s", want, b)
+		}
+	}
+	total := query.Timeseries{Dimensions: []string{}, Timestamps: []time.Time{goldenTime()},
+		Series: []query.Series{{Key: []any{}, Values: []float64{1}}}}
+	b, _ = json.Marshal(newTimeseriesResponse(&total))
+	if !strings.Contains(string(b), `"key":{}`) {
+		t.Errorf("a total series' key is not {}: %s", b)
+	}
+}
+
+func TestCatalog(t *testing.T) {
+	c := newCatalog()
+	ops := map[string]string{}
+	for _, d := range c.Dimensions {
+		ops[d.Name] = strings.Join(d.Ops, ",")
+	}
+	if ops["src_addr"] != "in,not_in,in_cidr,not_in_cidr" || ops["src_as"] != "in,not_in" || ops["src_site"] != "in,not_in" {
+		t.Errorf("ops = %v", ops)
+	}
+	if c.MaxRawRangeSecond != 7*24*3600 || len(c.Granularities) == 0 || len(c.Metrics) != 5 {
+		t.Errorf("catalog = %+v", c)
+	}
+}

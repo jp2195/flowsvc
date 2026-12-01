@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/ClickHouse/ch-go"
+	"github.com/ClickHouse/ch-go/chpool"
 	"github.com/ClickHouse/ch-go/proto"
 
 	"github.com/jp2195/netkit/buildinfo"
@@ -32,6 +33,7 @@ import (
 
 	"github.com/jp2195/flowsvc/api"
 	"github.com/jp2195/flowsvc/deploy/clickhouse"
+	"github.com/jp2195/flowsvc/query"
 )
 
 // Listener timeouts. WriteTimeout covers handler time as well as the write,
@@ -72,28 +74,37 @@ func main() {
 // run is flow-api until ctx is done. onListen, if set, is told both
 // listeners' addresses once they are bound (tests listen on port 0).
 //
-// The order is: build the API (which checks the tokens), then reach
-// ClickHouse, so a bad token list fails on itself and not on whatever the
-// database was doing.
+// The order is: check the tokens, then reach ClickHouse, so a bad token
+// list fails on itself and not on whatever the database was doing.
 func run(ctx context.Context, cfg Config, onListen func(apiAddr, metricsAddr string)) error {
 	slog.Info("flow-api starting", "version", buildinfo.Version,
 		"revision", buildinfo.Rev(), "goversion", runtime.Version())
-	srv, err := api.NewServer(api.Options{Tokens: cfg.Tokens, Version: buildinfo.Version})
-	if err != nil {
-		return err
+	if err := api.CheckTokens(cfg.Tokens); err != nil {
+		return fmt.Errorf("api: %w", err)
 	}
 	chOpts, db, err := cfg.clickHouse()
 	if err != nil {
 		return err
 	}
-	if err := checkSchema(ctx, chOpts, db); err != nil {
+	pool, err := chpool.New(ctx, chpool.Options{ClientOptions: chOpts, MaxConns: int32(cfg.ClickHouseMaxConns)})
+	if err != nil {
+		return fmt.Errorf("connect clickhouse: %w", redact.Err(err))
+	}
+	defer pool.Close()
+	if err := checkSchema(ctx, pool, db); err != nil {
+		return err
+	}
+	srv, err := api.NewServer(api.Options{
+		Tokens: cfg.Tokens, Version: buildinfo.Version, Query: query.New(pool, db), Logger: slog.Default(),
+	})
+	if err != nil {
 		return err
 	}
 
-	// /readyz reports whether ClickHouse answers, on a connection of its
-	// own, at most once per cache period.
+	// /readyz reports whether ClickHouse answers, at most once per cache
+	// period.
 	metricsMux, err := health.MetricsMux("flowsvc", "api",
-		health.Cached(func(ctx context.Context) error { return pingClickHouse(ctx, chOpts) }),
+		health.Cached(func(ctx context.Context) error { return redact.Err(pool.Ping(ctx)) }),
 		srv.Metrics())
 	if err != nil {
 		return fmt.Errorf("metrics: %w", err)
@@ -151,14 +162,9 @@ var errSchemaVersion = errors.New("flow-api: unexpected schema version")
 // checkSchema refuses a database whose schema_version is not
 // clickhouse.ExpectedSchemaVersion, so the API never answers from columns
 // it does not know.
-func checkSchema(ctx context.Context, o ch.Options, db string) error {
-	c, err := ch.Dial(ctx, o)
-	if err != nil {
-		return fmt.Errorf("connect clickhouse: %w", redact.Err(err))
-	}
-	defer c.Close()
+func checkSchema(ctx context.Context, pool *chpool.Pool, db string) error {
 	var v proto.ColUInt32
-	err = c.Do(ctx, ch.Query{
+	err := pool.Do(ctx, ch.Query{
 		Body:   "SELECT max(version) FROM " + db + ".schema_version",
 		Result: proto.Results{{Name: "max(version)", Data: &v}},
 	})
@@ -174,13 +180,4 @@ func checkSchema(ctx context.Context, o ch.Options, db string) error {
 			errSchemaVersion, db, got, clickhouse.ExpectedSchemaVersion)
 	}
 	return nil
-}
-
-func pingClickHouse(ctx context.Context, o ch.Options) error {
-	c, err := ch.Dial(ctx, o)
-	if err != nil {
-		return redact.Err(err)
-	}
-	defer c.Close()
-	return redact.Err(c.Ping(ctx))
 }
