@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -163,6 +164,11 @@ func TestRun(t *testing.T) {
 	}
 	if code, body := post(t, base+"/v1/query/sankey", "ops-token", whole); code != 200 || !strings.Contains(body, `"nodes":[]`) {
 		t.Errorf("/v1/query/sankey = %d %s", code, body)
+	}
+	flowsURL := base + "/v1/flows?from=" + from.Format(time.RFC3339) + "&to=" + from.Add(time.Hour).Format(time.RFC3339) +
+		"&filter=" + url.QueryEscape(`{"dimension": "dst_port", "op": "in", "values": [443]}`)
+	if code, body := get(t, flowsURL, "ops-token"); code != 200 || !strings.Contains(body, `"data":[]`) {
+		t.Errorf("/v1/flows = %d %s", code, body)
 	}
 	if code, body := get(t, base+"/v1/dimensions", "ops-token"); code != 200 || !strings.Contains(body, `"name":"src_as"`) {
 		t.Errorf("/v1/dimensions = %d %s", code, body)
