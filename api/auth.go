@@ -21,6 +21,23 @@ type Token struct {
 	// Tenant is whose ClickHouse user, limits and quota the token's
 	// queries run under. "" means DefaultTenant.
 	Tenant string `yaml:"tenant"`
+	// Role is what the token may do beyond reading: RoleEditor may change
+	// reference data. "" means RoleReader.
+	Role string `yaml:"role"`
+}
+
+// Token roles.
+const (
+	RoleReader = "reader"
+	RoleEditor = "editor"
+)
+
+// role returns the token's role, RoleReader when it names none.
+func (t Token) role() string {
+	if t.Role == "" {
+		return RoleReader
+	}
+	return t.Role
 }
 
 // DefaultTenant is the tenant of a token that names none.
@@ -59,6 +76,9 @@ func newAuth(tokens []Token) (func(http.Handler) http.Handler, error) {
 	for i, t := range tokens {
 		if t.Name == "" {
 			return nil, fmt.Errorf("tokens[%d]: name is empty", i)
+		}
+		if r := t.role(); r != RoleReader && r != RoleEditor {
+			return nil, fmt.Errorf("tokens[%d] (%q): role %q is neither %s nor %s", i, t.Name, t.Role, RoleReader, RoleEditor)
 		}
 		if prev, ok := names[t.Name]; ok {
 			return nil, fmt.Errorf("tokens[%d]: name %q is also tokens[%d]'s", i, t.Name, prev)

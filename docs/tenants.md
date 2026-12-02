@@ -69,10 +69,16 @@ tenants:
 tokens:
   - name: ops
     token: ...
+    role: editor
   - name: noc-grafana
     token: ...
     tenant: noc
 ```
+
+A token's `role` is `reader` unless it says `editor`. Readers query and
+read reference data; editors may also change reference data, and each
+change is recorded under the token's name. A tenant limits queries, not
+who may edit.
 
 The default tenant's request limit is the top-level `requests_per_second`
 and `burst`; `requests_per_second: 0` turns a tenant's limit off, and a

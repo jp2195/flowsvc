@@ -34,7 +34,7 @@ const testToken = "test-token-0123456789"
 func newTestServer(t *testing.T) *Server {
 	t.Helper()
 	s, err := NewServer(Options{Reference: fakeRef{},
-		Tokens:  []Token{{Name: "test", Token: apiToken(testToken)}},
+		Tokens:  []Token{{Name: "test", Token: apiToken(testToken), Role: RoleEditor}},
 		Version: "v0.0.0-test",
 		Tenants: map[string]Tenant{DefaultTenant: {Query: fakeQuerier{}}},
 	})
@@ -81,18 +81,21 @@ func documented(t *testing.T, doc *openapi3.T) map[string]map[string]*openapi3.O
 	return out
 }
 
-func routed(t *testing.T, s *Server) map[string]string {
+func routed(t *testing.T, s *Server) map[string]map[string]bool {
 	t.Helper()
-	out := map[string]string{}
+	out := map[string]map[string]bool{}
 	for _, p := range s.routePatterns() {
 		method, path, ok := strings.Cut(p, " ")
 		if !ok {
 			t.Fatalf("route pattern %q has no method", p)
 		}
-		if prev, dup := out[path]; dup {
-			t.Errorf("path %s is registered twice (%s and %s)", path, prev, method)
+		if out[path] == nil {
+			out[path] = map[string]bool{}
 		}
-		out[path] = method
+		if out[path][method] {
+			t.Errorf("%s %s is registered twice", method, path)
+		}
+		out[path][method] = true
 	}
 	if len(out) == 0 {
 		t.Fatal("the routing table is empty")
@@ -109,25 +112,22 @@ func TestEveryRouteIsDocumentedAndViceVersa(t *testing.T) {
 	s := newTestServer(t)
 	routes := routed(t, s)
 
-	for path, method := range routes {
+	for path, methods := range routes {
 		ops, ok := docs[path]
 		if !ok {
-			t.Errorf("route %s %s is served but absent from api/openapi.yaml", method, path)
+			t.Errorf("%s is served but absent from api/openapi.yaml", path)
 			continue
 		}
-		if _, ok := ops[method]; !ok {
-			t.Errorf("route %s %s is served but api/openapi.yaml documents another method", method, path)
+		for method := range methods {
+			if _, ok := ops[method]; !ok {
+				t.Errorf("route %s %s is served but api/openapi.yaml does not document it", method, path)
+			}
 		}
 	}
 	for path, ops := range docs {
-		method, ok := routes[path]
-		if !ok {
-			t.Errorf("api/openapi.yaml documents %s but nothing serves it", path)
-			continue
-		}
 		for m := range ops {
-			if m != method {
-				t.Errorf("api/openapi.yaml documents %s %s but the mux serves %s", m, path, method)
+			if !routes[path][m] {
+				t.Errorf("api/openapi.yaml documents %s %s but nothing serves it", m, path)
 			}
 		}
 	}
@@ -199,6 +199,7 @@ func goldens() map[string][]any {
 	prefixRows, _ := fakeRef{}.List(context.Background(), refdata.KindPrefixes)
 	deviceRows, _ := fakeRef{}.List(context.Background(), refdata.KindDevices)
 	ifRows, _ := fakeRef{}.List(context.Background(), refdata.KindInterfaces)
+	importWarn := "the import counts, but ipam's older rows were not cleared yet; the next import clears them"
 	prov := RefProvenance{Source: "manual", ChangedBy: "ops-token", ChangedAt: "2026-11-30T12:00:00.000Z", Effective: true}
 	emptyTopN := query.TopN{Source: query.SourceRaw, Metric: query.MetricBPS, Dimensions: []string{"dst_port"}, Rows: []query.Row{}}
 	emptySankey := query.Sankey{Source: query.SourceRollup1m, Metric: query.MetricBytes, Dimensions: []string{"src_as", "dst_as"},
@@ -235,18 +236,27 @@ func goldens() map[string][]any {
 			query.SankeyRequest{TimeRange: tr, Metric: query.MetricFlows, Dimensions: []string{"src_site", "dst_site", "dst_as", "proto"}, Limit: 500},
 			map[string]any{"time_range": tr, "metric": "bytes", "dimensions": []string{"src_as", "dst_as"}, "filter": nil},
 		},
-		"DimensionKey":   {map[string]any{"src_as": 64496, "dst_addr": "2001:db8::1"}, map[string]any{}},
-		"TopNResponse":   {newTopNResponse(&topn), newTopNResponse(&emptyTopN)},
-		"SankeyResponse": {newSankeyResponse(&sankey), newSankeyResponse(&emptySankey)},
-		"RangeMeta":      {newTopNResponse(&topn).Meta},
-		"FlowsResponse":  {newFlowsResponse(&flows), newFlowsResponse(&query.Flows{Flows: []query.Flow{}})},
-		"Flow":           {newFlowsResponse(&flows).Data[0], newFlowsResponse(&flows).Data[1]},
-		"ListMeta":       {ListMeta{Total: 1212, Limit: 100, Offset: 0}},
-		"RefProvenance":  {prov},
-		"RefPrefix":      {newWireRef(refdata.KindPrefixes, prefixRows[0], true), newWireRef(refdata.KindPrefixes, prefixRows[1], false)},
-		"RefDevice":      {newWireRef(refdata.KindDevices, deviceRows[0], true)},
-		"RefInterface":   {newWireRef(refdata.KindInterfaces, ifRows[0], true)},
-		"RefImport":      {WireImport{Kind: "prefixes", Source: "netbox", Generation: "1796170000123456789", Rows: 1194, FinishedAt: "2026-11-30T12:00:00.000Z", ChangedBy: "", Current: false}},
+		"DimensionKey":      {map[string]any{"src_as": 64496, "dst_addr": "2001:db8::1"}, map[string]any{}},
+		"TopNResponse":      {newTopNResponse(&topn), newTopNResponse(&emptyTopN)},
+		"SankeyResponse":    {newSankeyResponse(&sankey), newSankeyResponse(&emptySankey)},
+		"RangeMeta":         {newTopNResponse(&topn).Meta},
+		"FlowsResponse":     {newFlowsResponse(&flows), newFlowsResponse(&query.Flows{Flows: []query.Flow{}})},
+		"Flow":              {newFlowsResponse(&flows).Data[0], newFlowsResponse(&flows).Data[1]},
+		"ListMeta":          {ListMeta{Total: 1212, Limit: 100, Offset: 0}},
+		"RefProvenance":     {prov},
+		"RefPrefix":         {newWireRef(refdata.KindPrefixes, prefixRows[0], true), newWireRef(refdata.KindPrefixes, prefixRows[1], false)},
+		"RefDevice":         {newWireRef(refdata.KindDevices, deviceRows[0], true)},
+		"RefInterface":      {newWireRef(refdata.KindInterfaces, ifRows[0], true)},
+		"RefImport":         {WireImport{Kind: "prefixes", Source: "netbox", Generation: "1796170000123456789", Rows: 1194, FinishedAt: "2026-11-30T12:00:00.000Z", ChangedBy: "", Current: false}},
+		"RefPrefixInput":    {map[string]any{"prefix": "192.0.2.0/25", "site": "ams1", "role": "x"}, map[string]any{"prefix": "2001:db8::/32"}},
+		"RefDeviceInput":    {map[string]any{"exporter_ip": "192.0.2.1", "name": "edge1"}},
+		"RefInterfaceInput": {map[string]any{"exporter_ip": "192.0.2.1", "if_index": 7, "speed_bps": 10000000000}},
+		"PrefixKey":         {map[string]any{"prefix": "192.0.2.0/25"}},
+		"DeviceKey":         {map[string]any{"exporter_ip": "2001:db8::1"}},
+		"InterfaceKey":      {map[string]any{"exporter_ip": "192.0.2.1", "if_index": 512}},
+		"WriteResponse":     {WriteResponse{Data: WriteResult{Rows: 2}}},
+		"ImportResponse": {ImportResponse{Data: WireImportResult{Source: "ipam", Generation: "1796170000123456789", Rows: 1}},
+			ImportResponse{Data: WireImportResult{Source: "ipam", Generation: "1", Rows: 0, Warning: &importWarn}}},
 		"Module": {
 			Module{ID: ModuleID, Title: "Flows", Version: "v1.2.3", APIBase: "/v1", UIEntry: &ui, Capabilities: []string{"example"}},
 			Module{ID: ModuleID, Title: "Flows", Version: "dev", APIBase: "/v1", UIEntry: nil, Capabilities: []string{}},
@@ -254,6 +264,7 @@ func goldens() map[string][]any {
 		"ErrorResponse": {
 			ErrorResponse{Error: ErrorBody{Code: ErrUnauthorized, Message: "missing or unrecognized bearer token"}},
 			ErrorResponse{Error: ErrorBody{Code: ErrInvalidParam, Message: "granularity: unknown \"2m\""}},
+			ErrorResponse{Error: ErrorBody{Code: ErrForbidden, Message: "this token may read but not change reference data"}},
 			ErrorResponse{Error: ErrorBody{Code: ErrInternal, Message: "internal error; the server log records the cause under ref=0123456789abcdef"}},
 		},
 	}
@@ -303,22 +314,27 @@ func TestResponsesMatchTheirSchemas(t *testing.T) {
 		for method, op := range ops {
 			var body io.Reader
 			target := path
+			example, hasExample := requestExamples[method+" "+path]
+			// An example is a query string, a body, or a query string then a
+			// newline then a body.
+			query, payload := "", example
+			if strings.HasPrefix(example, "?") {
+				query, payload, _ = strings.Cut(example, "\n")
+			}
 			if op.RequestBody != nil {
-				example, ok := requestExamples[method+" "+path]
-				if !ok {
+				if !hasExample || payload == "" {
 					t.Errorf("%s %s takes a body but requestExamples has none", method, path)
 					continue
 				}
-				validateRequest(t, op, method+" "+path, example)
-				body = strings.NewReader(example)
+				validateRequest(t, op, method+" "+path, payload)
+				body = strings.NewReader(payload)
 			}
 			for _, p := range op.Parameters {
 				if p.Value.Required {
-					example, ok := requestExamples[method+" "+path]
-					if !ok || !strings.HasPrefix(example, "?") {
+					if query == "" {
 						t.Errorf("%s %s has required parameters but requestExamples has no query string", method, path)
 					}
-					target = path + example
+					target = path + query
 					break
 				}
 			}
@@ -433,13 +449,21 @@ func TestEveryDocumentedPropertyIsRequired(t *testing.T) {
 // optionalByDesign are request properties a caller may leave out. Every
 // response property stays required.
 var optionalByDesign = map[string]bool{
-	"TimeseriesRequest.dimensions": true,
-	"TimeseriesRequest.filter":     true,
-	"TimeseriesRequest.limit":      true,
-	"TopNRequest.filter":           true,
-	"TopNRequest.limit":            true,
-	"SankeyRequest.filter":         true,
-	"SankeyRequest.limit":          true,
+	"TimeseriesRequest.dimensions":  true,
+	"TimeseriesRequest.filter":      true,
+	"TimeseriesRequest.limit":       true,
+	"TopNRequest.filter":            true,
+	"TopNRequest.limit":             true,
+	"SankeyRequest.filter":          true,
+	"SankeyRequest.limit":           true,
+	"RefPrefixInput.site":           true,
+	"RefPrefixInput.role":           true,
+	"RefDeviceInput.name":           true,
+	"RefDeviceInput.site":           true,
+	"RefDeviceInput.role":           true,
+	"RefInterfaceInput.name":        true,
+	"RefInterfaceInput.description": true,
+	"RefInterfaceInput.speed_bps":   true,
 }
 
 // requestExamples is a valid body for each operation that takes one.
@@ -455,6 +479,15 @@ var requestExamples = map[string]string{
 		url.QueryEscape(`{"and": [{"dimension": "dst_port", "op": "in", "values": [443]}, {"dimension": "src_addr", "op": "not_in_cidr", "values": ["10.0.0.0/8"]}]}`),
 	"POST /v1/query/sankey": `{"time_range": {"from": "2026-11-30T00:00:00Z", "to": "2026-12-01T00:00:00Z"},
 		"metric": "flows", "dimensions": ["src_site", "dst_site", "dst_as"]}`,
+	"PUT /v1/reference/prefixes":           `{"rows": [{"prefix": "192.0.2.0/25", "site": "ams1", "role": "infrastructure"}, {"prefix": "2001:db8:77::/48"}]}`,
+	"POST /v1/reference/prefixes/delete":   `{"keys": [{"prefix": "192.0.2.0/25"}]}`,
+	"POST /v1/reference/prefixes/import":   "?source=ipam\nprefix,site,role\n198.51.100.0/24,fra1,customer\n",
+	"PUT /v1/reference/devices":            `{"rows": [{"exporter_ip": "192.0.2.1", "name": "edge1-ams1", "site": "ams1"}]}`,
+	"POST /v1/reference/devices/delete":    `{"keys": [{"exporter_ip": "192.0.2.1"}]}`,
+	"POST /v1/reference/devices/import":    "?source=inventory\n{\"exporter_ip\": \"192.0.2.1\", \"name\": \"edge1-ams1\"}\n",
+	"PUT /v1/reference/interfaces":         `{"rows": [{"exporter_ip": "192.0.2.1", "if_index": 512, "name": "et-0/0/2", "speed_bps": 100000000000}]}`,
+	"POST /v1/reference/interfaces/delete": `{"keys": [{"exporter_ip": "192.0.2.1", "if_index": 512}]}`,
+	"POST /v1/reference/interfaces/import": "?source=snmp&allow_empty=true\nexporter_ip,if_index,name\n",
 }
 
 // validateRequest checks a request body against the operation's schema.
@@ -462,7 +495,10 @@ func validateRequest(t *testing.T, op *openapi3.Operation, name, body string) {
 	t.Helper()
 	mt := op.RequestBody.Value.Content.Get("application/json")
 	if mt == nil {
-		t.Errorf("%s: no application/json request body", name)
+		// A file upload (text/csv): its schema is a string, which any body is.
+		if op.RequestBody.Value.Content.Get("text/csv") == nil {
+			t.Errorf("%s: neither an application/json nor a text/csv request body", name)
+		}
 		return
 	}
 	var v any

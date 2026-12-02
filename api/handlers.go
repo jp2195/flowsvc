@@ -198,7 +198,12 @@ func (s *Server) handleDimensions(w http.ResponseWriter, _ *http.Request) {
 // duplicate keys, trailing data and bodies over maxBodyBytes. On failure it
 // has written the 400 and returns false.
 func (s *Server) decode(w http.ResponseWriter, r *http.Request, v any) bool {
-	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBodyBytes))
+	return s.decodeLimited(w, r, v, maxBodyBytes)
+}
+
+// decodeLimited is decode with a body cap of its own.
+func (s *Server) decodeLimited(w http.ResponseWriter, r *http.Request, v any, limit int64) bool {
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
 	if err == nil {
 		err = checkDuplicateKeys(body)
 	}
@@ -215,7 +220,7 @@ func (s *Server) decode(w http.ResponseWriter, r *http.Request, v any) bool {
 	if err != nil {
 		var tooBig *http.MaxBytesError
 		if errors.As(err, &tooBig) {
-			err = fmt.Errorf("larger than %d bytes", maxBodyBytes)
+			err = fmt.Errorf("larger than %d bytes", limit)
 		}
 		writeError(w, http.StatusBadRequest, ErrInvalidParam, "body: "+err.Error())
 		return false

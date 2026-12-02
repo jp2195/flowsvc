@@ -11,10 +11,13 @@ import (
 	"github.com/jp2195/flowsvc/refdata"
 )
 
-// Reference reads reference data; *refdata.Store is the real one.
+// Reference reads and writes reference data; StoreReference is the real
+// one.
 type Reference interface {
 	List(ctx context.Context, k refdata.Kind) ([]refdata.Row, error)
 	Imports(ctx context.Context, limit int) ([]refdata.Import, error)
+	// Write returns a writer whose changes are recorded as made by by.
+	Write(by string) ReferenceWriter
 }
 
 // Reference-listing limits.

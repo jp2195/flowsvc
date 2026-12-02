@@ -200,7 +200,7 @@ func TestLimitedRoutesDocument429(t *testing.T) {
 		method, path, _ := strings.Cut(rt.pattern, " ")
 		op := doc.Paths.Find(path).GetOperation(method)
 		documents := op.Responses.Status(429) != nil
-		if !rt.queries && !rt.limited {
+		if !rt.queries && !rt.limited && !rt.edits {
 			if documents {
 				t.Errorf("%s documents a 429 but is not limited", rt.pattern)
 			}

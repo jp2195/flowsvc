@@ -40,13 +40,21 @@ func TestNewServerRefusesBadTokens(t *testing.T) {
 		"unset token":    {{Name: "a"}},
 		"duplicate name": {{Name: "a", Token: apiToken("s3cr3t-1")}, {Name: "a", Token: apiToken("s3cr3t-2")}},
 		"shared token":   {{Name: "a", Token: apiToken("s3cr3t-1")}, {Name: "b", Token: apiToken("s3cr3t-1")}},
+		"unknown role":   {{Name: "a", Token: apiToken("s3cr3t-1"), Role: "admin"}},
 	} {
-		_, err := NewServer(Options{Reference: fakeRef{}, Tokens: tokens})
+		// Everything else valid, so a refusal can only be the tokens'.
+		_, err := NewServer(Options{Reference: fakeRef{}, Tokens: tokens, Tenants: map[string]Tenant{DefaultTenant: {Query: fakeQuerier{}}}})
 		if err == nil {
 			t.Errorf("%s: accepted", name)
 		} else if strings.Contains(err.Error(), "s3cr3t") {
 			t.Errorf("%s: the error shows the token: %v", name, err)
 		}
+	}
+	// The control: the same server with sound tokens of both roles starts.
+	if _, err := NewServer(Options{Reference: fakeRef{}, Tenants: map[string]Tenant{DefaultTenant: {Query: fakeQuerier{}}},
+		Tokens: []Token{{Name: "a", Token: apiToken("s3cr3t-1")}, {Name: "b", Token: apiToken("s3cr3t-2"), Role: RoleEditor},
+			{Name: "c", Token: apiToken("s3cr3t-3"), Role: RoleReader}}}); err != nil {
+		t.Errorf("sound tokens refused: %v", err)
 	}
 }
 
