@@ -243,7 +243,8 @@ func TestRun(t *testing.T) {
 	if st.CollectorID != "edge-1" || len(st.Listeners) != 1 || st.Listeners[0].Sockets != 2 ||
 		st.Stats.Flows != 2500 || len(st.Exporters) != 1 || st.Exporters[0].Addr.String() != "127.0.0.1" ||
 		st.Exporters[0].Flows != 2500 || st.Exporters[0].Templates != 3 || st.Exporters[0].SamplingRate != 50 ||
-		st.Exporters[0].DecodeErrors != 1 || st.Exporters[0].Protocol != "ipfix" {
+		st.Exporters[0].DecodeErrors != 1 || st.Exporters[0].Protocol != "ipfix" ||
+		!strings.Contains(body, `"templates_missing":0,"templates":3,"sampling_rate":50,"last_template_miss":null`) {
 		t.Errorf("/status = %s", body)
 	}
 	_, metrics := get(t, base+"/metrics")
