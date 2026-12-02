@@ -45,6 +45,19 @@
 :root {
   color-scheme: light;
 
+  /* Chart series, in rank order: --s1 is the largest key. Distinct in hue
+     and close in weight, so no series reads as more important than its
+     rank; --s-other is the remainder summed, set back as a neutral. */
+  --s1: #3b63c4;
+  --s2: #1f8a80;
+  --s3: #8463cf;
+  --s4: #c98a1f;
+  --s5: #c4577a;
+  --s6: #5f6e85;
+  --s-other: #cfd3db;
+  /* A panel that floats over content, such as a chart's readout. */
+  --shadow-pop: 0 6px 20px rgb(22 24 29 / 12%);
+
   --ink: #16181d;
   --ink-2: #3a4050;
   /* Darker than the earlier #6f7686, which measured 4.36:1 on --surface-2
@@ -162,6 +175,15 @@
 @media (prefers-color-scheme: dark) {
   :root {
     color-scheme: dark;
+
+    --s1: #7f9ef0;
+    --s2: #4fc1b4;
+    --s3: #b29af0;
+    --s4: #e3ad4f;
+    --s5: #e88aa8;
+    --s6: #98a6bd;
+    --s-other: #3a404b;
+    --shadow-pop: 0 6px 20px rgb(0 0 0 / 45%);
 
     --ink: #e6e8ee;
     --ink-2: #c3c8d2;

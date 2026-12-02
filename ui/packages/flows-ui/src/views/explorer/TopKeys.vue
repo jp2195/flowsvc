@@ -1,0 +1,67 @@
+<script setup lang="ts">
+import { computed } from 'vue'
+import { DataTable, type Column } from '@jp2195/ui-kit'
+import type { TopNResponse } from '../../api/generated'
+import { dimensionLabel, seriesColor, valueLabel } from '../../lib/dimensions'
+import { formatValue } from '../../lib/format'
+
+/**
+ * The busiest keys over the whole range, largest first, and what the rest
+ * add up to. Sorting is withheld when there is a rest: the table is the
+ * top of a ranking, and sorted another way it would read as something else.
+ */
+const props = defineProps<{ answer: TopNResponse }>()
+
+const dims = computed(() => props.answer.meta.dimensions)
+type Row = Record<string, unknown> & { value: number; share: number; color: string; other: boolean }
+
+const rows = computed<Row[]>(() => {
+  const { rows: top, other, total } = props.answer.data
+  const out: Row[] = top.map((r, i) => {
+    const row: Row = { value: r.value, share: total ? r.value / total : 0, color: seriesColor(i), other: false }
+    dims.value.forEach((d, j) => (row[`k${j}`] = valueLabel(d, r.key[d])))
+    return row
+  })
+  if (other !== null && other > 0) {
+    const row: Row = { value: other, share: total ? other / total : 0, color: 'var(--s-other)', other: true }
+    dims.value.forEach((_, j) => (row[`k${j}`] = j === 0 ? 'Other' : ''))
+    out.push(row)
+  }
+  return out
+})
+
+const columns = computed<Column<Row>[]>(() => [
+  ...dims.value.map((d, j) => ({ id: `k${j}`, header: dimensionLabel(d), mono: true })),
+  { id: 'value', header: 'Value', numeric: true, width: '140px' },
+  { id: 'share', header: 'Share of total', width: '30%' },
+])
+
+const pct = (f: number) => `${(100 * f).toFixed(1)}%`
+const fmt = (v: number) => formatValue(v, props.answer.meta.metric)
+</script>
+
+<template>
+  <DataTable :columns="columns" :rows="rows" :partial="answer.data.other !== null && answer.data.other > 0" min-width="560px" empty-hint="Nothing was sent in this range.">
+    <template #cell-k0="{ row }">
+      <span class="key" :class="{ other: row.other }"><span class="swatch" :style="{ background: row.color }"></span>{{ row.k0 }}</span>
+    </template>
+    <template #cell-value="{ row }">{{ fmt(row.value) }}</template>
+    <template #cell-share="{ row }">
+      <span class="share"><span class="bar"><span :style="{ width: pct(row.share), background: row.color }"></span></span><span class="mono pct">{{ pct(row.share) }}</span></span>
+    </template>
+    <template #footer>
+      {{ answer.data.rows.length }} keys shown<template v-if="answer.data.other">; the rest are summed as Other</template>. Total {{ fmt(answer.data.total) }}.
+    </template>
+  </DataTable>
+</template>
+
+<style scoped>
+.key { display: inline-flex; align-items: center; gap: 8px; }
+.key.other { color: var(--muted); }
+.swatch { width: 10px; height: 10px; border-radius: 2px; flex: none; }
+.share { display: flex; align-items: center; gap: 10px; }
+.bar { flex: 1; height: 6px; background: var(--divider); border-radius: 3px; overflow: hidden; }
+.bar span { display: block; height: 100%; }
+.mono { font-family: var(--font-data); }
+.pct { width: 48px; text-align: right; }
+</style>
