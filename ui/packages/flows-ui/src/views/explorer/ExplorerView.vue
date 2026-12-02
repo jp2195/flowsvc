@@ -2,7 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Notice, ScreenHeader, WindowPicker } from '@jp2195/ui-kit'
-import { useCatalog, useTimeseries, useTopN } from '../../api/queries'
+import { useCatalog, useSankey, useTimeseries, useTopN } from '../../api/queries'
 import type { DimensionName } from '../../api/generated'
 import {
   WINDOWS,
@@ -12,6 +12,7 @@ import {
   granularitiesFor,
   pin,
   rangeOf,
+  sankeyRequest,
   spanOf,
   timeseriesRequest,
   topNRequest,
@@ -23,6 +24,7 @@ import { utcRange } from '../../lib/format'
 import QueryBar from './QueryBar.vue'
 import OverTime from './OverTime.vue'
 import TopKeys from './TopKeys.vue'
+import Paths from './Paths.vue'
 
 /**
  * Traffic over time or ranked, split by up to two dimensions and filtered.
@@ -34,7 +36,8 @@ const router = useRouter()
 
 const decoded = computed(() => decode(typeof route.query.q === 'string' ? route.query.q : undefined))
 const query = computed(() => decoded.value.query)
-const view = computed<'time' | 'top'>(() => (route.query.view === 'top' ? 'top' : 'time'))
+type View = 'time' | 'top' | 'sankey'
+const view = computed<View>(() => (route.query.view === 'top' || route.query.view === 'sankey' ? route.query.view : 'time'))
 
 /**
  * The moment a window ends at. Fixed per query, so the request -- and its
@@ -55,7 +58,7 @@ function update(next: ExplorerQuery) {
   }
   router.push({ query: { ...route.query, q: encode(next) } })
 }
-const setView = (v: 'time' | 'top') => router.replace({ query: { ...route.query, view: v } })
+const setView = (v: View) => router.replace({ query: { ...route.query, view: v } })
 
 const windowModel = computed({
   get: () => (query.value.time_range ? '' : (query.value.window ?? '1h')),
@@ -93,9 +96,13 @@ function applyCustom() {
 const catalog = useCatalog()
 const tsReq = computed(() => (view.value === 'time' ? timeseriesRequest(query.value, now.value) : undefined))
 const topReq = computed(() => (view.value === 'top' ? topNRequest(query.value, now.value) : undefined))
+const sankeyReq = computed(() => (view.value === 'sankey' ? sankeyRequest(query.value, now.value) : undefined))
 const ts = useTimeseries(tsReq)
 const top = useTopN(topReq)
-const active = computed(() => (view.value === 'time' ? ts : top))
+const sankey = useSankey(sankeyReq)
+const active = computed(() => (view.value === 'time' ? ts : view.value === 'top' ? top : sankey))
+/** A Sankey needs a second split: its columns are the splits. */
+const needsSecond = computed(() => view.value === 'sankey' && query.value.dimensions.length < 2)
 
 /**
  * Where the answer came from, and why: raw flows when a split or filter
@@ -162,9 +169,10 @@ async function copyLink() {
       <div class="tabbar" role="tablist" aria-label="View">
         <button type="button" role="tab" :aria-selected="view === 'time'" data-tab="time" @click="setView('time')">Over time</button>
         <button type="button" role="tab" :aria-selected="view === 'top'" data-tab="top" @click="setView('top')">Top keys</button>
+        <button type="button" role="tab" :aria-selected="view === 'sankey'" data-tab="sankey" @click="setView('sankey')">Sankey</button>
       </div>
 
-      <p v-if="source" class="source" data-source>
+      <p v-if="source && !needsSecond" class="source" data-source>
         <span class="badge" :class="source">{{ SOURCE_LABELS[source] }}</span>
         <span v-if="source === 'raw' && rawOnly.length">
           {{ rawOnly.join(' and ') }} {{ rawOnly.length === 1 ? 'needs' : 'need' }} raw flows, which answer at most {{ rawDays }} days. Without
@@ -175,11 +183,16 @@ async function copyLink() {
       </p>
 
       <div class="body">
-        <p v-if="active.error.value" class="error" role="alert" data-error>{{ active.error.value.message }}</p>
+        <p v-if="needsSecond" class="prompt" data-needs-second>
+          A Sankey shows where traffic goes from one split to another, so it needs two.
+          {{ query.dimensions.length ? 'Add a second split above' : 'Add two splits above' }}, such as Source AS and then Destination site.
+        </p>
+        <p v-else-if="active.error.value" class="error" role="alert" data-error>{{ active.error.value.message }}</p>
         <p v-else-if="active.isPending.value" class="loading" role="status">Asking flow-api…</p>
         <template v-else>
           <OverTime v-if="view === 'time' && ts.data.value" :answer="ts.data.value" />
           <TopKeys v-else-if="view === 'top' && top.data.value" :answer="top.data.value" />
+          <Paths v-else-if="view === 'sankey' && sankey.data.value" :answer="sankey.data.value" />
         </template>
       </div>
     </section>
@@ -204,6 +217,7 @@ async function copyLink() {
 .badge.raw { background: var(--info-tint); border-color: var(--info-line); color: var(--info); }
 .body { padding: 16px; min-width: 0; }
 .error { margin: 0; padding: 14px 16px; border-radius: var(--radius-md); background: var(--bad-tint); color: var(--bad-2); font: 400 var(--text-body) var(--font-ui); }
+.prompt { margin: 0; padding: 32px 0; text-align: center; color: var(--muted); font: 400 var(--text-body) / 1.5 var(--font-ui); }
 .loading { margin: 0; padding: 48px 0; text-align: center; color: var(--muted); font: 400 var(--text-body) var(--font-ui); }
 .mono { font-family: var(--font-data); }
 </style>

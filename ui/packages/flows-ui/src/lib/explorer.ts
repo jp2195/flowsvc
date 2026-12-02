@@ -112,6 +112,21 @@ export function topNRequest(q: ExplorerQuery, now: Date) {
   }
 }
 
+/** A Sankey draws more paths than a chart draws series: five per series asked for. */
+export const SANKEY_PATHS_PER_SERIES = 5
+
+/** A Sankey needs two columns; with fewer it is not asked for (undefined). */
+export function sankeyRequest(q: ExplorerQuery, now: Date) {
+  if (q.dimensions.length < 2) return undefined
+  return {
+    time_range: rangeOf(q, now),
+    metric: q.metric,
+    dimensions: q.dimensions,
+    filter: q.filter ?? null,
+    limit: Math.min(500, q.limit * SANKEY_PATHS_PER_SERIES),
+  }
+}
+
 /** The same view with its range fixed, for a link that shows its reader what it showed its writer. */
 export function pin(q: ExplorerQuery, now: Date): ExplorerQuery {
   const { window: _w, ...rest } = q
