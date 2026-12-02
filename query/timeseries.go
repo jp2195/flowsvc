@@ -83,9 +83,6 @@ func (q *Q) Timeseries(ctx context.Context, r TimeseriesRequest) (*Timeseries, e
 		results = append(results, proto.ResultColumn{Name: "k" + strconv.Itoa(i), Data: cols[i]})
 	}
 	results = append(results, proto.ResultColumn{Name: "v", Data: &v})
-	if err := q.do(ctx, ch.Query{Body: body, Parameters: params, Result: results}); err != nil {
-		return nil, fmt.Errorf("query: timeseries: %w", err)
-	}
 
 	n := int(pl.to.Sub(pl.from) / pl.step)
 	out := &Timeseries{Source: pl.source, Granularity: pl.gran, From: pl.from, To: pl.to,
@@ -98,10 +95,10 @@ func (q *Q) Timeseries(ctx context.Context, r TimeseriesRequest) (*Timeseries, e
 	}
 	isRate, factor := pl.metric.rate()
 	byKey := map[string]*Series{}
-	for row := 0; row < t.Rows(); row++ {
+	err = q.rows(ctx, ch.Query{Body: body, Parameters: params}, results, func(row int) {
 		idx := int((int64(t.Row(row)) - pl.from.Unix()) / int64(pl.step.Seconds()))
 		if idx < 0 || idx >= n {
-			continue
+			return
 		}
 		other := len(pl.dims) > 0 && ranked.Row(row) == 0
 		key := []any(nil)
@@ -126,6 +123,9 @@ func (q *Q) Timeseries(ctx context.Context, r TimeseriesRequest) (*Timeseries, e
 			val = val * factor / pl.step.Seconds()
 		}
 		s.Values[idx] += val
+	})
+	if err != nil {
+		return nil, fmt.Errorf("query: timeseries: %w", err)
 	}
 	for _, s := range byKey {
 		out.Series = append(out.Series, *s)

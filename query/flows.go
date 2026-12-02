@@ -217,16 +217,22 @@ func (q *Q) Flows(ctx context.Context, r FlowsRequest) (*Flows, error) {
 	order[0] = "toStartOfMinute(ts) DESC, f_ts DESC"
 	body := fmt.Sprintf("SELECT %s FROM %s.raw WHERE %s ORDER BY %s LIMIT %d OFFSET %d",
 		strings.Join(selects, ", "), q.db, where, strings.Join(order, ", "), limit+1, cur.Skip)
-	if err := q.do(ctx, ch.Query{Body: body, Parameters: p.list, Result: results}); err != nil {
-		return nil, fmt.Errorf("query: flows: %w", err)
-	}
-
-	n := cols[0].col.Rows()
-	out := &Flows{From: tr.From.UTC(), To: tr.To.UTC(), Flows: make([]Flow, min(n, limit))}
-	for row := range out.Flows {
-		for _, c := range cols {
-			c.set(&out.Flows[row], row)
+	out := &Flows{From: tr.From.UTC(), To: tr.To.UTC(), Flows: make([]Flow, 0, limit)}
+	n := 0
+	err = q.rows(ctx, ch.Query{Body: body, Parameters: p.list}, results, func(row int) {
+		// The query asks for one row more than limit, only to learn
+		// whether there are more.
+		if n++; n > limit {
+			return
 		}
+		var f Flow
+		for _, c := range cols {
+			c.set(&f, row)
+		}
+		out.Flows = append(out.Flows, f)
+	})
+	if err != nil {
+		return nil, fmt.Errorf("query: flows: %w", err)
 	}
 	if n > limit {
 		last := out.Flows[limit-1].Time.UnixNano()

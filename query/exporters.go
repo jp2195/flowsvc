@@ -243,25 +243,24 @@ func (q *Q) exporters(ctx context.Context, w time.Duration, only netip.Addr) (*E
 		last        proto.ColUInt32
 		name, site  proto.ColStr
 	)
-	if err := q.do(ctx, ch.Query{
+	secs := now.Sub(from).Seconds()
+	byIP := map[netip.Addr]*ExporterTraffic{}
+	err := q.rows(ctx, ch.Query{
 		Body: fmt.Sprintf("SELECT exporter_ip, sum(flows) AS f, sum(bytes) AS b, toUnixTimestamp(max(ts)) AS last, "+
 			"dictGetOrDefault('%[1]s.devices_dict', 'name', tuple(exporter_ip), '') AS name, "+
 			"dictGetOrDefault('%[1]s.devices_dict', 'site', tuple(exporter_ip), '') AS site "+
 			"FROM %[1]s.rollup_1m WHERE ts >= toDateTime(%[2]d, 'UTC') AND ts < toDateTime(%[3]d, 'UTC')%[4]s "+
 			"GROUP BY exporter_ip", q.db, from.Unix(), to.Unix(), filter),
 		Parameters: p.list,
-		Result: proto.Results{{Name: "exporter_ip", Data: &addr}, {Name: "f", Data: &flows}, {Name: "b", Data: &byts},
-			{Name: "last", Data: &last}, {Name: "name", Data: &name}, {Name: "site", Data: &site}},
-	}); err != nil {
-		return nil, fmt.Errorf("query: exporters: %w", err)
-	}
-	secs := now.Sub(from).Seconds()
-	byIP := map[netip.Addr]*ExporterTraffic{}
-	for i := range addr.Rows() {
+	}, proto.Results{{Name: "exporter_ip", Data: &addr}, {Name: "f", Data: &flows}, {Name: "b", Data: &byts},
+		{Name: "last", Data: &last}, {Name: "name", Data: &name}, {Name: "site", Data: &site}}, func(i int) {
 		ip := netip.AddrFrom16(addr.Row(i)).Unmap()
 		byIP[ip] = &ExporterTraffic{IP: ip, Name: name.Row(i), Site: site.Row(i),
 			FlowsPerSecond: float64(flows.Row(i)) / secs, BytesPerSecond: float64(byts.Row(i)) / secs,
 			LastSeen: time.Unix(int64(last.Row(i)), 0).UTC(), FlowTypes: []string{}, SamplingRates: []uint64{}}
+	})
+	if err != nil {
+		return nil, fmt.Errorf("query: exporters: %w", err)
 	}
 
 	// The recent window, from raw: which protocols and sampling rates, and
@@ -273,25 +272,21 @@ func (q *Q) exporters(ctx context.Context, w time.Duration, only netip.Addr) (*E
 		unscaled  proto.ColUInt64
 		lastNanos proto.ColInt64
 	)
-	if err := q.do(ctx, ch.Query{
+	err = q.rows(ctx, ch.Query{
 		Body: fmt.Sprintf("SELECT exporter_ip, arraySort(groupUniqArray(CAST(flow_type AS String))) AS types, "+
 			"arraySort(groupUniqArrayIf(%[5]d)(sampling_rate, sampling_rate != 0)) AS rates, "+
 			"countIf(sampling_rate = 0) AS unscaled, toUnixTimestamp64Nano(max(ts)) AS last "+
 			"FROM %[1]s.raw WHERE ts >= fromUnixTimestamp64Nano(toInt64(%[2]d)) AND ts <= fromUnixTimestamp64Nano(toInt64(%[3]d))%[4]s "+
 			"GROUP BY exporter_ip", q.db, out.RecentFrom.UnixNano(), now.UnixNano(), filter, maxSamplingRates),
 		Parameters: p.list,
-		Result: proto.Results{{Name: "exporter_ip", Data: &raddr}, {Name: "types", Data: types}, {Name: "rates", Data: rates},
-			{Name: "unscaled", Data: &unscaled}, {Name: "last", Data: &lastNanos}},
-	}); err != nil {
-		return nil, fmt.Errorf("query: exporters: %w", err)
-	}
-	for i := range raddr.Rows() {
+	}, proto.Results{{Name: "exporter_ip", Data: &raddr}, {Name: "types", Data: types}, {Name: "rates", Data: rates},
+		{Name: "unscaled", Data: &unscaled}, {Name: "last", Data: &lastNanos}}, func(i int) {
 		ip := netip.AddrFrom16(raddr.Row(i)).Unmap()
 		e := byIP[ip]
 		if e == nil {
 			// Flows written between the two reads; the rollup holds them
 			// by the next request.
-			continue
+			return
 		}
 		e.Recent = true
 		e.FlowTypes = types.Row(i)
@@ -302,6 +297,9 @@ func (q *Q) exporters(ctx context.Context, w time.Duration, only netip.Addr) (*E
 			e.SamplingRates = append(e.SamplingRates, uint64(r))
 		}
 		e.LastSeen = time.Unix(0, lastNanos.Row(i)).UTC()
+	})
+	if err != nil {
+		return nil, fmt.Errorf("query: exporters: %w", err)
 	}
 
 	out.Exporters = make([]ExporterTraffic, 0, len(byIP))
@@ -387,29 +385,29 @@ func (q *Q) ExporterInterfaces(ctx context.Context, r InterfacesRequest) (*Inter
 		"GROUP BY ts, if_index) GROUP BY if_index) "+
 		"ORDER BY in_bytes + out_bytes DESC, if_index",
 		q.db, from.Unix(), to.Unix(), ipParam, p95("ins"), p95("outs"))
-	if err := q.do(ctx, ch.Query{
-		Body: body, Parameters: p.list,
-		Result: proto.Results{{Name: "if_index", Data: &ifIndex}, {Name: "in_bytes", Data: &inBytes}, {Name: "out_bytes", Data: &outBytes},
+	secs := now.Sub(from).Seconds()
+	seen := false
+	err = q.rows(ctx, ch.Query{Body: body, Parameters: p.list},
+		proto.Results{{Name: "if_index", Data: &ifIndex}, {Name: "in_bytes", Data: &inBytes}, {Name: "out_bytes", Data: &outBytes},
 			{Name: "in_p95", Data: &inP95}, {Name: "out_p95", Data: &outP95},
-			{Name: "name", Data: &name}, {Name: "description", Data: &desc}, {Name: "speed", Data: &speed}},
-	}); err != nil {
+			{Name: "name", Data: &name}, {Name: "description", Data: &desc}, {Name: "speed", Data: &speed}}, func(i int) {
+			seen = true
+			// ifIndex 0 is no interface: it shows the exporter was seen,
+			// and is not listed.
+			if ifIndex.Row(i) == 0 {
+				return
+			}
+			out.Interfaces = append(out.Interfaces, Interface{
+				IfIndex: uint64(ifIndex.Row(i)), Name: name.Row(i), Description: desc.Row(i), SpeedBps: speed.Row(i),
+				InBps: float64(inBytes.Row(i)) * 8 / secs, OutBps: float64(outBytes.Row(i)) * 8 / secs,
+				InP95: float64(inP95.Row(i)) * 8 / 60, OutP95: float64(outP95.Row(i)) * 8 / 60,
+			})
+		})
+	if err != nil {
 		return nil, fmt.Errorf("query: exporter interfaces: %w", err)
 	}
-	if ifIndex.Rows() == 0 {
+	if !seen {
 		return nil, ErrNotFound
-	}
-	secs := now.Sub(from).Seconds()
-	for i := range ifIndex.Rows() {
-		// ifIndex 0 is no interface: it shows the exporter was seen, and
-		// is not listed.
-		if ifIndex.Row(i) == 0 {
-			continue
-		}
-		out.Interfaces = append(out.Interfaces, Interface{
-			IfIndex: uint64(ifIndex.Row(i)), Name: name.Row(i), Description: desc.Row(i), SpeedBps: speed.Row(i),
-			InBps: float64(inBytes.Row(i)) * 8 / secs, OutBps: float64(outBytes.Row(i)) * 8 / secs,
-			InP95: float64(inP95.Row(i)) * 8 / 60, OutP95: float64(outP95.Row(i)) * 8 / 60,
-		})
 	}
 	return out, nil
 }

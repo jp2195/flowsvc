@@ -97,13 +97,13 @@ func (q *Q) Values(ctx context.Context, r ValuesRequest) (*Values, error) {
 	var bytes proto.ColUInt64
 	body := fmt.Sprintf("SELECT %s AS v, any(%s) AS label, sum(bytes) AS b FROM %s.%s WHERE %s GROUP BY v ORDER BY b DESC, v LIMIT %d",
 		d.expr(), label, q.db, out.Source, where, limit)
-	if err := q.do(ctx, ch.Query{Body: body, Parameters: p.list,
-		Result: proto.Results{{Name: "v", Data: cols[0]}, {Name: "label", Data: &lab}, {Name: "b", Data: &bytes}}}); err != nil {
+	out.Values = []Value{}
+	err = q.rows(ctx, ch.Query{Body: body, Parameters: p.list},
+		proto.Results{{Name: "v", Data: cols[0]}, {Name: "label", Data: &lab}, {Name: "b", Data: &bytes}}, func(i int) {
+			out.Values = append(out.Values, Value{Value: cols.value(0, i), Label: lab.Row(i), Bytes: bytes.Row(i)})
+		})
+	if err != nil {
 		return nil, fmt.Errorf("query: values: %w", err)
-	}
-	out.Values = make([]Value, bytes.Rows())
-	for i := range out.Values {
-		out.Values[i] = Value{Value: cols.value(0, i), Label: lab.Row(i), Bytes: bytes.Row(i)}
 	}
 	return out, nil
 }
