@@ -182,7 +182,8 @@ func TestPublicRouteIsExactlyItsPattern(t *testing.T) {
 		{"GET", "/v1/openapi.yaml/"},
 		{"GET", "/v1//openapi.yaml"},
 		{"GET", "/v1/nope"},
-		{"GET", "/"},
+		// "/" is the UI's (TestUIServesWithoutAToken); the bare /v1 is not.
+		{"GET", "/v1"},
 	} {
 		if rec := serve(s, r[0], r[1]); rec.Code != 401 {
 			t.Errorf("%s %s without a token: %d, want 401", r[0], r[1], rec.Code)
@@ -203,7 +204,7 @@ func TestModule(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &m); err != nil {
 		t.Fatal(err)
 	}
-	if m.ID != "flows" || m.Version != "v0.0.0-test" || m.APIBase != "/v1" || m.UIEntry != nil || m.Capabilities == nil {
+	if m.ID != "flows" || m.Version != "v0.0.0-test" || m.APIBase != "/v1" || !sameEntry(m.UIEntry, uiEntry()) || m.Capabilities == nil {
 		t.Errorf("module = %+v", m)
 	}
 }
@@ -215,6 +216,8 @@ func TestSecurityHeadersOnEveryResponse(t *testing.T) {
 		serve(s, "GET", "/v1/module"),
 		serve(s, "GET", "/v1/openapi.yaml"),
 		serve(s, "GET", "/v1/nope", "Authorization", "Bearer "+testToken),
+		serve(s, "GET", "/"),
+		serve(s, "GET", "/flows/explore"),
 	} {
 		for _, h := range []string{"Content-Security-Policy", "X-Content-Type-Options", "Referrer-Policy", "X-Frame-Options"} {
 			if rec.Header().Get(h) == "" {
@@ -297,3 +300,6 @@ func TestNoRouteIsRegisteredOutsideTheTable(t *testing.T) {
 		t.Errorf("found %d Handle calls, want exactly NewServer's one", calls)
 	}
 }
+
+// sameEntry compares two ui_entry values, nil included.
+func sameEntry(a, b *string) bool { return (a == nil) == (b == nil) && (a == nil || *a == *b) }

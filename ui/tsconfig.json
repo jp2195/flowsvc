@@ -1,0 +1,39 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "useDefineForClassFields": true,
+    "module": "ESNext",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "skipLibCheck": true,
+
+    "moduleResolution": "Bundler",
+    "resolveJsonModule": true,
+    "isolatedModules": true,
+    "noEmit": true,
+    "jsx": "preserve",
+
+    "strict": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "noFallthroughCasesInSwitch": true,
+
+    // Listed, not discovered: TypeScript loads no @types package unless it
+    // is named here. `node` is for the config files and tests that run under
+    // Node; `vite/client` declares the `*.css` modules imported for effect.
+    "types": ["node", "vite/client"]
+  },
+  // One program over every package: a contract change that breaks a module's
+  // use of the generated client, or a ui-kit prop a module passes, fails here
+  // whichever package it lands in. Packages import each other by name
+  // (@jp2195/ui-kit), never by relative path across a package boundary.
+  "include": [
+    "packages/*/src/**/*.ts",
+    "packages/*/src/**/*.vue",
+    "packages/*/*.config.ts",
+    "shell/src/**/*.ts",
+    "shell/src/**/*.vue",
+    "shell/*.config.ts",
+    "vitest.config.ts",
+    "vitest.setup.ts"
+  ]
+}

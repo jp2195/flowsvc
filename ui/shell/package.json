@@ -1,0 +1,19 @@
+{
+  "name": "@jp2195/flows-shell",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "The standalone shell flow-api embeds: sign-in, chrome and the flows module.",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build"
+  },
+  "dependencies": {
+    "@jp2195/flows-ui": "0.0.0",
+    "@jp2195/ui-kit": "0.0.0",
+    "@pinia/colada": "^1.4.5",
+    "pinia": "^4.0.3",
+    "vue": "^3.5.43",
+    "vue-router": "^5.3.1"
+  }
+}

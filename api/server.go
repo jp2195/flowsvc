@@ -15,12 +15,14 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
 	"golang.org/x/time/rate"
 
 	"github.com/jp2195/flowsvc/query"
+	"github.com/jp2195/flowsvc/webui"
 )
 
 // openapiYAML is the contract, compiled in and served at /v1/openapi.yaml,
@@ -191,7 +193,7 @@ func NewServer(opts Options) (*Server, error) {
 		}
 	}
 	s.metrics = newHTTPMetrics(mux)
-	s.handler = s.metrics.wrap(securityHeaders(gate(public, auth, mux)))
+	s.handler = s.metrics.wrap(securityHeaders(uiFallback(gate(public, auth, mux))))
 	return s, nil
 }
 
@@ -246,17 +248,73 @@ func gate(public map[string]bool, auth func(http.Handler) http.Handler, mux http
 	})
 }
 
-// securityHeaders sets hardening headers on every response, the gate's 401
-// included. The API serves no HTML, so the policy allows nothing.
+// uiFallback sends every request outside /v1 to the built UI, and /v1 to the
+// gate. The UI is public on purpose: it has to load before a token exists,
+// since it is where an operator types one. It ships no data; every byte it
+// shows comes from a later, gated /v1 call. isV1Path is what keeps /v1
+// behind the gate for shapes a plain prefix test misses.
+func uiFallback(api http.Handler) http.Handler {
+	ui := webui.Handler()
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if isV1Path(r.URL.Path) {
+			api.ServeHTTP(w, r)
+			return
+		}
+		ui.ServeHTTP(w, r)
+	})
+}
+
+// isV1Path reports whether path names the /v1 API. A plain
+// strings.HasPrefix(path, "/v1/") misses the bare "/v1" and doubled leading
+// slashes ("//v1/flows"), which would send them to the UI, past the gate.
+// Only leading slashes are collapsed: resolving "." or ".." here could turn
+// "/v1/../x", which reaches the gate today, into a path that skips it.
+func isV1Path(path string) bool {
+	for strings.HasPrefix(path, "//") {
+		path = path[1:]
+	}
+	return path == "/v1" || strings.HasPrefix(path, "/v1/")
+}
+
+// contentSecurityPolicy is the policy every response carries, the API's and
+// the UI's alike.
+//
+// The built UI is one module script and stylesheets, all loaded from this
+// origin by URL: index.html has no inline script or style, and Vue applies
+// :style bindings through the CSSOM, which style-src does not govern. So
+// neither 'unsafe-inline' nor 'unsafe-eval' is needed. img-src and font-src
+// add data: because Vite inlines small assets as data: URIs in the built
+// CSS, and neither kind can run code.
+const contentSecurityPolicy = "default-src 'self'; img-src 'self' data:; " +
+	"font-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
+
+// securityHeaders sets hardening headers on every response: the UI, every
+// /v1 answer and the gate's 401 alike. frame-ancestors and X-Frame-Options
+// say the same thing to new and old browsers: no page may frame this one,
+// which closes clickjacking against the token prompt.
 func securityHeaders(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
-		h.Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
+		h.Set("Content-Security-Policy", contentSecurityPolicy)
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("X-Frame-Options", "DENY")
 		next.ServeHTTP(w, r)
 	})
+}
+
+// UIEntry is where this module's screens are served when the binary embeds
+// the UI: the /flows prefix of the module's URL contract.
+const UIEntry = "/flows"
+
+// uiEntry is /v1/module's ui_entry: UIEntry, or nil when this binary was
+// built without the UI.
+func uiEntry() *string {
+	if !webui.Present() {
+		return nil
+	}
+	e := UIEntry
+	return &e
 }
 
 // handleModule answers GET /v1/module.
@@ -270,7 +328,7 @@ func (s *Server) handleModule(w http.ResponseWriter, _ *http.Request) {
 		Title:        "Flows",
 		Version:      s.opts.Version,
 		APIBase:      "/v1",
-		UIEntry:      nil,
+		UIEntry:      uiEntry(),
 		Capabilities: caps,
 	})
 }

@@ -1,0 +1,22 @@
+{
+  "name": "@jp2195/flows-ui",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "The flows module's UI: its screens, routes and nav, and a client generated from api/openapi.yaml.",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "generate": "openapi-ts"
+  },
+  "dependencies": {
+    "@jp2195/ui-kit": "0.0.0"
+  },
+  "peerDependencies": {
+    "@pinia/colada": "^1.4.5",
+    "pinia": "^4.0.3",
+    "vue": "^3.5.43",
+    "vue-router": "^5.3.1"
+  }
+}

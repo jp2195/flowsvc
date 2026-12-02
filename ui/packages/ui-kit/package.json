@@ -1,0 +1,20 @@
+{
+  "name": "@jp2195/ui-kit",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Design tokens, layout, tables and controls shared by every module's UI.",
+  "exports": {
+    ".": "./src/index.ts",
+    "./styles/tokens.css": "./src/styles/tokens.css",
+    "./styles/controls.css": "./src/styles/controls.css"
+  },
+  "dependencies": {
+    "@fontsource/jetbrains-mono": "^5.3.0",
+    "@fontsource/public-sans": "^5.3.0"
+  },
+  "peerDependencies": {
+    "vue": "^3.5.43",
+    "vue-router": "^5.3.1"
+  }
+}
