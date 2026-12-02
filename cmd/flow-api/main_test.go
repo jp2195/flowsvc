@@ -268,6 +268,13 @@ func TestRun(t *testing.T) {
 		!strings.Contains(body, `"bytes":0,"src_site_known":null`) || !strings.Contains(body, `"blocks":[]`) {
 		t.Errorf("/v1/reference/coverage = %d %s", code, body)
 	}
+	// Autocomplete reads the rollup with the devices dictionary, and raw,
+	// as the tenant's flow_read user.
+	for _, dim := range []string{"exporter_ip", "src_port"} {
+		if code, body := get(t, base+"/v1/dimensions/"+dim+"/values?q=1", "ops-token"); code != 200 || !strings.Contains(body, `"data":[]`) {
+			t.Errorf("/v1/dimensions/%s/values = %d %s", dim, code, body)
+		}
+	}
 	if code, body := get(t, base+"/v1/dimensions", "ops-token"); code != 200 || !strings.Contains(body, `"name":"src_as"`) {
 		t.Errorf("/v1/dimensions = %d %s", code, body)
 	}

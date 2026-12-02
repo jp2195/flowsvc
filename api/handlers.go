@@ -29,6 +29,7 @@ type Querier interface {
 	Sankey(ctx context.Context, r query.SankeyRequest) (*query.Sankey, error)
 	Flows(ctx context.Context, r query.FlowsRequest) (*query.Flows, error)
 	Coverage(ctx context.Context, r query.CoverageRequest) (*query.Coverage, error)
+	Values(ctx context.Context, r query.ValuesRequest) (*query.Values, error)
 }
 
 // Request limits.
@@ -640,4 +641,66 @@ func newCatalog() Catalog {
 		c.Granularities = append(c.Granularities, WireGranularity{Name: g.Name, Seconds: int64(g.Length.Seconds())})
 	}
 	return c
+}
+
+// valuesParams are the parameters GET /v1/dimensions/{dim}/values takes.
+var valuesParams = []string{"q", "limit"}
+
+// handleValues answers GET /v1/dimensions/{dim}/values: a dimension's
+// values that saw traffic, matching what was typed, busiest first, for a
+// filter's autocomplete. It runs as the caller's tenant, like any query.
+func (s *Server) handleValues(w http.ResponseWriter, r *http.Request) {
+	q, err := params(r, valuesParams)
+	req := query.ValuesRequest{Dimension: r.PathValue("dim")}
+	if err == nil {
+		req.Q = q.Get("q")
+		req.Limit, err = intParam(q.Get("limit"), "limit", 0, 1, query.MaxValues)
+	}
+	if err != nil {
+		writeError(w, http.StatusBadRequest, ErrInvalidParam, err.Error())
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), queryTimeout)
+	defer cancel()
+	_, qr := s.tenant(r)
+	v, err := qr.Values(ctx, req)
+	if err != nil {
+		s.writeQueryError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, newValuesResponse(v))
+}
+
+// ValuesResponse is GET /v1/dimensions/{dim}/values' answer.
+type ValuesResponse struct {
+	Data []WireValue `json:"data"`
+	Meta ValuesMeta  `json:"meta"`
+}
+
+// WireValue is one value of a dimension, what reference data calls it,
+// and its bytes in the window.
+type WireValue struct {
+	Value any     `json:"value"`
+	Label *string `json:"label"`
+	Bytes float64 `json:"bytes"`
+}
+
+// ValuesMeta says where the values came from.
+type ValuesMeta struct {
+	Source    string        `json:"source"`
+	TimeRange WireTimeRange `json:"time_range"`
+}
+
+func newValuesResponse(v *query.Values) ValuesResponse {
+	out := ValuesResponse{Data: make([]WireValue, len(v.Values)), Meta: ValuesMeta{Source: string(v.Source),
+		TimeRange: WireTimeRange{From: v.From.UTC().Format(timeFormat), To: v.To.UTC().Format(timeFormat)}}}
+	for i, x := range v.Values {
+		wv := WireValue{Value: x.Value, Bytes: float64(x.Bytes)}
+		if x.Label != "" {
+			l := x.Label
+			wv.Label = &l
+		}
+		out.Data[i] = wv
+	}
+	return out
 }

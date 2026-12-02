@@ -236,3 +236,16 @@ func goldenCoverage() query.Coverage {
 			{Prefix: netip.MustParsePrefix("2001:db8:77::/48"), Bytes: 300}},
 	}
 }
+
+func (fakeQuerier) Values(_ context.Context, r query.ValuesRequest) (*query.Values, error) {
+	if r.Q == "fail" {
+		return nil, errDatabase
+	}
+	v := goldenValues()
+	return &v, nil
+}
+
+func goldenValues() query.Values {
+	return query.Values{Source: query.SourceRollup1h, From: goldenTime().Add(-23 * time.Hour), To: goldenTime().Add(time.Hour),
+		Values: []query.Value{{Value: "192.0.2.1", Label: "edge1-ams1", Bytes: 3510}, {Value: uint64(64496), Bytes: 3000}}}
+}

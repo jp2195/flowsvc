@@ -96,6 +96,7 @@ func (s *Server) routes() []route {
 		{pattern: "GET /v1/query/sankey", queries: true, handler: s.handleSankey},
 		{pattern: "GET /v1/flows", queries: true, handler: s.handleFlows},
 		{pattern: "GET /v1/dimensions", handler: s.handleDimensions},
+		{pattern: "GET /v1/dimensions/{dim}/values", queries: true, handler: s.handleValues},
 		{pattern: "GET /v1/reference/prefixes", limited: true, handler: s.handlePrefixes},
 		{pattern: "GET /v1/reference/devices", limited: true, handler: s.handleDevices},
 		{pattern: "GET /v1/reference/interfaces", limited: true, handler: s.handleInterfaces},
