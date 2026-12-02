@@ -40,53 +40,71 @@ const timeFormat = "2006-01-02T15:04:05Z"
 
 // handleTimeseries answers POST /v1/query/timeseries.
 func (s *Server) handleTimeseries(w http.ResponseWriter, r *http.Request) {
-	var req query.TimeseriesRequest
-	if !s.decode(w, r, &req) {
-		return
-	}
-	ctx, cancel := context.WithTimeout(r.Context(), queryTimeout)
-	defer cancel()
-	_, q := s.tenant(r)
-	ts, err := q.Timeseries(ctx, req)
-	if err != nil {
-		s.writeQueryError(w, r, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, newTimeseriesResponse(ts))
+	answer(s, w, r, func(ctx context.Context, q Querier, req query.TimeseriesRequest) (any, error) {
+		ts, err := q.Timeseries(ctx, req)
+		if err != nil {
+			return nil, err
+		}
+		return newTimeseriesResponse(ts), nil
+	})
 }
 
 // handleTopN answers POST /v1/query/topn.
 func (s *Server) handleTopN(w http.ResponseWriter, r *http.Request) {
-	var req query.TopNRequest
-	if !s.decode(w, r, &req) {
-		return
-	}
-	ctx, cancel := context.WithTimeout(r.Context(), queryTimeout)
-	defer cancel()
-	_, q := s.tenant(r)
-	t, err := q.TopN(ctx, req)
-	if err != nil {
-		s.writeQueryError(w, r, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, newTopNResponse(t))
+	answer(s, w, r, func(ctx context.Context, q Querier, req query.TopNRequest) (any, error) {
+		t, err := q.TopN(ctx, req)
+		if err != nil {
+			return nil, err
+		}
+		return newTopNResponse(t), nil
+	})
 }
 
 // handleSankey answers POST /v1/query/sankey.
 func (s *Server) handleSankey(w http.ResponseWriter, r *http.Request) {
-	var req query.SankeyRequest
+	answer(s, w, r, func(ctx context.Context, q Querier, req query.SankeyRequest) (any, error) {
+		sk, err := q.Sankey(ctx, req)
+		if err != nil {
+			return nil, err
+		}
+		return newSankeyResponse(sk), nil
+	})
+}
+
+// answer serves a POST query: decode the body, answer from the cache if
+// the tenant asked the same within its TTL, and otherwise ask the
+// tenant's Querier and remember the answer. Only answers are cached, never
+// errors.
+func answer[Req any](s *Server, w http.ResponseWriter, r *http.Request, ask func(context.Context, Querier, Req) (any, error)) {
+	var req Req
 	if !s.decode(w, r, &req) {
 		return
 	}
+	tenant, q := s.tenant(r)
+	key := ""
+	if s.cache != nil {
+		// The decoded request, re-encoded, so spacing and key order in the
+		// body do not matter.
+		canonical, _ := json.Marshal(req)
+		key = tenant + "\x00" + r.Pattern + "\x00" + string(canonical)
+		if body, ok := s.cache.get(key); ok {
+			s.metrics.cache.WithLabelValues("hit").Inc()
+			writeBody(w, http.StatusOK, body)
+			return
+		}
+		s.metrics.cache.WithLabelValues("miss").Inc()
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), queryTimeout)
 	defer cancel()
-	_, q := s.tenant(r)
-	sk, err := q.Sankey(ctx, req)
+	resp, err := ask(ctx, q, req)
 	if err != nil {
 		s.writeQueryError(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, newSankeyResponse(sk))
+	var buf bytes.Buffer
+	_ = json.NewEncoder(&buf).Encode(resp)
+	s.cache.put(key, buf.Bytes())
+	writeBody(w, http.StatusOK, buf.Bytes())
 }
 
 // handleFlows answers GET /v1/flows.

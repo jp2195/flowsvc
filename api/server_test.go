@@ -53,8 +53,8 @@ func TestNewServerRefusesBadTokens(t *testing.T) {
 func TestNewServerRequiresEachTokensTenant(t *testing.T) {
 	for name, opts := range map[string]Options{
 		"no tenants":     {Tokens: []Token{{Name: "a", Token: apiToken("t")}}},
-		"unknown tenant": {Tokens: []Token{{Name: "a", Token: apiToken("t"), Tenant: "noc"}}, Tenants: map[string]Querier{DefaultTenant: fakeQuerier{}}},
-		"no default":     {Tokens: []Token{{Name: "a", Token: apiToken("t")}}, Tenants: map[string]Querier{"noc": fakeQuerier{}}},
+		"unknown tenant": {Tokens: []Token{{Name: "a", Token: apiToken("t"), Tenant: "noc"}}, Tenants: map[string]Tenant{DefaultTenant: {Query: fakeQuerier{}}}},
+		"no default":     {Tokens: []Token{{Name: "a", Token: apiToken("t")}}, Tenants: map[string]Tenant{"noc": {Query: fakeQuerier{}}}},
 	} {
 		if _, err := NewServer(opts); err == nil {
 			t.Errorf("%s: accepted", name)
@@ -82,9 +82,9 @@ func TestTokensQueryAsTheirTenant(t *testing.T) {
 			{Name: "ops", Token: apiToken("ops-token")},
 			{Name: "grafana", Token: apiToken("grafana-token"), Tenant: "noc"},
 		},
-		Tenants: map[string]Querier{
-			DefaultTenant: recordingQuerier{asked: &asked, name: DefaultTenant},
-			"noc":         recordingQuerier{asked: &asked, name: "noc"},
+		Tenants: map[string]Tenant{
+			DefaultTenant: {Query: recordingQuerier{asked: &asked, name: DefaultTenant}},
+			"noc":         {Query: recordingQuerier{asked: &asked, name: "noc"}},
 		},
 	})
 	if err != nil {
@@ -103,7 +103,7 @@ func TestTokensQueryAsTheirTenant(t *testing.T) {
 }
 
 func TestGate(t *testing.T) {
-	s, err := NewServer(Options{Tenants: map[string]Querier{DefaultTenant: fakeQuerier{}}, Tokens: []Token{
+	s, err := NewServer(Options{Tenants: map[string]Tenant{DefaultTenant: {Query: fakeQuerier{}}}, Tokens: []Token{
 		{Name: "alpha", Token: apiToken("alpha-token")},
 		{Name: "beta", Token: apiToken("beta-token")},
 	}})

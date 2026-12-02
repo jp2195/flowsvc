@@ -240,8 +240,15 @@ components:
           schema: { $ref: "#/components/schemas/ErrorResponse" }
     RateLimited:
       description: >
-        The tenant may not run this query now: its ClickHouse quota is used
-        up, or it has too many queries running.
+        The tenant may not run this query now: it is sending query requests
+        faster than its limit, its ClickHouse quota is used up, or it has
+        too many queries running.
+      headers:
+        Retry-After:
+          description: >
+            Whole seconds until the request limit would admit this request.
+            Sent only when that limit refused it; a quota's end is not known.
+          schema: { type: integer, minimum: 1 }
       content:
         application/json:
           schema: { $ref: "#/components/schemas/ErrorResponse" }

@@ -38,6 +38,13 @@ type Module struct {
 	Capabilities []string `json:"capabilities"`
 }
 
+// writeBody writes an encoded JSON body with status code.
+func writeBody(w http.ResponseWriter, code int, body []byte) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	_, _ = w.Write(body)
+}
+
 // writeJSON writes v as the response body with status code.
 func writeJSON(w http.ResponseWriter, code int, v any) {
 	w.Header().Set("Content-Type", "application/json")

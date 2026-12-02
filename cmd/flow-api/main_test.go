@@ -45,6 +45,18 @@ func TestLoadConfig(t *testing.T) {
 		len(cfg.Tokens) != 1 || cfg.Tokens[0].Name != "ops" || cfg.Tokens[0].Token.RevealSecret() != "ops-token" {
 		t.Errorf("defaults = %+v", cfg)
 	}
+	limits, err := LoadConfig(writeFile(t, "a.yaml", oneToken+"requests_per_second: 0\nquery_cache_ttl: 0s\n"+
+		"tenants:\n  - {name: noc, clickhouse_dsn: clickhouse://u@h/flows, requests_per_second: 2.5}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	conns, err := limits.tenants()
+	if err != nil || len(conns) != 2 || conns[0].rps != 0 || conns[1].rps != 2.5 || conns[1].burst != 5 || limits.cacheTTL() != 0 {
+		t.Errorf("limits: %+v %v, ttl %s", conns, err, limits.cacheTTL())
+	}
+	if conns, _ := cfg.tenants(); conns[0].rps != 10 || conns[0].burst != 20 || cfg.cacheTTL() != 30*time.Second {
+		t.Errorf("default limits: %+v, ttl %s", conns[0], cfg.cacheTTL())
+	}
 	for name, body := range map[string]string{
 		"no tokens":      "",
 		"empty list":     "tokens: []\n",
@@ -52,6 +64,10 @@ func TestLoadConfig(t *testing.T) {
 		"bad log level":  oneToken + "log_level: loud\n",
 		"no connections": oneToken + "clickhouse_max_conns: -1\n",
 		"unknown tenant": "tokens:\n  - {name: a, token: b, tenant: noc}\n",
+		"negative rate":  oneToken + "requests_per_second: -1\n",
+		"no burst":       oneToken + "requests_per_second: 5\nburst: -1\n",
+		"negative ttl":   oneToken + "query_cache_ttl: -1s\n",
+		"tenant rate":    oneToken + "tenants:\n  - {name: noc, clickhouse_dsn: clickhouse://u@h/flows, requests_per_second: -2}\n",
 		"default tenant": oneToken + "tenants:\n  - {name: default, clickhouse_dsn: clickhouse://u@h/flows}\n",
 		"tenant twice":   oneToken + "tenants:\n  - {name: noc, clickhouse_dsn: clickhouse://u@h/flows}\n  - {name: noc, clickhouse_dsn: clickhouse://u@h/flows}\n",
 		"tenant no dsn":  oneToken + "tenants:\n  - {name: noc}\n",
@@ -324,10 +340,18 @@ func TestTenants(t *testing.T) {
 	if code, body := post(t, base+"/v1/query/timeseries", "small-token", q); code != 422 || !strings.Contains(body, "rows read") {
 		t.Errorf("over the rows limit: %d %s", code, body)
 	}
+	// Three different queries, so none is answered from the cache.
 	for i, want := range []int{200, 200, 429} {
-		if code, body := post(t, base+"/v1/query/timeseries", "metered-token", q); code != want {
+		qi := strings.Replace(q, `"metric": "flows"`, fmt.Sprintf(`"metric": "flows", "limit": %d`, i+1), 1)
+		if code, body := post(t, base+"/v1/query/timeseries", "metered-token", qi); code != want {
 			t.Errorf("metered query %d: %d %s, want %d", i+1, code, body, want)
 		}
+	}
+	// The first of them again: answered from the cache, so the used-up
+	// quota does not matter.
+	q1 := strings.Replace(q, `"metric": "flows"`, `"metric": "flows", "limit": 1`, 1)
+	if code, body := post(t, base+"/v1/query/timeseries", "metered-token", q1); code != 200 {
+		t.Errorf("a cached answer after the quota ran out: %d %s", code, body)
 	}
 	if code, body := post(t, base+"/v1/query/timeseries", "ops-token", q); code != 200 {
 		t.Errorf("default tenant after the others: %d %s", code, body)

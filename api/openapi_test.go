@@ -35,7 +35,7 @@ func newTestServer(t *testing.T) *Server {
 	s, err := NewServer(Options{
 		Tokens:  []Token{{Name: "test", Token: apiToken(testToken)}},
 		Version: "v0.0.0-test",
-		Tenants: map[string]Querier{DefaultTenant: fakeQuerier{}},
+		Tenants: map[string]Tenant{DefaultTenant: {Query: fakeQuerier{}}},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -581,7 +581,7 @@ func TestQueryErrorsAreDocumented(t *testing.T) {
 	checked := 0
 	for kind, ferr := range failures {
 		s, err := NewServer(Options{Tokens: []Token{{Name: "t", Token: apiToken(testToken)}},
-			Tenants: map[string]Querier{DefaultTenant: errQuerier{ferr}}, Logger: slog.New(slog.DiscardHandler)})
+			Tenants: map[string]Tenant{DefaultTenant: {Query: errQuerier{ferr}}}, Logger: slog.New(slog.DiscardHandler)})
 		if err != nil {
 			t.Fatal(err)
 		}
