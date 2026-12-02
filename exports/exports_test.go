@@ -177,8 +177,11 @@ func TestTenantsCannotReadJobs(t *testing.T) {
 	if !ch.IsErr(err, proto.ErrAccessDenied) {
 		t.Errorf("tenant reading export_jobs: %v, want ACCESS_DENIED", err)
 	}
-	err = NewStore(u, db).Put(context.Background(), Job{Tenant: "noc", ID: NewID(), State: Queued, Format: query.ExportCSV})
+	// Plain SQL, so the refusal is the server's: a native insert can fail
+	// in the client first, preparing its columns against the header.
+	err = u.Do(context.Background(), ch.Query{Body: "INSERT INTO " + db + ".export_jobs (tenant, id) VALUES ('noc', 'x')"})
 	if !ch.IsErr(err, proto.ErrAccessDenied) {
-		t.Errorf("tenant writing export_jobs: %v, want ACCESS_DENIED", err)
+		grants := chtest.Strings(t, c, "SHOW GRANTS FOR flow_read, flow_export")
+		t.Errorf("tenant writing export_jobs: %v, want ACCESS_DENIED; the roles' grants: %q", err, grants)
 	}
 }
