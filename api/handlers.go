@@ -30,6 +30,9 @@ type Querier interface {
 	Flows(ctx context.Context, r query.FlowsRequest) (*query.Flows, error)
 	Coverage(ctx context.Context, r query.CoverageRequest) (*query.Coverage, error)
 	Values(ctx context.Context, r query.ValuesRequest) (*query.Values, error)
+	Exporters(ctx context.Context, r query.ExportersRequest) (*query.Exporters, error)
+	Exporter(ctx context.Context, r query.ExporterRequest) (*query.ExporterDetail, error)
+	ExporterInterfaces(ctx context.Context, r query.InterfacesRequest) (*query.Interfaces, error)
 }
 
 // Request limits.
@@ -652,6 +655,9 @@ var valuesParams = []string{"q", "limit"}
 func (s *Server) handleValues(w http.ResponseWriter, r *http.Request) {
 	q, err := params(r, valuesParams)
 	req := query.ValuesRequest{Dimension: r.PathValue("dim")}
+	if err == nil && !slices.ContainsFunc(query.Dimensions(), func(d query.Dimension) bool { return d.Name == req.Dimension }) {
+		err = fmt.Errorf("dim: unknown dimension %q; GET /v1/dimensions lists them", req.Dimension)
+	}
 	if err == nil {
 		req.Q = q.Get("q")
 		req.Limit, err = intParam(q.Get("limit"), "limit", 0, 1, query.MaxValues)

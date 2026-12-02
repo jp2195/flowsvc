@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"net/netip"
 	"net/url"
 	"os"
@@ -59,6 +60,14 @@ func TestLoadConfig(t *testing.T) {
 	if conns, _ := cfg.tenants(); conns[0].rps != 10 || conns[0].burst != 20 || cfg.cacheTTL() != 30*time.Second {
 		t.Errorf("default limits: %+v, ttl %s", conns[0], cfg.cacheTTL())
 	}
+	if len(cfg.CollectorStatusURLs) != 0 || cfg.collectorTimeout() != 2*time.Second {
+		t.Errorf("collectors: %v, timeout %s", cfg.CollectorStatusURLs, cfg.collectorTimeout())
+	}
+	colls, err := LoadConfig(writeFile(t, "a.yaml", oneToken+"collector_status_timeout: 500ms\n"+
+		"collector_status_urls: [http://collector-0:9480/status, 'https://[2001:db8::7]:9480/status']\n"))
+	if err != nil || len(colls.CollectorStatusURLs) != 2 || colls.collectorTimeout() != 500*time.Millisecond {
+		t.Errorf("collectors: %+v, %v", colls.CollectorStatusURLs, err)
+	}
 	for name, body := range map[string]string{
 		"no tokens":      "",
 		"empty list":     "tokens: []\n",
@@ -74,6 +83,11 @@ func TestLoadConfig(t *testing.T) {
 		"tenant twice":   oneToken + "tenants:\n  - {name: noc, clickhouse_dsn: clickhouse://u@h/flows}\n  - {name: noc, clickhouse_dsn: clickhouse://u@h/flows}\n",
 		"tenant no dsn":  oneToken + "tenants:\n  - {name: noc}\n",
 		"tenant unnamed": oneToken + "tenants:\n  - {clickhouse_dsn: clickhouse://u@h/flows}\n",
+		"collector path": oneToken + "collector_status_urls: [collector:9480/status]\n",
+		"collector ftp":  oneToken + "collector_status_urls: ['ftp://collector/status']\n",
+		"collector user": oneToken + "collector_status_urls: ['http://u:p@collector:9480/status']\n",
+		"collector dup":  oneToken + "collector_status_urls: [http://c:9480/status, http://c:9480/status]\n",
+		"zero timeout":   oneToken + "collector_status_timeout: 0s\n",
 	} {
 		if _, err := LoadConfig(writeFile(t, "a.yaml", body)); err == nil {
 			t.Errorf("%s: accepted", name)
@@ -161,7 +175,18 @@ func post(t *testing.T, url, token, body string) (int, string) {
 // API answers behind its gate, /readyz is ready, /metrics counts requests,
 // and cancel stops it cleanly.
 func TestRun(t *testing.T) {
-	cfg, _, _ := liveConfig(t)
+	cfg, c, db := liveConfig(t)
+	// A collector that reports 192.0.2.1 missing a template just now, and
+	// one that does not answer.
+	miss := time.Now().UTC().Format(time.RFC3339Nano)
+	collector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"collector_id": "edge-1", "exporters": [{"addr": "192.0.2.1", "last_seen": "`+miss+
+			`", "decode_errors": 5, "templates_missing": 2, "templates": 3, "last_template_miss": "`+miss+`"}]}`)
+	}))
+	defer collector.Close()
+	down := httptest.NewServer(http.NotFoundHandler())
+	down.Close()
+	cfg.CollectorStatusURLs = []string{collector.URL + "/status", down.URL + "/status"}
 	cfg.Tokens = append(cfg.Tokens, api.Token{Name: "editor", Token: secret.NewAPIToken("edit-token"), Role: api.RoleEditor})
 	ctx, cancel := context.WithCancel(context.Background())
 	type addrs struct{ api, metrics string }
@@ -274,6 +299,36 @@ func TestRun(t *testing.T) {
 		if code, body := get(t, base+"/v1/dimensions/"+dim+"/values?q=1", "ops-token"); code != 200 || !strings.Contains(body, `"data":[]`) {
 			t.Errorf("/v1/dimensions/%s/values = %d %s", dim, code, body)
 		}
+	}
+	// Exporters: traffic from ClickHouse as the tenant's flow_read user,
+	// joined to what the configured collector says of each exporter; an
+	// exporter the collector does not report has null collector fields.
+	recent := time.Now().UTC().Add(-time.Minute).Format("2006-01-02 15:04:05")
+	older := time.Now().UTC().Add(-30 * time.Minute).Format("2006-01-02 15:04:05")
+	chtest.Exec(t, c, "INSERT INTO "+db+".ingest (ts, exporter_ip, flow_type, sampling_rate, bytes, packets, in_if, out_if) VALUES "+
+		"(toDateTime64('"+recent+"', 9, 'UTC'), toIPv6('192.0.2.1'), 'ipfix', 1000, 6000, 4, 512, 7), "+
+		"(toDateTime64('"+older+"', 9, 'UTC'), toIPv6('2001:db8::1'), 'netflow_v9', 0, 600, 1, 0, 0)")
+	// The import above named 192.0.2.1; dictionaries reload within a minute.
+	chtest.Exec(t, c, "SYSTEM RELOAD DICTIONARY "+db+".devices_dict")
+	if code, body := get(t, base+"/v1/exporters", "ops-token"); code != 200 ||
+		!strings.Contains(body, `"exporter_ip":"192.0.2.1","name":"edge1","site":"","state":"missing_templates","flow_types":["ipfix"],"sampling_rates":[1000]`) ||
+		!strings.Contains(body, `"collector_id":"edge-1"`) || !strings.Contains(body, `"templates":3,"decode_errors":5,"template_misses":2}`) ||
+		!strings.Contains(body, `"exporter_ip":"2001:db8::1","name":"","site":"","state":"silent","flow_types":[],"sampling_rates":[]`) ||
+		!strings.Contains(body, `"collector_id":null,"last_datagram":null,"templates":null,"decode_errors":null,"template_misses":null}`) ||
+		!strings.Contains(body, `"collectors":{"configured":2,"answered":1}`) {
+		t.Errorf("/v1/exporters = %d %s", code, body)
+	}
+	if code, body := get(t, base+"/v1/exporters/192.0.2.1?window=2h", "ops-token"); code != 200 ||
+		!strings.Contains(body, `"series":{"granularity":"1m","timestamps":["`) {
+		t.Errorf("/v1/exporters/192.0.2.1 = %d %s", code, body)
+	}
+	if code, body := get(t, base+"/v1/exporters/192.0.2.1/interfaces", "ops-token"); code != 200 ||
+		!strings.Contains(body, `"if_index":512,"name":"","description":"","speed_bps":null`) ||
+		!strings.Contains(body, `"if_index":7,`) || !strings.Contains(body, `"meta":{"exporter_ip":"192.0.2.1"`) {
+		t.Errorf("/v1/exporters/192.0.2.1/interfaces = %d %s", code, body)
+	}
+	if code, body := get(t, base+"/v1/exporters/198.51.100.77/interfaces", "ops-token"); code != 404 || !strings.Contains(body, `"code":"not_found"`) {
+		t.Errorf("an exporter with no flows = %d %s", code, body)
 	}
 	if code, body := get(t, base+"/v1/dimensions", "ops-token"); code != 200 || !strings.Contains(body, `"name":"src_as"`) {
 		t.Errorf("/v1/dimensions = %d %s", code, body)

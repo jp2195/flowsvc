@@ -22,6 +22,12 @@ editor` add, change, remove and import it, each change recorded under the
 token's name; it uses a connection of its own as a `flow_ref` user
 (`reference_clickhouse_dsn`). `/v1/reference/coverage` says how much traffic
 that reference data describes, and which busy address blocks it misses.
+`/v1/exporters` lists every exporter seen in traffic with its rates,
+protocols, sampling rates and state (sending, silent, no sampling rate,
+missing templates), `/v1/exporters/{ip}` adds a flows-per-second series and
+`/v1/exporters/{ip}/interfaces` its interfaces' rates and 95th percentiles;
+templates and decode errors come from each collector's `/status`, listed in
+flow-api's `collector_status_urls`.
 
 | Command | Role |
 |---|---|

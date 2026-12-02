@@ -26,6 +26,7 @@ security:
 tags:
   - name: query
   - name: reference
+  - name: exporters
   - name: meta
 
 paths:
@@ -784,6 +785,89 @@ paths:
         "429": { $ref: "#/components/responses/RateLimited" }
         "500": { $ref: "#/components/responses/Internal" }
 
+  /v1/exporters:
+    get:
+      operationId: getExporters
+      tags: [exporters]
+      summary: Every exporter seen in traffic, and whether its flows can be counted on.
+      description: >
+        Each exporter with flows in the window, by address: its name and site
+        from reference data, its flows and bytes per second over the window,
+        and its last flow. From raw flows over the recent window
+        (meta.recent_range, the last 10 minutes): the export protocols and
+        sampling rates it sent, and so its state. From the collectors
+        flow-api is configured to ask: the templates it holds, its decode
+        errors and its template misses, null when no answering collector
+        reports it. Runs as the caller's tenant, under its limits, like a
+        query.
+      parameters:
+        - $ref: "#/components/parameters/window"
+      responses:
+        "200":
+          description: The exporters.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ExportersResponse" }
+        "400": { $ref: "#/components/responses/InvalidParam" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "422": { $ref: "#/components/responses/LimitExceeded" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "500": { $ref: "#/components/responses/Internal" }
+
+  /v1/exporters/{ip}:
+    get:
+      operationId: getExporter
+      tags: [exporters]
+      summary: One exporter, with its flows per second over the window.
+      description: >
+        The exporter as GET /v1/exporters lists it, and a flows-per-second
+        series over the window, in buckets of the finest granularity (a
+        minute or more) that gives at most 200 of them, aligned outward to
+        cover the window.
+      parameters:
+        - $ref: "#/components/parameters/exporterIP"
+        - $ref: "#/components/parameters/window"
+      responses:
+        "200":
+          description: The exporter.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ExporterResponse" }
+        "400": { $ref: "#/components/responses/InvalidParam" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/LimitExceeded" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "500": { $ref: "#/components/responses/Internal" }
+
+  /v1/exporters/{ip}/interfaces:
+    get:
+      operationId: getExporterInterfaces
+      tags: [exporters]
+      summary: An exporter's interfaces seen in traffic.
+      description: >
+        Each ifIndex the exporter's flows came in on or went out of in the
+        window (from the minute rollup; 0, no interface, is left out), with
+        its average and 95th-percentile bits per second each way, and its
+        name, description and speed from reference data. The 95th percentile
+        is over the window's minutes, a minute with no flows counting as 0.
+        Largest first, by bytes in and out.
+      parameters:
+        - $ref: "#/components/parameters/exporterIP"
+        - $ref: "#/components/parameters/window"
+      responses:
+        "200":
+          description: The interfaces.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/InterfacesResponse" }
+        "400": { $ref: "#/components/responses/InvalidParam" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/LimitExceeded" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "500": { $ref: "#/components/responses/Internal" }
+
   /v1/module:
     get:
       operationId: getModule
@@ -861,6 +945,21 @@ components:
         the canonical form: the query re-encoded from what was understood,
         so links to one query are one link.
       schema: { type: string }
+    exporterIP:
+      name: ip
+      in: path
+      required: true
+      description: The exporter's address, IPv4 or IPv6. An IPv4-mapped address is its IPv4 address.
+      schema: { type: string }
+      example: 192.0.2.1
+    window:
+      name: window
+      in: query
+      description: >
+        The window, ending now: a whole number of minutes, hours or days,
+        from 10m to 7d. Absent means 1h.
+      schema: { type: string, pattern: "^[1-9][0-9]*[mhd]$" }
+      example: 24h
 
   responses:
     InvalidParam:
@@ -876,6 +975,13 @@ components:
         ClickHouse stopped the query at one of the tenant's limits (rows
         read, execution time or memory); the message says which. A
         narrower time range or filter, or a coarser granularity, may fit.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorResponse" }
+    NotFound:
+      description: >
+        The exporter sent no flows in the window. A longer window may find
+        it.
       content:
         application/json:
           schema: { $ref: "#/components/schemas/ErrorResponse" }
@@ -1161,6 +1267,172 @@ components:
         current:
           type: boolean
           description: True for the newest import of its kind and source, the snapshot that counts.
+
+    ExportersResponse:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          type: array
+          description: By address.
+          items: { $ref: "#/components/schemas/Exporter" }
+        meta: { $ref: "#/components/schemas/ExportersMeta" }
+
+    ExporterResponse:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          allOf:
+            - $ref: "#/components/schemas/Exporter"
+            - type: object
+              required: [series]
+              properties:
+                series: { $ref: "#/components/schemas/ExporterSeries" }
+        meta: { $ref: "#/components/schemas/ExportersMeta" }
+
+    ExportersMeta:
+      type: object
+      required: [time_range, recent_range, collectors]
+      properties:
+        time_range:
+          type: object
+          description: >
+            The window: whole minutes, ending with the current one. Rates
+            are over its start to now.
+          required: [from, to]
+          properties:
+            from: { type: string, format: date-time }
+            to: { type: string, format: date-time }
+        recent_range:
+          type: object
+          description: The raw flows state, flow_types and sampling_rates come from.
+          required: [from, to]
+          properties:
+            from: { type: string, format: date-time }
+            to: { type: string, format: date-time }
+        collectors:
+          type: object
+          description: >
+            How many collectors flow-api is configured to ask, and how many
+            answered. Fewer answering means some exporters' collector fields
+            are null for that reason.
+          required: [configured, answered]
+          properties:
+            configured: { type: integer, minimum: 0 }
+            answered: { type: integer, minimum: 0 }
+
+    ExporterState:
+      type: string
+      enum: [sending, silent, no_sampling_rate, missing_templates]
+      description: >
+        What most needs saying about the exporter, the first that holds:
+        missing_templates, its collector dropped records whose template had
+        not arrived within the recent window (which may be why it is
+        silent); silent, no flows in the recent window; no_sampling_rate,
+        flows with no sampling rate in the recent window, stored unscaled;
+        sending, none of these.
+
+    Exporter:
+      type: object
+      required: [exporter_ip, name, site, state, flow_types, sampling_rates, flows_per_second, bytes_per_second,
+        last_seen, collector_id, last_datagram, templates, decode_errors, template_misses]
+      properties:
+        exporter_ip: { type: string }
+        name: { type: string, description: "From reference data; \"\" when it has none." }
+        site: { type: string, description: "From reference data; \"\" when it has none." }
+        state: { $ref: "#/components/schemas/ExporterState" }
+        flow_types:
+          type: array
+          description: Export protocols in the recent window, sorted. Empty when silent.
+          items: { type: string, enum: [unspecified, netflow_v5, netflow_v9, ipfix, sflow_v5] }
+        sampling_rates:
+          type: array
+          description: >
+            Distinct sampling rates in the recent window, ascending, at most
+            16 nonzero ones; 0 means flows that came with no rate. Empty when
+            silent.
+          items: { type: integer, minimum: 0 }
+        flows_per_second: { type: number, description: "Flow records, as exported, averaged over the window." }
+        bytes_per_second: { type: number, description: "Scaled by the sampling rate, averaged over the window." }
+        last_seen:
+          type: string
+          format: date-time
+          description: >
+            The last flow's time (the collector's clock): to the nanosecond
+            when it falls in the recent window, else the start of its minute.
+        collector_id:
+          type: [string, "null"]
+          description: The collector reporting this exporter. Null, as are the fields below, when no answering collector does.
+        last_datagram:
+          type: [string, "null"]
+          format: date-time
+          description: When that collector last received a datagram from it, decodable or not.
+        templates:
+          type: [integer, "null"]
+          description: Templates the collector holds for it. Always 0 for NetFlow v5 and sFlow, which have none.
+        decode_errors:
+          type: [integer, "null"]
+          description: Datagrams the collector could not decode, since it started.
+        template_misses:
+          type: [integer, "null"]
+          description: Data sets dropped for want of their template, since the collector started.
+
+    ExporterSeries:
+      type: object
+      required: [granularity, timestamps, flows_per_second]
+      properties:
+        granularity: { $ref: "#/components/schemas/Granularity" }
+        timestamps:
+          type: array
+          description: Each bucket's start.
+          items: { type: string, format: date-time }
+        flows_per_second:
+          type: array
+          description: One per timestamp, averaged over the bucket.
+          items: { type: number }
+
+    InterfacesResponse:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          type: array
+          items: { $ref: "#/components/schemas/ExporterInterface" }
+        meta:
+          type: object
+          required: [exporter_ip, time_range]
+          properties:
+            exporter_ip: { type: string }
+            time_range:
+              type: object
+              description: The window, as ExportersMeta's.
+              required: [from, to]
+              properties:
+                from: { type: string, format: date-time }
+                to: { type: string, format: date-time }
+
+    ExporterInterface:
+      type: object
+      required: [if_index, name, description, speed_bps, in_bps, out_bps, in_bps_p95, out_bps_p95, in_utilization,
+        out_utilization]
+      properties:
+        if_index: { type: integer, minimum: 1 }
+        name: { type: string, description: "From reference data; \"\" when it has none." }
+        description: { type: string, description: "From reference data; \"\" when it has none." }
+        speed_bps:
+          type: [integer, "null"]
+          description: From reference data; null when it has none.
+        in_bps: { type: number, description: "Bits per second in, averaged over the window." }
+        out_bps: { type: number, description: "Bits per second out, averaged over the window." }
+        in_bps_p95: { type: number, description: "The 95th percentile of the window's per-minute rates in." }
+        out_bps_p95: { type: number, description: "The 95th percentile of the window's per-minute rates out." }
+        in_utilization:
+          type: [number, "null"]
+          description: in_bps_p95 over speed_bps, 1 being line rate; null with no speed.
+        out_utilization:
+          type: [number, "null"]
+          description: out_bps_p95 over speed_bps; null with no speed.
 
     TimeseriesRequest:
       type: object
@@ -1636,7 +1908,7 @@ components:
           properties:
             code:
               type: string
-              enum: [invalid_param, unauthorized, forbidden, limit_exceeded, rate_limited, internal]
+              enum: [invalid_param, unauthorized, forbidden, not_found, limit_exceeded, rate_limited, internal]
             message:
               type: string
               description: >

@@ -132,10 +132,11 @@ func TestEveryRouteIsDocumentedAndViceVersa(t *testing.T) {
 			}
 		}
 	}
-	// With a token, past the gate, 404 means the mux matched nothing.
+	// With a token, past the gate, 404 means the mux matched nothing. A
+	// path parameter takes its example, which the fakes answer.
 	for path, ops := range docs {
 		for method := range ops {
-			req := httptest.NewRequest(method, path, nil)
+			req := httptest.NewRequest(method, concrete(t, path), nil)
 			req.Header.Set("Authorization", "Bearer "+testToken)
 			rec := httptest.NewRecorder()
 			s.Handler().ServeHTTP(rec, req)
@@ -167,7 +168,7 @@ func TestAuthGateMatchesTheContractsSecurity(t *testing.T) {
 			// inherits it.
 			public := op.Security != nil && len(*op.Security) == 0
 			rec := httptest.NewRecorder()
-			s.Handler().ServeHTTP(rec, httptest.NewRequest(method, path, nil))
+			s.Handler().ServeHTTP(rec, httptest.NewRequest(method, concrete(t, path), nil))
 			documents401 := op.Responses.Status(http.StatusUnauthorized) != nil
 			switch {
 			case public && rec.Code == http.StatusUnauthorized:
@@ -199,6 +200,19 @@ func goldens() map[string][]any {
 	flows := goldenFlows()
 	cov := goldenCoverage()
 	vals := goldenValues()
+	exporters, view := goldenExporters(), goldenCollectorView()
+	exportersResp := ExportersResponse{Data: []WireExporter{}, Meta: newExportersMeta(&exporters, view)}
+	for _, e := range exporters.Exporters {
+		exportersResp.Data = append(exportersResp.Data, newWireExporter(e, view, exporters.Now))
+	}
+	noCollectors := ExportersResponse{Data: []WireExporter{newWireExporter(exporters.Exporters[0], collectorView{}, exporters.Now)},
+		Meta: newExportersMeta(&exporters, collectorView{})}
+	detail := goldenExporterDetail()
+	detailResp := ExporterResponse{
+		Data: WireExporterDetail{WireExporter: newWireExporter(detail.Exporter, view, detail.Now),
+			Series: WireExporterSeries{Granularity: detail.Granularity, Timestamps: []string{"2026-11-30T11:00:00Z"}, FlowsPerSecond: []float64{0.5}}},
+		Meta: newExportersMeta(&detail.Exporters, view)}
+	ifs := goldenInterfaces()
 	prefixRows, _ := fakeRef{}.List(context.Background(), refdata.KindPrefixes)
 	deviceRows, _ := fakeRef{}.List(context.Background(), refdata.KindDevices)
 	ifRows, _ := fakeRef{}.List(context.Background(), refdata.KindInterfaces)
@@ -261,6 +275,15 @@ func goldens() map[string][]any {
 		"CoverageResponse":  {newCoverageResponse(&cov), newCoverageResponse(&query.Coverage{Blocks: []query.Block{}})},
 		"NamedCount":        {NamedCount{Seen: 3, Named: 1}},
 		"ValuesResponse":    {newValuesResponse(&vals), newValuesResponse(&query.Values{Source: query.SourceRaw, Values: []query.Value{}})},
+		"ExportersResponse": {exportersResp, noCollectors, ExportersResponse{Data: []WireExporter{}, Meta: newExportersMeta(&exporters, collectorView{})}},
+		"ExporterResponse":  {detailResp},
+		"ExportersMeta":     {exportersResp.Meta},
+		"ExporterState":     {StateSending, StateSilent, StateNoSamplingRate, StateMissingTemplates},
+		"Exporter":          {exportersResp.Data[0], exportersResp.Data[1], noCollectors.Data[0]},
+		"ExporterSeries":    {detailResp.Data.Series},
+		"InterfacesResponse": {newInterfacesResponse(&ifs),
+			newInterfacesResponse(&query.Interfaces{Exporter: ifs.Exporter, Interfaces: []query.Interface{}})},
+		"ExporterInterface": {newInterfacesResponse(&ifs).Data[0], newInterfacesResponse(&ifs).Data[1]},
 		"ImportResponse": {ImportResponse{Data: WireImportResult{Source: "ipam", Generation: "1796170000123456789", Rows: 1}},
 			ImportResponse{Data: WireImportResult{Source: "ipam", Generation: "1", Rows: 0, Warning: &importWarn}}},
 		"Module": {
@@ -271,6 +294,7 @@ func goldens() map[string][]any {
 			ErrorResponse{Error: ErrorBody{Code: ErrUnauthorized, Message: "missing or unrecognized bearer token"}},
 			ErrorResponse{Error: ErrorBody{Code: ErrInvalidParam, Message: "granularity: unknown \"2m\""}},
 			ErrorResponse{Error: ErrorBody{Code: ErrForbidden, Message: "this token may read but not change reference data"}},
+			ErrorResponse{Error: ErrorBody{Code: ErrNotFound, Message: "no flows from 198.51.100.77 in the last 1h; a longer window may find it"}},
 			ErrorResponse{Error: ErrorBody{Code: ErrInternal, Message: "internal error; the server log records the cause under ref=0123456789abcdef"}},
 		},
 	}
@@ -319,7 +343,6 @@ func TestResponsesMatchTheirSchemas(t *testing.T) {
 	for path, ops := range documented(t, doc) {
 		for method, op := range ops {
 			var body io.Reader
-			target := path
 			example, hasExample := requestExamples[method+" "+path]
 			// An example is a query string, a body, or a query string then a
 			// newline then a body.
@@ -335,26 +358,13 @@ func TestResponsesMatchTheirSchemas(t *testing.T) {
 				validateRequest(t, op, method+" "+path, payload)
 				body = strings.NewReader(payload)
 			}
-			needsQuery := false
 			for _, p := range op.Parameters {
-				switch {
-				case p.Value.In == "path":
-					v, ok := pathExamples[p.Value.Name]
-					if !ok {
-						t.Errorf("%s %s: no pathExamples entry for {%s}", method, path, p.Value.Name)
-					}
-					target = strings.Replace(target, "{"+p.Value.Name+"}", v, 1)
-				case p.Value.Required:
-					needsQuery = true
-				}
-			}
-			if needsQuery {
-				if query == "" {
+				if p.Value.In == "query" && p.Value.Required && query == "" {
 					t.Errorf("%s %s has required parameters but requestExamples has no query string", method, path)
+					break
 				}
-				target += query
 			}
-			req := httptest.NewRequest(method, target, body)
+			req := httptest.NewRequest(method, concrete(t, path)+query, body)
 			req.Header.Set("Authorization", "Bearer "+testToken)
 			rec := httptest.NewRecorder()
 			s.Handler().ServeHTTP(rec, req)
@@ -482,9 +492,6 @@ var optionalByDesign = map[string]bool{
 	"RefInterfaceInput.speed_bps":   true,
 }
 
-// pathExamples fills each path parameter for the operations that have one.
-var pathExamples = map[string]string{"dim": "src_as"}
-
 // requestExamples is a valid body for each operation that takes one.
 var requestExamples = map[string]string{
 	"POST /v1/query/timeseries": `{"time_range": {"from": "2026-11-30T00:00:00Z", "to": "2026-11-30T01:00:00Z"},
@@ -507,6 +514,38 @@ var requestExamples = map[string]string{
 	"PUT /v1/reference/interfaces":         `{"rows": [{"exporter_ip": "192.0.2.1", "if_index": 512, "name": "et-0/0/2", "speed_bps": 100000000000}]}`,
 	"POST /v1/reference/interfaces/delete": `{"keys": [{"exporter_ip": "192.0.2.1", "if_index": 512}]}`,
 	"POST /v1/reference/interfaces/import": "?source=snmp&allow_empty=true\nexporter_ip,if_index,name\n",
+	"GET /v1/exporters":                    "?window=24h",
+	"GET /v1/exporters/{ip}":               "?window=90m",
+	"GET /v1/exporters/{ip}/interfaces":    "?window=7d",
+}
+
+// pathExamples is a value for each path parameter that the fakes answer,
+// so a probe reaches its handler with a request a caller could send.
+var pathExamples = map[string]string{"ip": "192.0.2.1", "dim": "src_as"}
+
+// pathParams returns the {name} segments of a path or route pattern.
+func pathParams(path string) []string {
+	var out []string
+	for seg := range strings.SplitSeq(path, "/") {
+		if strings.HasPrefix(seg, "{") && strings.HasSuffix(seg, "}") {
+			out = append(out, strings.TrimSuffix(seg[1:len(seg)-1], "..."))
+		}
+	}
+	return out
+}
+
+// concrete fills each of path's parameters from pathExamples.
+func concrete(t *testing.T, path string) string {
+	t.Helper()
+	for _, name := range pathParams(path) {
+		v, ok := pathExamples[name]
+		if !ok {
+			t.Errorf("%s: pathExamples has no value for {%s}", path, name)
+			continue
+		}
+		path = strings.Replace(path, "{"+name+"}", url.PathEscape(v), 1)
+	}
+	return path
 }
 
 // Each query's GET link example is its POST example, as q.
@@ -617,13 +656,16 @@ func TestRequestBoundsMatchTheContract(t *testing.T) {
 func TestParametersMatchTheContract(t *testing.T) {
 	doc := loadContract(t)
 	for path, takes := range map[string][]string{
-		"/v1/flows":                   flowsParams,
-		"/v1/reference/prefixes":      refParams,
-		"/v1/reference/devices":       refParams,
-		"/v1/reference/interfaces":    refParams,
-		"/v1/reference/imports":       importsParams,
-		"/v1/reference/coverage":      coverageParams,
-		"/v1/dimensions/{dim}/values": valuesParams,
+		"/v1/flows":                     flowsParams,
+		"/v1/reference/prefixes":        refParams,
+		"/v1/reference/devices":         refParams,
+		"/v1/reference/interfaces":      refParams,
+		"/v1/reference/imports":         importsParams,
+		"/v1/reference/coverage":        coverageParams,
+		"/v1/exporters":                 exportersParams,
+		"/v1/exporters/{ip}":            exportersParams,
+		"/v1/exporters/{ip}/interfaces": exportersParams,
+		"/v1/dimensions/{dim}/values":   valuesParams,
 	} {
 		var documented []string
 		for _, p := range doc.Paths.Find(path).Get.Parameters {
@@ -634,6 +676,86 @@ func TestParametersMatchTheContract(t *testing.T) {
 		if !slices.Equal(documented, takes) {
 			t.Errorf("%s: the contract documents %v, the handler takes %v", path, documented, takes)
 		}
+	}
+	// Every route's wildcards are exactly its operation's path parameters,
+	// each required, as OpenAPI requires and the mux implies.
+	withParams := 0
+	for _, rt := range newTestServer(t).routes() {
+		method, path, _ := strings.Cut(rt.pattern, " ")
+		var documented []string
+		for _, p := range doc.Paths.Find(path).GetOperation(method).Parameters {
+			if p.Value.In == "path" {
+				documented = append(documented, p.Value.Name)
+				if !p.Value.Required {
+					t.Errorf("%s: path parameter %s is not required", rt.pattern, p.Value.Name)
+				}
+			}
+		}
+		if !slices.Equal(documented, pathParams(path)) {
+			t.Errorf("%s: the contract documents path parameters %v, the route has %v", rt.pattern, documented, pathParams(path))
+		}
+		if len(documented) > 0 {
+			withParams++
+		}
+	}
+	if withParams == 0 {
+		t.Error("no route has a path parameter; the check above checked nothing")
+	}
+}
+
+// TestPathParametersAreChecked: a route with a path parameter answers a
+// malformed value with its documented 400, and an exporter with no flows
+// in the window with its documented 404.
+// pathParamCases are bad and unseen values for each path parameter, and
+// the status each must answer.
+var pathParamCases = map[string]map[string]int{
+	"ip":  {"not-an-address": 400, "fe80::1%25eth0": 400, "198.51.100.77": 404, "::ffff:198.51.100.77": 404},
+	"dim": {"src_mac": 400, "SRC_AS": 400},
+}
+
+func TestPathParametersAreChecked(t *testing.T) {
+	doc := loadContract(t)
+	s := newTestServer(t)
+	checked := 0
+	for _, rt := range s.routes() {
+		method, path, _ := strings.Cut(rt.pattern, " ")
+		if len(pathParams(path)) == 0 {
+			continue
+		}
+		op := doc.Paths.Find(path).GetOperation(method)
+		name := pathParams(path)[0]
+		cases, ok := pathParamCases[name]
+		if !ok {
+			t.Errorf("%s: pathParamCases has no cases for {%s}", rt.pattern, name)
+			continue
+		}
+		for value, want := range cases {
+			target := strings.Replace(path, "{"+name+"}", value, 1)
+			req := httptest.NewRequest(method, target, nil)
+			req.Header.Set("Authorization", "Bearer "+testToken)
+			rec := httptest.NewRecorder()
+			s.Handler().ServeHTTP(rec, req)
+			if rec.Code != want {
+				t.Errorf("%s: %s answered %d, want %d: %s", rt.pattern, target, rec.Code, want, rec.Body)
+				continue
+			}
+			resp := op.Responses.Status(rec.Code)
+			if resp == nil || resp.Value == nil {
+				t.Errorf("%s answered %d, which it does not document", rt.pattern, rec.Code)
+				continue
+			}
+			var body any
+			if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+				t.Fatal(err)
+			}
+			if err := resp.Value.Content.Get("application/json").Schema.Value.VisitJSON(body); err != nil {
+				t.Errorf("%s %s: %v", rt.pattern, target, err)
+			}
+			checked++
+		}
+	}
+	if checked == 0 {
+		t.Fatal("no route with a path parameter was checked")
 	}
 }
 
@@ -654,6 +776,15 @@ func (q errQuerier) Coverage(context.Context, query.CoverageRequest) (*query.Cov
 	return nil, q.err
 }
 func (q errQuerier) Values(context.Context, query.ValuesRequest) (*query.Values, error) {
+	return nil, q.err
+}
+func (q errQuerier) Exporters(context.Context, query.ExportersRequest) (*query.Exporters, error) {
+	return nil, q.err
+}
+func (q errQuerier) Exporter(context.Context, query.ExporterRequest) (*query.ExporterDetail, error) {
+	return nil, q.err
+}
+func (q errQuerier) ExporterInterfaces(context.Context, query.InterfacesRequest) (*query.Interfaces, error) {
 	return nil, q.err
 }
 
@@ -683,9 +814,9 @@ func TestQueryErrorsAreDocumented(t *testing.T) {
 			example := requestExamples[rt.pattern]
 			var req *http.Request
 			if strings.HasPrefix(example, "?") {
-				req = httptest.NewRequest(method, path+example, nil)
+				req = httptest.NewRequest(method, concrete(t, path)+example, nil)
 			} else {
-				req = httptest.NewRequest(method, path, strings.NewReader(example))
+				req = httptest.NewRequest(method, concrete(t, path), strings.NewReader(example))
 			}
 			req.Header.Set("Authorization", "Bearer "+testToken)
 			rec := httptest.NewRecorder()

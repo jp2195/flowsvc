@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"net/url"
 	"os"
 	"time"
 
@@ -54,6 +55,14 @@ type Config struct {
 	// clickhouse://flowsvc_ref@127.0.0.1:9000/flows.
 	ReferenceClickHouseDSN          secret.ClickHouseDSN `yaml:"reference_clickhouse_dsn"`
 	ReferenceClickHousePasswordFile string               `yaml:"reference_clickhouse_password_file"`
+
+	// CollectorStatusURLs are the flow-collectors' /status URLs
+	// ("http://collector:9480/status"), asked for their view of each
+	// exporter by the exporter endpoints. An exporter whose collector is
+	// not listed, or does not answer within CollectorStatusTimeout
+	// (default 2s, for all of them together), shows those fields as null.
+	CollectorStatusURLs    []string       `yaml:"collector_status_urls"`
+	CollectorStatusTimeout *time.Duration `yaml:"collector_status_timeout"`
 
 	// Tenants are the tenants besides "default", which is the connection
 	// above. See docs/tenants.md.
@@ -153,6 +162,22 @@ func LoadConfig(path string) (Config, error) {
 	if cfg.cacheTTL() < 0 {
 		errs = append(errs, errors.New("query_cache_ttl: must not be negative"))
 	}
+	if cfg.collectorTimeout() <= 0 {
+		errs = append(errs, errors.New("collector_status_timeout: must be positive"))
+	}
+	seen := map[string]bool{}
+	for i, u := range cfg.CollectorStatusURLs {
+		p, err := url.Parse(u)
+		switch {
+		case err != nil || (p.Scheme != "http" && p.Scheme != "https") || p.Host == "":
+			errs = append(errs, fmt.Errorf("collector_status_urls[%d]: want an http or https URL, such as http://collector:9480/status", i))
+		case p.User != nil:
+			errs = append(errs, fmt.Errorf("collector_status_urls[%d]: /status takes no credentials; remove them from the URL", i))
+		case seen[u]:
+			errs = append(errs, fmt.Errorf("collector_status_urls[%d]: listed twice", i))
+		}
+		seen[u] = true
+	}
 	names := map[string]bool{api.DefaultTenant: true}
 	for i := range cfg.Tenants {
 		t := &cfg.Tenants[i]
@@ -196,6 +221,14 @@ func (c Config) cacheTTL() time.Duration {
 		return 30 * time.Second
 	}
 	return *c.QueryCacheTTL
+}
+
+// collectorTimeout is the collector status timeout, 2s when unset.
+func (c Config) collectorTimeout() time.Duration {
+	if c.CollectorStatusTimeout == nil {
+		return api.DefaultCollectorTimeout
+	}
+	return *c.CollectorStatusTimeout
 }
 
 // defaultLimit fills in an unset request limit: 10 a second, burst 20.
