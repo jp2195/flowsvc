@@ -3,7 +3,7 @@
 // where a query key or an error shape is decided.
 import { useQuery } from '@pinia/colada'
 import type { Ref } from 'vue'
-import { getDimensionValues, getDimensions, getModule, querySankey, queryTimeseries, queryTopN } from './generated'
+import { getDimensionValues, getDimensions, getExporters, getModule, querySankey, queryTimeseries, queryTopN } from './generated'
 import type { DimensionName, SankeyRequest, TimeseriesRequest, TopNRequest } from './generated'
 
 /**
@@ -74,5 +74,13 @@ export function useDimensionValues(dim: Ref<DimensionName | undefined>, typed: R
     query: async () =>
       unwrap(await getDimensionValues({ path: { dim: dim.value! }, query: typed.value ? { q: typed.value, limit: 10 } : { limit: 10 } })),
     enabled: () => dim.value !== undefined,
+  })
+}
+
+/** GET /v1/exporters over a window. The screen asks again while it is open. */
+export function useExporters(window: Ref<string>) {
+  return useQuery({
+    key: () => ['flows', 'exporters', window.value],
+    query: async () => unwrap(await getExporters({ query: { window: window.value } })),
   })
 }
