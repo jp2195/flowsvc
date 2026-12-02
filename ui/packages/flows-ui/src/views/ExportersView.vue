@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import StatePill from '../components/StatePill.vue'
 import { DataTable, ScreenHeader, StatTile, WindowPicker, type Column } from '@jp2195/ui-kit'
 import { useExporters } from '../api/queries'
 import type { Exporter } from '../api/generated'
-import { DEFAULT_QUERY, WINDOWS, encode } from '../lib/explorer'
+import { WINDOWS } from '../lib/explorer'
 import { STATES, ago, byAttention, matches, protocols, sampling } from '../lib/exporters'
 import { si } from '../lib/format'
 
@@ -76,12 +77,12 @@ const columns: Column<Row>[] = [
   { id: 'state', header: 'State', width: '160px', sortable: true },
 ]
 
-/** The Explorer, filtered to this exporter, over the same window. */
-function explore(e: Exporter) {
-  const w = WINDOWS.some((x) => x.value === win.value) ? (win.value as (typeof WINDOWS)[number]['value']) : '1h'
-  const q = { ...DEFAULT_QUERY, window: w, dimensions: ['in_if' as const], filter: { dimension: 'exporter_ip' as const, op: 'in' as const, values: [e.exporter_ip] } }
-  return { path: '/flows/explore', query: { q: encode(q) } }
-}
+/** The exporter's own page, its interfaces, over the same window. */
+const detail = (e: Exporter) => ({
+  name: 'flows-exporter',
+  params: { ip: e.exporter_ip },
+  query: win.value === '1h' ? {} : { window: win.value },
+})
 
 const count = (n: number | null) => (n === null ? '—' : n.toLocaleString('en-US'))
 </script>
@@ -118,7 +119,7 @@ const count = (n: number | null) => (n === null ? '—' : n.toLocaleString('en-U
         </div>
       </template>
       <template #cell-name="{ row }">
-        <RouterLink :to="explore(row)" class="who" :title="`Open ${row.name || row.exporter_ip} in the Explorer`">
+        <RouterLink :to="detail(row)" class="who" :title="`${row.name || row.exporter_ip}: its interfaces`">
           <span class="name" :class="{ unnamed: !row.name }">{{ row.name || 'no name' }}</span>
           <span class="mono ip">{{ row.exporter_ip }}</span>
         </RouterLink>
@@ -135,7 +136,7 @@ const count = (n: number | null) => (n === null ? '—' : n.toLocaleString('en-U
       </template>
       <template #cell-decode_errors="{ row }">{{ count(row.decode_errors) }}</template>
       <template #cell-state="{ row }">
-        <span class="pill" :class="STATES[row.state].tone" :title="STATES[row.state].means" data-state>{{ STATES[row.state].label }}</span>
+        <StatePill :state="row.state" />
       </template>
       <template #footer>
         <span v-for="(s, k) in STATES" :key="k" class="legend"><b>{{ s.label }}:</b> {{ s.means }}.</span>
@@ -157,14 +158,6 @@ const count = (n: number | null) => (n === null ? '—' : n.toLocaleString('en-U
 .mono { font-family: var(--font-data); }
 .warn { color: var(--warn); }
 .bad { color: var(--bad); }
-.pill {
-  display: inline-flex; align-items: center; gap: 6px; padding: 2px 9px; border-radius: 999px;
-  font: 500 var(--text-sm) var(--font-ui); white-space: nowrap; border: 1px solid transparent;
-}
-.pill::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
-.pill.good { background: var(--good-tint); color: var(--good); }
-.pill.warn { background: var(--warn-tint); color: var(--warn); border-color: var(--warn-line); }
-.pill.bad { background: var(--bad-tint); color: var(--bad); border-color: var(--bad-line); }
 .legend { display: inline; margin-right: var(--space-3); }
 .legend b { font-weight: 500; color: var(--ink-2); }
 </style>

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import type { Catalog, DimensionName, FilterCondition } from '../../api/generated'
 import { useDimensionValues } from '../../api/queries'
 import { dimensionLabel, valueLabel } from '../../lib/dimensions'
@@ -47,6 +47,7 @@ watch(typed, (t) => {
   clearTimeout(timer)
   timer = setTimeout(() => (settled.value = t.trim()), 200)
 })
+onBeforeUnmount(() => clearTimeout(timer))
 const cidr = computed(() => op.value === 'in_cidr' || op.value === 'not_in_cidr')
 const dimRef = computed(() => (dim.value && !cidr.value ? dim.value : undefined))
 const suggestions = useDimensionValues(dimRef, settled)

@@ -3,7 +3,7 @@
 // where a query key or an error shape is decided.
 import { useQuery } from '@pinia/colada'
 import type { Ref } from 'vue'
-import { getDimensionValues, getDimensions, getExporters, getModule, querySankey, queryTimeseries, queryTopN } from './generated'
+import { getDimensionValues, getDimensions, getExporter, getExporterInterfaces, getExporters, getModule, querySankey, queryTimeseries, queryTopN } from './generated'
 import type { DimensionName, SankeyRequest, TimeseriesRequest, TopNRequest } from './generated'
 
 /**
@@ -82,5 +82,21 @@ export function useExporters(window: Ref<string>) {
   return useQuery({
     key: () => ['flows', 'exporters', window.value],
     query: async () => unwrap(await getExporters({ query: { window: window.value } })),
+  })
+}
+
+/** GET /v1/exporters/{ip}: one exporter, with its flows per second over the window. */
+export function useExporter(ip: Ref<string>, window: Ref<string>) {
+  return useQuery({
+    key: () => ['flows', 'exporter', ip.value, window.value],
+    query: async () => unwrap(await getExporter({ path: { ip: ip.value }, query: { window: window.value } })),
+  })
+}
+
+/** GET /v1/exporters/{ip}/interfaces: the interfaces its flows used, busiest first. */
+export function useExporterInterfaces(ip: Ref<string>, window: Ref<string>) {
+  return useQuery({
+    key: () => ['flows', 'interfaces', ip.value, window.value],
+    query: async () => unwrap(await getExporterInterfaces({ path: { ip: ip.value }, query: { window: window.value } })),
   })
 }
