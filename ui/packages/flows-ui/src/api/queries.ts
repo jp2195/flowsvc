@@ -2,7 +2,9 @@
 // a composable, never an SDK operation and never fetch, so there is one place
 // where a query key or an error shape is decided.
 import { useQuery } from '@pinia/colada'
-import { getDimensions, getModule } from './generated'
+import type { Ref } from 'vue'
+import { getDimensionValues, getDimensions, getModule, queryTimeseries, queryTopN } from './generated'
+import type { DimensionName, TimeseriesRequest, TopNRequest } from './generated'
 
 /**
  * A generated operation's result as data, or a thrown Error carrying
@@ -32,4 +34,36 @@ export function useModule() {
 /** GET /v1/dimensions: the dimensions, metrics and granularities queries take. */
 export function useCatalog() {
   return useQuery({ key: ['flows', 'catalog'], query: async () => unwrap(await getDimensions()) })
+}
+
+/**
+ * POST /v1/query/timeseries for the request, while there is one. The key is
+ * the request itself, so the same view asked twice is answered from the
+ * cache, and a changed one is a new query.
+ */
+export function useTimeseries(req: Ref<TimeseriesRequest | undefined>) {
+  return useQuery({
+    key: () => ['flows', 'timeseries', JSON.stringify(req.value)],
+    query: async () => unwrap(await queryTimeseries({ body: req.value! })),
+    enabled: () => req.value !== undefined,
+  })
+}
+
+/** POST /v1/query/topn for the request, while there is one. */
+export function useTopN(req: Ref<TopNRequest | undefined>) {
+  return useQuery({
+    key: () => ['flows', 'topn', JSON.stringify(req.value)],
+    query: async () => unwrap(await queryTopN({ body: req.value! })),
+    enabled: () => req.value !== undefined,
+  })
+}
+
+/** GET /v1/dimensions/{dim}/values: the busiest values matching what was typed. */
+export function useDimensionValues(dim: Ref<DimensionName | undefined>, typed: Ref<string>) {
+  return useQuery({
+    key: () => ['flows', 'values', dim.value ?? '', typed.value],
+    query: async () =>
+      unwrap(await getDimensionValues({ path: { dim: dim.value! }, query: typed.value ? { q: typed.value, limit: 10 } : { limit: 10 } })),
+    enabled: () => dim.value !== undefined,
+  })
 }

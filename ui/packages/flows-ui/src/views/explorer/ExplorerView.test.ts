@@ -1,0 +1,187 @@
+import { flushPromises, mount } from '@vue/test-utils'
+import { createPinia } from 'pinia'
+import { PiniaColada } from '@pinia/colada'
+import { createMemoryHistory, createRouter } from 'vue-router'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { configureClient } from '../../api/client'
+import { routes } from '../../routes'
+import { decode, encode, DEFAULT_QUERY, type ExplorerQuery } from '../../lib/explorer'
+import ExplorerView from './ExplorerView.vue'
+
+const catalog = {
+  dimensions: [
+    { name: 'src_as', type: 'integer', ops: ['in', 'not_in'], rollup: true, description: 'Source AS.' },
+    { name: 'dst_site', type: 'string', ops: ['in', 'not_in'], rollup: true, description: 'Destination site.' },
+    { name: 'dst_port', type: 'integer', ops: ['in', 'not_in'], rollup: false, description: 'Destination port.' },
+  ],
+  metrics: ['bps'],
+  granularities: [{ name: '1m', seconds: 60 }],
+  max_raw_range_seconds: 604800,
+}
+
+function timeseries(body: Record<string, unknown>) {
+  return {
+    data: {
+      timestamps: ['2026-12-01T13:00:00Z', '2026-12-01T13:01:00Z', '2026-12-01T13:02:00Z'],
+      series: [
+        { key: { src_as: 64496 }, other: false, values: [3e9, 4e9, 5e9] },
+        { key: null, other: true, values: [1e9, 1e9, 1e9] },
+      ],
+    },
+    meta: {
+      q: 'x',
+      source: (body.filter as object | null) ? 'raw' : 'rollup_1m',
+      granularity: body.granularity,
+      metric: body.metric,
+      dimensions: body.dimensions,
+      time_range: body.time_range,
+    },
+  }
+}
+
+function topn(body: Record<string, unknown>) {
+  return {
+    data: { rows: [{ key: { src_as: 64496 }, value: 4e9 }, { key: { src_as: 64511 }, value: 2e9 }], other: 1e9, total: 7e9 },
+    meta: { q: 'x', source: 'rollup_1m', metric: body.metric, dimensions: body.dimensions, time_range: body.time_range },
+  }
+}
+
+let asked: { path: string; body?: Record<string, unknown> }[]
+let failWith: { status: number; message: string } | undefined
+
+beforeEach(() => {
+  asked = []
+  failWith = undefined
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (req: Request) => {
+      const url = new URL(req.url)
+      const body = req.method === 'POST' ? ((await req.json()) as Record<string, unknown>) : undefined
+      asked.push({ path: url.pathname, body })
+      const json = (status: number, b: unknown) =>
+        new Response(JSON.stringify(b), { status, headers: { 'Content-Type': 'application/json' } })
+      if (failWith && url.pathname.startsWith('/v1/query/'))
+        return json(failWith.status, { error: { code: 'limit_exceeded', message: failWith.message } })
+      if (url.pathname === '/v1/dimensions') return json(200, catalog)
+      if (url.pathname === '/v1/query/timeseries') return json(200, timeseries(body!))
+      if (url.pathname === '/v1/query/topn') return json(200, topn(body!))
+      if (url.pathname === '/v1/dimensions/dst_port/values')
+        return json(200, { data: [{ value: 443, label: null, bytes: 9e9 }], meta: { source: 'raw', time_range: { from: '', to: '' } } })
+      return json(404, { error: { code: 'not_found', message: 'no' } })
+    }),
+  )
+})
+afterEach(() => vi.unstubAllGlobals())
+
+async function explorer(q?: ExplorerQuery | string, view?: string) {
+  configureClient({ apiBase: window.location.origin, token: () => 't', onUnauthorized: () => {} })
+  const router = createRouter({ history: createMemoryHistory(), routes })
+  const query: Record<string, string> = {}
+  if (q) query.q = typeof q === 'string' ? q : encode(q)
+  if (view) query.view = view
+  await router.push({ path: '/flows/explore', query })
+  const w = mount(ExplorerView, { global: { plugins: [createPinia(), PiniaColada, router] }, attachTo: document.body })
+  await flushPromises()
+  return { w, router }
+}
+
+const queryIn = (router: ReturnType<typeof createRouter>) => decode(router.currentRoute.value.query.q as string).query
+const lastBody = (path: string) => asked.filter((a) => a.path === path).at(-1)?.body
+
+describe('ExplorerView', () => {
+  it('asks for the last hour in bits per second by source AS, in minutes, and draws it', async () => {
+    const { w } = await explorer()
+    const body = lastBody('/v1/query/timeseries')!
+    expect(body).toMatchObject({ metric: 'bps', dimensions: ['src_as'], granularity: '1m', limit: 6, filter: null })
+    const tr = body.time_range as { from: string; to: string }
+    expect(Date.parse(tr.to) - Date.parse(tr.from)).toBe(3_600_000)
+    expect(w.findAll('.legend li').map((l) => l.text())).toEqual(['AS64496', 'Other'])
+    expect(w.findAll('path.band')).toHaveLength(2)
+    expect(w.find('tbody tr').text()).toContain('4.00 Gb/s') // the average of 3, 4 and 5
+    expect(w.find('[data-source]').text()).toContain('Per-minute rollup')
+  })
+
+  it('ranks keys on the Top keys tab, and withholds sorting from a ranking with a remainder', async () => {
+    const { w, router } = await explorer()
+    await w.find('[data-tab=top]').trigger('click')
+    await flushPromises()
+    expect(router.currentRoute.value.query.view).toBe('top')
+    expect(lastBody('/v1/query/topn')).toMatchObject({ dimensions: ['src_as'], metric: 'bps', limit: 6 })
+    expect(w.findAll('tbody tr').map((tr) => tr.find('td').text())).toEqual(['AS64496', 'AS64511', 'Other'])
+    expect(w.findAll('th button')).toHaveLength(0)
+  })
+
+  it('puts every change in the URL, so the view is a link', async () => {
+    const { w, router } = await explorer()
+    await w.find('[data-metric] button[value=pps]').trigger('click')
+    await flushPromises()
+    expect(queryIn(router).metric).toBe('pps')
+    await w.find('[data-range] button[value="24h"]').trigger('click')
+    await flushPromises()
+    expect(queryIn(router).window).toBe('24h')
+    expect(lastBody('/v1/query/timeseries')).toMatchObject({ metric: 'pps', granularity: '5m' })
+  })
+
+  it('splits by a second dimension, and by no more than two', async () => {
+    const { w, router } = await explorer()
+    await w.find('[data-add-split]').setValue('dst_site')
+    await flushPromises()
+    expect(queryIn(router).dimensions).toEqual(['src_as', 'dst_site'])
+    expect(w.find('[data-add-split]').exists()).toBe(false)
+  })
+
+  it('adds a filter from a picked value, and says when a split needs raw flows', async () => {
+    const { w, router } = await explorer()
+    await w.find('[data-add-filter]').trigger('click')
+    await w.find('[data-dim]').setValue('dst_port')
+    await w.find('[data-typed]').setValue('44')
+    await new Promise((r) => setTimeout(r, 250))
+    await flushPromises()
+    await w.find('[data-pick]').trigger('click')
+    await w.find('[data-filter-editor]').trigger('submit')
+    await flushPromises()
+    expect(queryIn(router).filter).toEqual({ dimension: 'dst_port', op: 'in', values: [443] })
+    expect(w.find('[data-condition]').text()).toContain('Destination port')
+    expect(w.find('[data-source]').text()).toContain('Destination port needs raw flows, which answer at most 7 days')
+  })
+
+  it('refuses a value that cannot be one before asking flow-api', async () => {
+    const { w } = await explorer()
+    await w.find('[data-add-filter]').trigger('click')
+    await w.find('[data-dim]').setValue('dst_port')
+    await w.find('[data-typed]').setValue('https')
+    await w.find('[data-typed]').trigger('keydown', { key: 'Enter' })
+    expect(w.find('[data-problem]').text()).toContain('"https" is not a whole number')
+  })
+
+  it("shows flow-api's sentence when the query fails", async () => {
+    failWith = { status: 422, message: 'the query exceeded the memory limit' }
+    const { w } = await explorer()
+    expect(w.find('[data-error]').text()).toBe('the query exceeded the memory limit')
+  })
+
+  it('says so when a link cannot be read, and shows the default view', async () => {
+    const { w, router } = await explorer('%%%')
+    expect(w.find('[data-link-problem]').text()).toContain('could not be read')
+    expect(queryIn(router)).toEqual(DEFAULT_QUERY)
+  })
+
+  it('copies a link with the range pinned, so its reader sees this view', async () => {
+    let copied = ''
+    vi.stubGlobal('navigator', { clipboard: { writeText: async (s: string) => void (copied = s) } })
+    const { w } = await explorer({ ...DEFAULT_QUERY, window: '6h' })
+    await w.find('[data-copy]').trigger('click')
+    await flushPromises()
+    const q = decode(new URL(copied).searchParams.get('q')).query
+    expect(q.window).toBeUndefined()
+    expect(Date.parse(q.time_range!.to) - Date.parse(q.time_range!.from)).toBe(6 * 3_600_000)
+    expect(w.find('[data-copy]').text()).toBe('Copied')
+  })
+
+  it('shows a pinned link as a pinned range, with no window chosen', async () => {
+    const { w } = await explorer({ ...DEFAULT_QUERY, window: undefined, time_range: { from: '2026-12-01T13:00:00Z', to: '2026-12-01T14:00:00Z' } })
+    expect(w.find('[data-custom]').text()).toBe('Pinned range')
+    expect(w.findAll('[data-range] button.on')).toHaveLength(0)
+    expect(w.find('[data-eyebrow]').text()).toContain('Tue 1 Dec, 13:00–14:00 UTC')
+  })
+})

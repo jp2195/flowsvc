@@ -29,7 +29,10 @@ defineProps<{
     <div class="titles">
       <p v-if="eyebrow?.length" class="eyebrow" data-eyebrow>{{ eyebrow.join(' · ') }}</p>
       <h1>{{ title }}</h1>
+      <p v-if="$slots.lede" class="lede"><slot name="lede" /></p>
     </div>
+    <!-- A screen's own controls, such as its time range, on the right. -->
+    <div v-if="$slots.actions" class="actions"><slot name="actions" /></div>
     <dl v-if="counts?.length" class="counts">
       <div v-for="c in counts" :key="c.key" v-bind="{ ['data-count-' + c.key]: '' }">
         <dt>{{ c.label }}</dt>
@@ -50,8 +53,10 @@ defineProps<{
   margin: 0; color: var(--muted); text-transform: uppercase;
   font: 600 var(--text-label) var(--font-ui); letter-spacing: .06em;
 }
+.lede { margin: 0; max-width: 65ch; color: var(--muted); font: 400 var(--text-body) / 1.5 var(--font-ui); }
 h1 { margin: 0; font: 600 var(--text-page) var(--font-ui); letter-spacing: -.01em; color: var(--ink); }
 .counts { display: flex; gap: var(--space-6); margin: 0; }
+.actions { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; }
 .counts dt {
   color: var(--muted); text-transform: uppercase;
   font: 600 var(--text-label) var(--font-ui); letter-spacing: .06em; text-align: right;
