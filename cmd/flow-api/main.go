@@ -2,9 +2,11 @@
 //
 //	flow-api -config api.yaml
 //
-// It reads ClickHouse and writes nothing, so it can run in several copies
-// and be restarted at any time. It refuses to start without a token, or
-// against a database whose schema version it was not built for.
+// It keeps no state of its own: reference data and export jobs live in
+// ClickHouse, and ClickHouse writes exports' files. So it can run in several
+// copies and be restarted at any time; an export running then fails, and is
+// started again. It refuses to start without a token, or against a database
+// whose schema version it was not built for.
 package main
 
 import (
@@ -33,6 +35,7 @@ import (
 
 	"github.com/jp2195/flowsvc/api"
 	"github.com/jp2195/flowsvc/deploy/clickhouse"
+	"github.com/jp2195/flowsvc/exports"
 	"github.com/jp2195/flowsvc/query"
 	"github.com/jp2195/flowsvc/refdata"
 )
@@ -119,13 +122,20 @@ func run(ctx context.Context, cfg Config, onListen func(apiAddr, metricsAddr str
 	}
 	pings = append(pings, func(ctx context.Context) error { return redact.Err(refPool.Ping(ctx)) })
 
+	// Export jobs are recorded through the reference connection too; the
+	// files are written by each tenant's own user.
 	srv, err := api.NewServer(api.Options{
 		Tokens: cfg.Tokens, Version: buildinfo.Version, Tenants: tenants, CacheTTL: cfg.cacheTTL(),
 		Collectors: cfg.CollectorStatusURLs, CollectorTimeout: cfg.collectorTimeout(),
 		Reference: api.StoreReference(refdata.NewStore(refPool, refDB)), Logger: slog.Default(),
+		Exports: api.ExportOptions{Jobs: exports.NewStore(refPool, refDB), Collection: cfg.ExportNamedCollection,
+			Timeout: cfg.ExportTimeout, Running: cfg.ExportsRunning, Waiting: cfg.ExportsWaiting},
 	})
 	if err != nil {
 		return err
+	}
+	if cfg.ExportNamedCollection == "" {
+		slog.Info("exports off: no export_named_collection")
 	}
 
 	// /readyz reports whether ClickHouse answers every tenant, at most
@@ -174,6 +184,10 @@ func run(ctx context.Context, cfg Config, onListen func(apiAddr, metricsAddr str
 	defer cancel()
 	slog.Info("shutting down", "grace", shutdownGrace)
 	err = apiSrv.Shutdown(sctx)
+	// Then the exports still running: each ends, recorded as failed.
+	if err2 := srv.Close(sctx); err == nil {
+		err = err2
+	}
 	if err2 := metricsSrv.Shutdown(sctx); err == nil {
 		err = err2
 	}

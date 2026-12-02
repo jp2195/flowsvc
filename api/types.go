@@ -25,10 +25,15 @@ const (
 	ErrLimitExceeded = "limit_exceeded"
 	ErrRateLimited   = "rate_limited"
 	ErrInternal      = "internal"
+	ErrUnavailable   = "unavailable"
 )
 
 // ModuleID is this module's identifier in a console's discovery.
 const ModuleID = "flows"
+
+// CapabilityExports is the capability /v1/module lists when POST
+// /v1/exports can start an export.
+const CapabilityExports = "exports"
 
 // Module is the discovery document GET /v1/module answers with.
 type Module struct {

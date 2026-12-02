@@ -33,6 +33,7 @@ type Querier interface {
 	Exporters(ctx context.Context, r query.ExportersRequest) (*query.Exporters, error)
 	Exporter(ctx context.Context, r query.ExporterRequest) (*query.ExporterDetail, error)
 	ExporterInterfaces(ctx context.Context, r query.InterfacesRequest) (*query.Interfaces, error)
+	Export(ctx context.Context, r query.ExportRequest) (*query.ExportResult, error)
 }
 
 // Request limits.

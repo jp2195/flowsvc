@@ -29,6 +29,10 @@ missing templates), `/v1/exporters/{ip}` adds a flows-per-second series and
 templates and decode errors come from each collector's `/status`, listed in
 flow-api's `collector_status_urls`.
 
+`POST /v1/exports` has ClickHouse write a search's raw flows, up to a week,
+to a Parquet or CSV file in object storage in the background, followed at
+`GET /v1/exports/{id}`: see [docs/exports.md](docs/exports.md).
+
 | Command | Role |
 |---|---|
 | `flow-collector` | UDP ingest: decode, map to `flow.v1`, batch, publish to JetStream |

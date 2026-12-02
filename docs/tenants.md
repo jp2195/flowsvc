@@ -37,19 +37,39 @@ stands, with only those substitutions.
 
 ```sql
 CREATE SETTINGS PROFILE IF NOT EXISTS flowsvc_tenant_noc SETTINGS
-    readonly = 1,
-    max_execution_time = 30,
-    max_memory_usage = 4000000000,
-    max_rows_to_read = 2000000000;
+    readonly = 2,
+    max_execution_time = 30 CONST,
+    max_memory_usage = 4000000000 CONST,
+    max_rows_to_read = 2000000000 CONST;
 CREATE USER IF NOT EXISTS flowsvc_noc IDENTIFIED BY 'CHANGE-ME' SETTINGS PROFILE 'flowsvc_tenant_noc';
-GRANT flow_read TO flowsvc_noc;
-SET DEFAULT ROLE flow_read TO flowsvc_noc;
+GRANT flow_read, flow_export TO flowsvc_noc;
+SET DEFAULT ROLE flow_read, flow_export TO flowsvc_noc;
 CREATE QUOTA IF NOT EXISTS flowsvc_tenant_noc FOR INTERVAL 1 hour MAX queries = 3600, read_rows = 1000000000000 TO flowsvc_noc;
 ```
 
-`readonly = 1` belongs in the profile: `flow-api` sets no settings of its
-own, and a tenant's user must never write. To change a limit later, `ALTER
-SETTINGS PROFILE` or `ALTER QUOTA`; `flow-api` needs no restart.
+A tenant's user never writes a table. `readonly = 2` forbids it whatever
+the grants, and `flow_read` grants only reads. It is 2 and not 1 for
+exports: an export is written by `INSERT INTO FUNCTION s3(...)`, which needs
+a temporary table, and `readonly = 1` forbids those. `flow_export` grants
+that and, once a deployment sets exports up, writing to the export bucket
+and nothing else ([exports](exports.md)). `readonly = 2` also lets a query
+change settings, so the limits are `CONST`: `flow-api` sets no settings of
+its own, and nothing the user sends can raise them. To change a limit later,
+`ALTER SETTINGS PROFILE` or `ALTER QUOTA`; `flow-api` needs no restart.
+
+An export is a query like any other here: the profile's limits bound it,
+including `max_execution_time`, and it counts against the quota. A tenant
+that exports a week of raw flows needs limits to match.
+
+A tenant created before exports existed has `readonly = 1` and no
+`flow_export`; its exports fail, saying so, until it is given both:
+
+```sql
+ALTER SETTINGS PROFILE flowsvc_tenant_noc SETTINGS readonly = 2, max_execution_time = 30 CONST,
+    max_memory_usage = 4000000000 CONST, max_rows_to_read = 2000000000 CONST;
+GRANT flow_export TO flowsvc_noc;
+SET DEFAULT ROLE flow_read, flow_export TO flowsvc_noc;
+```
 
 ## Configuring flow-api
 

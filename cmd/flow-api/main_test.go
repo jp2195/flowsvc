@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -13,17 +14,20 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/ClickHouse/ch-go"
+	"github.com/ClickHouse/ch-go/proto"
 
 	"github.com/jp2195/netkit/secret"
 
 	"github.com/jp2195/flowsvc/api"
 	"github.com/jp2195/flowsvc/chtest"
 	"github.com/jp2195/flowsvc/deploy/clickhouse"
+	"github.com/jp2195/flowsvc/internal/chdsn"
 	"github.com/jp2195/flowsvc/refdata"
 )
 
@@ -88,10 +92,25 @@ func TestLoadConfig(t *testing.T) {
 		"collector user": oneToken + "collector_status_urls: ['http://u:p@collector:9480/status']\n",
 		"collector dup":  oneToken + "collector_status_urls: [http://c:9480/status, http://c:9480/status]\n",
 		"zero timeout":   oneToken + "collector_status_timeout: 0s\n",
+		"collection sql": oneToken + "export_named_collection: \"x, url = 'http://example.com/'\"\n",
+		"collection dot": oneToken + "export_named_collection: flows.x\n",
+		"short timeout":  oneToken + "export_timeout: 10ms\n",
+		"long timeout":   oneToken + "export_timeout: 25h\n",
+		"no running":     oneToken + "exports_running: -1\n",
+		"many running":   oneToken + "exports_running: 65\n",
+		"many waiting":   oneToken + "exports_waiting: 1025\n",
 	} {
 		if _, err := LoadConfig(writeFile(t, "a.yaml", body)); err == nil {
 			t.Errorf("%s: accepted", name)
 		}
+	}
+	if cfg.ExportNamedCollection != "" || cfg.ExportTimeout != api.DefaultExportTimeout ||
+		cfg.ExportsRunning != api.DefaultExportsRunning || cfg.ExportsWaiting != api.DefaultExportsWaiting {
+		t.Errorf("export defaults: %q %s %d %d", cfg.ExportNamedCollection, cfg.ExportTimeout, cfg.ExportsRunning, cfg.ExportsWaiting)
+	}
+	ex, err := LoadConfig(writeFile(t, "a.yaml", oneToken+"export_named_collection: flowsvc_exports\nexport_timeout: 1h\nexports_running: 4\nexports_waiting: 1\n"))
+	if err != nil || ex.ExportNamedCollection != "flowsvc_exports" || ex.ExportTimeout != time.Hour || ex.ExportsRunning != 4 || ex.ExportsWaiting != 1 {
+		t.Errorf("exports: %+v, %v", ex, err)
 	}
 }
 
@@ -494,6 +513,206 @@ func TestTenants(t *testing.T) {
 	}
 	if code, body := post(t, base+"/v1/query/timeseries", "ops-token", q); code != 200 {
 		t.Errorf("default tenant after the others: %d %s", code, body)
+	}
+}
+
+// TestTenantUsersCannotWrite: a tenant's user as docs/tenants.md creates it
+// may write an export's file (TestExports) but no table, and cannot raise
+// the limits its profile sets, although readonly = 2 lets it change other
+// settings.
+func TestTenantUsersCannotWrite(t *testing.T) {
+	_, c, db := liveConfig(t)
+	var b [4]byte
+	_, _ = rand.Read(b[:])
+	o, _, err := chdsn.Options("tenant", createTenant(t, c, db, "w"+hex.EncodeToString(b[:]), nil), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	u, err := ch.Dial(context.Background(), o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer u.Close()
+	one := func(q string) error {
+		return u.Do(context.Background(), ch.Query{Body: q, Result: proto.Results{{Name: "1", Data: new(proto.ColUInt8)}}})
+	}
+	if err := one("SELECT 1 SETTINGS max_threads = 1"); err != nil {
+		t.Errorf("changing an unconstrained setting: %v", err)
+	}
+	for _, setting := range []string{"max_execution_time = 3600", "max_memory_usage = 0", "max_rows_to_read = 0", "readonly = 0"} {
+		if err := one("SELECT 1 SETTINGS " + setting); err == nil {
+			t.Errorf("the tenant's user set %s", setting)
+		}
+	}
+	for _, q := range []string{
+		"INSERT INTO " + db + ".ingest (ts, exporter_ip, flow_type, bytes, packets) VALUES (now64(9), toIPv6('192.0.2.1'), 'ipfix', 1, 1)",
+		"INSERT INTO " + db + ".export_jobs (tenant, id) VALUES ('x', 'y')",
+		"CREATE TABLE " + db + ".mine (x UInt8) ENGINE = Memory",
+	} {
+		if err := u.Do(context.Background(), ch.Query{Body: q}); !ch.IsErr(err, proto.ErrAccessDenied, proto.ErrReadonly) {
+			t.Errorf("%s: %v, want ACCESS_DENIED or READONLY", q, err)
+		}
+	}
+	// Granted a table outright, the user still may not write it: readonly
+	// holds whatever a deployment grants by mistake.
+	chtest.Exec(t, c, "CREATE TABLE "+db+".scratch (x UInt8) ENGINE = Memory")
+	chtest.Exec(t, c, "GRANT INSERT ON "+db+".scratch TO "+o.User)
+	if err := u.Do(context.Background(), ch.Query{Body: "INSERT INTO " + db + ".scratch VALUES (1)"}); !ch.IsErr(err, proto.ErrReadonly) {
+		t.Errorf("inserting into a granted table: %v, want READONLY", err)
+	}
+}
+
+// exportCollection applies docs/exports.md's setup as an operator would,
+// for a named collection over s3 with a name of its own, and undoes it when
+// the test ends.
+func exportCollection(t *testing.T, c *ch.Client, db string, s3 *chtest.S3) string {
+	t.Helper()
+	doc, err := os.ReadFile("../../docs/exports.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var block string
+	for _, part := range strings.Split(string(doc), "```sql\n")[1:] {
+		if b, _, _ := strings.Cut(part, "```"); strings.Contains(b, "CREATE NAMED COLLECTION") {
+			block = b
+		}
+	}
+	if block == "" {
+		t.Fatal("docs/exports.md has no sql block creating the named collection")
+	}
+	nc := "nc_" + db
+	for from, to := range map[string]string{
+		"https://flows-exports.s3.example.com/flowsvc/":       s3.URL,
+		`https://flows-exports\\.s3\\.example\\.com/flowsvc/`: strings.ReplaceAll(regexp.QuoteMeta(s3.URL), `\`, `\\`),
+		"flowsvc_exports": nc,
+	} {
+		if !strings.Contains(block, from) {
+			t.Fatalf("docs/exports.md no longer has %q", from)
+		}
+		block = strings.ReplaceAll(block, from, to)
+	}
+	t.Cleanup(func() {
+		if c2, err := ch.Dial(context.Background(), chtest.Options()); err == nil {
+			for _, q := range []string{"REVOKE NAMED COLLECTION ON " + nc + " FROM flow_export",
+				"REVOKE WRITE ON S3('" + strings.ReplaceAll(regexp.QuoteMeta(s3.URL), `\`, `\\`) + ".*') FROM flow_export",
+				"DROP NAMED COLLECTION IF EXISTS " + nc} {
+				_ = c2.Do(context.Background(), ch.Query{Body: q})
+			}
+			c2.Close()
+		}
+	})
+	for _, stmt := range strings.Split(block, ";") {
+		if strings.TrimSpace(stmt) != "" {
+			chtest.Exec(t, c, stmt)
+		}
+	}
+	return nc
+}
+
+// TestExports: a tenant set up as docs/tenants.md and docs/exports.md say
+// exports raw flows, and ClickHouse writes the file to object storage under
+// the tenant's key; the job is the tenant's alone. The default tenant,
+// whose user is read-only and lacks flow_export, gets an export that fails
+// saying so.
+func TestExports(t *testing.T) {
+	cfg, c, db := liveConfig(t)
+	chtest.RequireNamedCollections(t, c)
+	s3 := chtest.NewS3(t, c)
+	cfg.ExportNamedCollection = exportCollection(t, c, db, s3)
+	now := time.Now().UTC().Truncate(time.Hour)
+	var rows []string
+	for i := range 10 {
+		rows = append(rows, fmt.Sprintf("(toDateTime64('%s', 9, 'UTC'), toIPv6('192.0.2.1'), 'ipfix', 100, 1, %d)",
+			now.Add(time.Duration(i)*time.Minute).Format("2006-01-02 15:04:05"), 1000+i))
+	}
+	chtest.Exec(t, c, "INSERT INTO "+db+".ingest (ts, exporter_ip, flow_type, bytes, packets, src_port) VALUES "+strings.Join(rows, ", "))
+	var b [4]byte
+	_, _ = rand.Read(b[:])
+	cfg.Tenants = []TenantConfig{{Name: "noc", ClickHouseMaxConns: 2, ClickHouseDSN: createTenant(t, c, db, "noc"+hex.EncodeToString(b[:]), nil)}}
+	cfg.Tokens = append(cfg.Tokens, api.Token{Name: "noc-token", Token: secret.NewAPIToken("noc-token"), Tenant: "noc"})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ready := make(chan string, 1)
+	done := make(chan error, 1)
+	go func() { done <- run(ctx, cfg, func(a, _ string) { ready <- a }) }()
+	var base string
+	select {
+	case a := <-ready:
+		base = "http://" + a
+	case err := <-done:
+		t.Fatalf("run returned before listening: %v", err)
+	case <-time.After(15 * time.Second):
+		t.Fatal("run did not start listening")
+	}
+	if _, body := get(t, base+"/v1/module", "noc-token"); !strings.Contains(body, `"capabilities":["exports"]`) {
+		t.Errorf("/v1/module: %s", body)
+	}
+	start := func(token string) string {
+		t.Helper()
+		body := fmt.Sprintf(`{"time_range": {"from": %q, "to": %q}, "format": "csv", "filter": {"dimension": "src_port", "op": "not_in", "values": [1009]}}`,
+			now.Format(time.RFC3339), now.Add(time.Hour).Format(time.RFC3339))
+		code, resp := post(t, base+"/v1/exports", token, body)
+		var r api.ExportResponse
+		if code != 202 || json.Unmarshal([]byte(resp), &r) != nil {
+			t.Fatalf("POST /v1/exports as %s: %d %s", token, code, resp)
+		}
+		return r.Data.ID
+	}
+	wait := func(token, id string) api.WireExport {
+		t.Helper()
+		for range 200 {
+			code, resp := get(t, base+"/v1/exports/"+id, token)
+			var r api.ExportResponse
+			if code != 200 || json.Unmarshal([]byte(resp), &r) != nil {
+				t.Fatalf("GET /v1/exports/%s: %d %s", id, code, resp)
+			}
+			if r.Data.State == "done" || r.Data.State == "failed" {
+				return r.Data
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		t.Fatalf("export %s did not finish", id)
+		return api.WireExport{}
+	}
+
+	id := start("noc-token")
+	j := wait("noc-token", id)
+	key := "noc/" + time.Now().UTC().Format("2006-01-02") + "/" + id + ".csv"
+	if j.State != "done" || j.ObjectKey == nil || *j.ObjectKey != key || *j.Rows != 9 || j.CreatedBy != "noc-token" {
+		t.Fatalf("export: %+v (error %v)", j, j.Error)
+	}
+	file, ok := s3.Object(key)
+	if lines := strings.Split(strings.TrimSpace(string(file)), "\n"); !ok || uint64(len(file)) != *j.Bytes || len(lines) != 10 ||
+		!strings.Contains(lines[1], `"192.0.2.1","","","ipfix"`) {
+		t.Errorf("the file at %s (%v): %d bytes, %q", key, s3.Keys(), len(file), file)
+	}
+	if code, _ := get(t, base+"/v1/exports/"+id, "ops-token"); code != 404 {
+		t.Errorf("another tenant's GET: %d", code)
+	}
+	if _, body := get(t, base+"/v1/exports", "noc-token"); !strings.Contains(body, `"id":"`+id+`"`) {
+		t.Errorf("noc's list: %s", body)
+	}
+	if _, body := get(t, base+"/v1/exports", "ops-token"); body != "{\"data\":[]}\n" {
+		t.Errorf("default's list: %s", body)
+	}
+
+	denied := wait("ops-token", start("ops-token"))
+	if denied.State != "failed" || denied.Error == nil || !strings.Contains(*denied.Error, "may not write exports") {
+		t.Errorf("the default tenant's export: %+v", denied)
+	}
+	if keys := s3.Keys(); len(keys) != 1 {
+		t.Errorf("objects %v, want only noc's", keys)
+	}
+
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Errorf("run after cancel: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Error("run did not return after cancel")
 	}
 }
 

@@ -97,6 +97,17 @@ jobs:
           docker exec "$CLICKHOUSE_CONTAINER" clickhouse-client -u flowsvc --password flowsvc \
             --query "SELECT groupArray(volume_name) FROM system.storage_policies WHERE policy_name = 'flowsvc_tiered'"
 
+      # The dev stack's grant of named collections to flowsvc, which the
+      # export tests need to create one over a test S3. Users files reload
+      # without a restart.
+      - name: let the ClickHouse admin manage named collections
+        env:
+          CLICKHOUSE_CONTAINER: ${{ job.services.clickhouse.id }}
+        run: |
+          docker cp deploy/dev/clickhouse-admin.xml "$CLICKHOUSE_CONTAINER":/etc/clickhouse-server/users.d/flowsvc-admin.xml
+          docker exec "$CLICKHOUSE_CONTAINER" clickhouse-client -u flowsvc --password flowsvc --query "SYSTEM RELOAD CONFIG"
+          docker exec "$CLICKHOUSE_CONTAINER" clickhouse-client -u flowsvc --password flowsvc --query "SHOW GRANTS" | grep "NAMED COLLECTION"
+
       - name: apply the ClickHouse schema as an operator would
         env:
           CLICKHOUSE_CONTAINER: ${{ job.services.clickhouse.id }}
@@ -109,10 +120,14 @@ jobs:
 
       # FLOWSVC_REQUIRE_CLICKHOUSE turns the database tests' skip into a
       # failure: CI must never pass by skipping the tests that check the SQL.
+      # FLOWSVC_REQUIRE_EXPORTS does the same for the tests that have
+      # ClickHouse write an export to a test S3 in the test process, which
+      # ClickHouse reaches on the address it sees the tests connect from.
       - name: go test -race
         env:
           FLOWSVC_REQUIRE_CLICKHOUSE: "1"
           FLOWSVC_REQUIRE_TIERED: "1"
+          FLOWSVC_REQUIRE_EXPORTS: "1"
         run: go test -race -count=1 ./...
 
       - name: install pinned buf/protoc-gen-go/protoc-gen-go-vtproto
