@@ -211,6 +211,7 @@ paths:
                   meta: { $ref: "#/components/schemas/ListMeta" }
         "400": { $ref: "#/components/responses/InvalidParam" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "429": { $ref: "#/components/responses/RateLimited" }
         "500": { $ref: "#/components/responses/Internal" }
 
   /v1/reference/devices:
@@ -243,6 +244,7 @@ paths:
                   meta: { $ref: "#/components/schemas/ListMeta" }
         "400": { $ref: "#/components/responses/InvalidParam" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "429": { $ref: "#/components/responses/RateLimited" }
         "500": { $ref: "#/components/responses/Internal" }
 
   /v1/reference/interfaces:
@@ -275,6 +277,7 @@ paths:
                   meta: { $ref: "#/components/schemas/ListMeta" }
         "400": { $ref: "#/components/responses/InvalidParam" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "429": { $ref: "#/components/responses/RateLimited" }
         "500": { $ref: "#/components/responses/Internal" }
 
   /v1/reference/imports:
@@ -305,6 +308,7 @@ paths:
                     items: { $ref: "#/components/schemas/RefImport" }
         "400": { $ref: "#/components/responses/InvalidParam" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "429": { $ref: "#/components/responses/RateLimited" }
         "500": { $ref: "#/components/responses/Internal" }
 
   /v1/module:

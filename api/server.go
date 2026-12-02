@@ -68,8 +68,12 @@ type route struct {
 	public bool
 	// queries is true for a route that runs a tenant's queries, and so can
 	// answer every query error; TestQueryErrorsAreDocumented checks the
-	// contract says so.
+	// contract says so. A query route is also limited.
 	queries bool
+	// limited puts the route behind its caller's tenant's request limit:
+	// every route that reads ClickHouse. TestLimitedRoutesDocument429
+	// checks the contract documents the 429 it can answer.
+	limited bool
 	handler http.HandlerFunc
 }
 
@@ -84,10 +88,10 @@ func (s *Server) routes() []route {
 		{pattern: "POST /v1/query/sankey", queries: true, handler: s.handleSankey},
 		{pattern: "GET /v1/flows", queries: true, handler: s.handleFlows},
 		{pattern: "GET /v1/dimensions", handler: s.handleDimensions},
-		{pattern: "GET /v1/reference/prefixes", handler: s.handlePrefixes},
-		{pattern: "GET /v1/reference/devices", handler: s.handleDevices},
-		{pattern: "GET /v1/reference/interfaces", handler: s.handleInterfaces},
-		{pattern: "GET /v1/reference/imports", handler: s.handleImports},
+		{pattern: "GET /v1/reference/prefixes", limited: true, handler: s.handlePrefixes},
+		{pattern: "GET /v1/reference/devices", limited: true, handler: s.handleDevices},
+		{pattern: "GET /v1/reference/interfaces", limited: true, handler: s.handleInterfaces},
+		{pattern: "GET /v1/reference/imports", limited: true, handler: s.handleImports},
 		{pattern: "GET /v1/module", handler: s.handleModule},
 		{pattern: "GET /v1/openapi.yaml", public: true, handler: s.serveOpenAPI},
 	}
@@ -127,7 +131,7 @@ func NewServer(opts Options) (*Server, error) {
 	public := map[string]bool{}
 	for _, rt := range s.routes() {
 		h := rt.handler
-		if rt.queries {
+		if rt.queries || rt.limited {
 			h = s.limit(h)
 		}
 		mux.Handle(rt.pattern, h)

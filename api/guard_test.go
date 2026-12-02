@@ -183,3 +183,42 @@ func TestCacheFull(t *testing.T) {
 		t.Errorf("after expiry: %q %v, %d entries", b, ok, len(c.entries))
 	}
 }
+
+// TestLimitedRoutesDocument429: every route behind the request limit
+// answers 429 once its tenant is over it, and the contract documents that
+// 429 with Retry-After; no other route documents one it cannot send.
+func TestLimitedRoutesDocument429(t *testing.T) {
+	doc := loadContract(t)
+	s, err := NewServer(Options{Reference: fakeRef{},
+		Tokens:  []Token{{Name: "a", Token: apiToken(testToken)}},
+		Tenants: map[string]Tenant{DefaultTenant: {Query: fakeQuerier{}, RequestsPerSecond: 0.001, Burst: 1}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	limited := 0
+	for _, rt := range s.routes() {
+		method, path, _ := strings.Cut(rt.pattern, " ")
+		op := doc.Paths.Find(path).GetOperation(method)
+		documents := op.Responses.Status(429) != nil
+		if !rt.queries && !rt.limited {
+			if documents {
+				t.Errorf("%s documents a 429 but is not limited", rt.pattern)
+			}
+			continue
+		}
+		limited++
+		if !documents {
+			t.Errorf("%s is limited but documents no 429", rt.pattern)
+		}
+		// Spend the tenant's whole bucket, then ask again.
+		s, _ = NewServer(Options{Reference: fakeRef{}, Tokens: []Token{{Name: "a", Token: apiToken(testToken)}},
+			Tenants: map[string]Tenant{DefaultTenant: {Query: fakeQuerier{}, RequestsPerSecond: 0.001, Burst: 1}}})
+		send(s, testToken, method, path, "")
+		if rec := send(s, testToken, method, path, ""); rec.Code != 429 || rec.Header().Get("Retry-After") == "" {
+			t.Errorf("%s over the limit: %d, Retry-After %q", rt.pattern, rec.Code, rec.Header().Get("Retry-After"))
+		}
+	}
+	if limited == 0 {
+		t.Fatal("no limited route")
+	}
+}
