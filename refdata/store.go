@@ -15,16 +15,29 @@ import (
 type Store struct {
 	c  *ch.Client
 	db string
+	by string
 }
 
-// NewStore returns a Store on database db through c.
+// NewStore returns a Store on database db through c. Its writes record no
+// author until As names one.
 func NewStore(c *ch.Client, db string) *Store { return &Store{c: c, db: db} }
+
+// As returns a Store whose writes record by as who made them: in
+// changed_by on each row written, and on each import recorded.
+func (st *Store) As(by string) *Store {
+	cp := *st
+	cp.by = by
+	return &cp
+}
 
 func table(k Kind) string { return "ref_" + string(k) }
 
 // Set writes s's rows as an operator's, replacing any earlier ones of the
 // same keys.
 func (st *Store) Set(ctx context.Context, s Set) error {
+	if err := validText("author", st.by); err != nil {
+		return err
+	}
 	if err := s.Normalize(); err != nil {
 		return err
 	}
@@ -34,6 +47,9 @@ func (st *Store) Set(ctx context.Context, s Set) error {
 // Delete removes the operator's rows for s's keys; only the keys are read.
 // An import's row for the same key shows again.
 func (st *Store) Delete(ctx context.Context, s Set) error {
+	if err := validText("author", st.by); err != nil {
+		return err
+	}
 	if err := s.Normalize(); err != nil {
 		return err
 	}
@@ -56,6 +72,9 @@ type ImportResult struct {
 // import that fails halfway changes nothing.
 func (st *Store) Import(ctx context.Context, source string, s Set) (ImportResult, error) {
 	if err := ValidSource(source); err != nil {
+		return ImportResult{}, err
+	}
+	if err := validText("author", st.by); err != nil {
 		return ImportResult{}, err
 	}
 	if err := s.Normalize(); err != nil {
@@ -83,6 +102,7 @@ func (st *Store) Import(ctx context.Context, source string, s Set) (ImportResult
 		{Name: "source", Data: lc(source)},
 		{Name: "generation", Data: &proto.ColUInt64{gen}},
 		{Name: "rows", Data: &proto.ColUInt64{uint64(s.Len())}},
+		{Name: "changed_by", Data: lc(st.by)},
 	}
 	if err := st.c.Do(ctx, ch.Query{Body: "INSERT INTO " + st.db + ".ref_imports " + rec.Columns() + " VALUES", Input: rec}); err != nil {
 		return ImportResult{}, fmt.Errorf("refdata: record import %s from %s: %w", s.Kind, source, err)
@@ -112,7 +132,7 @@ func (st *Store) insert(ctx context.Context, s Set, source string, gen uint64, d
 	if n == 0 {
 		return nil
 	}
-	src, g, del := new(proto.ColStr).LowCardinality(), new(proto.ColUInt64), new(proto.ColUInt8)
+	src, g, del, by := new(proto.ColStr).LowCardinality(), new(proto.ColUInt64), new(proto.ColUInt8), new(proto.ColStr).LowCardinality()
 	var d uint8
 	if deleted {
 		d = 1
@@ -121,6 +141,7 @@ func (st *Store) insert(ctx context.Context, s Set, source string, gen uint64, d
 		src.Append(source)
 		g.Append(gen)
 		del.Append(d)
+		by.Append(st.by)
 	}
 	var in proto.Input
 	switch s.Kind {
@@ -156,7 +177,7 @@ func (st *Store) insert(ctx context.Context, s Set, source string, gen uint64, d
 		return fmt.Errorf("refdata: unknown kind %q", s.Kind)
 	}
 	in = append(in, proto.InputColumn{Name: "source", Data: src}, proto.InputColumn{Name: "generation", Data: g},
-		proto.InputColumn{Name: "deleted", Data: del})
+		proto.InputColumn{Name: "deleted", Data: del}, proto.InputColumn{Name: "changed_by", Data: by})
 	// Not Input.Into, which would quote "db.table" as one name.
 	if err := st.c.Do(ctx, ch.Query{Body: "INSERT INTO " + st.db + "." + table(s.Kind) + " " + in.Columns() + " VALUES", Input: in}); err != nil {
 		return fmt.Errorf("refdata: write %s: %w", s.Kind, err)
@@ -168,9 +189,12 @@ func (st *Store) insert(ctx context.Context, s Set, source string, gen uint64, d
 type Row struct {
 	Source     string
 	Generation uint64
-	Prefix     Prefix
-	Device     Device
-	Interface  Interface
+	// ChangedBy names who wrote the row ("" unknown), ChangedAt when.
+	ChangedBy string
+	ChangedAt time.Time
+	Prefix    Prefix
+	Device    Device
+	Interface Interface
 }
 
 // List returns every row of kind k that counts: the operator's, and each
@@ -190,6 +214,8 @@ func (st *Store) List(ctx context.Context, k Kind) ([]Row, error) {
 	}
 	var (
 		source             = new(proto.ColStr).LowCardinality()
+		changedBy          = new(proto.ColStr).LowCardinality()
+		changedAt          = new(proto.ColDateTime64).WithPrecision(proto.PrecisionMilli)
 		gen                proto.ColUInt64
 		pfx, desc          proto.ColStr
 		site, role, nameLC = new(proto.ColStr).LowCardinality(), new(proto.ColStr).LowCardinality(), new(proto.ColStr).LowCardinality()
@@ -209,9 +235,10 @@ func (st *Store) List(ctx context.Context, k Kind) ([]Row, error) {
 		res = proto.Results{{Name: "exporter_ip", Data: &addr}, {Name: "if_index", Data: &idx}, {Name: "name", Data: &nameStr},
 			{Name: "description", Data: &desc}, {Name: "speed_bps", Data: &speed}}
 	}
-	res = append(res, proto.ResultColumn{Name: "source", Data: source}, proto.ResultColumn{Name: "generation", Data: &gen})
+	res = append(res, proto.ResultColumn{Name: "source", Data: source}, proto.ResultColumn{Name: "generation", Data: &gen},
+		proto.ResultColumn{Name: "changed_by", Data: changedBy}, proto.ResultColumn{Name: "updated_at", Data: changedAt})
 	q := ch.Query{
-		Body: "SELECT " + cols + ", source, generation FROM " + st.db + "." + table(k) + " FINAL " +
+		Body: "SELECT " + cols + ", source, generation, changed_by, updated_at FROM " + st.db + "." + table(k) + " FINAL " +
 			"WHERE source = {manual:String} OR (source, generation) IN " +
 			"(SELECT source, max(generation) FROM " + st.db + ".ref_imports WHERE ref = {ref:String} GROUP BY source) " +
 			"ORDER BY " + order + ", source != {manual:String}, generation DESC, source",
@@ -219,7 +246,7 @@ func (st *Store) List(ctx context.Context, k Kind) ([]Row, error) {
 		Result:     res,
 		OnResult: func(context.Context, proto.Block) error {
 			for i := range gen.Rows() {
-				r := Row{Source: source.Row(i), Generation: gen.Row(i)}
+				r := Row{Source: source.Row(i), Generation: gen.Row(i), ChangedBy: changedBy.Row(i), ChangedAt: changedAt.Row(i).UTC()}
 				switch k {
 				case KindPrefixes:
 					p, err := netip.ParsePrefix(pfx.Row(i))

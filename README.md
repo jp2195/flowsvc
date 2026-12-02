@@ -129,7 +129,9 @@ same key. `import` takes CSV with a header row, or JSON Lines, using the
 table's column names (`prefix,site,role`; `exporter_ip,name,site,role`;
 `exporter_ip,if_index,name,description,speed_bps`), and makes the file the
 whole of that source's data: what it no longer holds drops out. `list` shows
-every row that counts, the one flows use first for each key.
+every row that counts, the one flows use first for each key, and who last
+changed it. Every write records its author: `flowctl` unless `-by NAME`
+says who.
 
 `flowctl ref sync netbox -url https://netbox.example.com -token-file token`
 imports from NetBox's REST API as the source `netbox`: prefixes with the

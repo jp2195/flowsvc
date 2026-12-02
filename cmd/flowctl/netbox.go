@@ -22,7 +22,7 @@ import (
 )
 
 const netboxFlags = "-url URL (-token-file FILE | $NETBOX_TOKEN) [-source NAME] [-only KINDS] [-ifindex-field NAME] [-allow-empty] [-allow-http] " +
-	"[-clickhouse DSN] [-clickhouse-password-file FILE]"
+	"[-clickhouse DSN] [-clickhouse-password-file FILE] [-by NAME]"
 
 var errNetboxUsage = errors.New("usage: flowctl ref sync netbox " + netboxFlags)
 
@@ -42,6 +42,7 @@ func cmdRefSyncNetbox(args []string, stdout io.Writer) error {
 	allowHTTP := fs.Bool("allow-http", false, "accept an http:// URL, sending the token unencrypted")
 	dsn := fs.String("clickhouse", "clickhouse://flowsvc_ref@127.0.0.1:9000/flows", "ClickHouse DSN, the database in the path")
 	pwFile := fs.String("clickhouse-password-file", "", "file holding the ClickHouse password, instead of the DSN's")
+	by := fs.String("by", "flowctl", "who is running the sync, recorded with each import")
 	if err := fs.Parse(args); err != nil || fs.NArg() != 0 || *nbURL == "" {
 		return errNetboxUsage
 	}
@@ -85,7 +86,7 @@ func cmdRefSyncNetbox(args []string, stdout io.Writer) error {
 		return fmt.Errorf("ref sync netbox: connect %s: %w", o.Address, err)
 	}
 	defer c.Close()
-	st := refdata.NewStore(c, db)
+	st := refdata.NewStore(c, db).As(*by)
 	sets := map[refdata.Kind]refdata.Set{
 		refdata.KindPrefixes: data.Prefixes, refdata.KindDevices: data.Devices, refdata.KindInterfaces: data.Interfaces,
 	}

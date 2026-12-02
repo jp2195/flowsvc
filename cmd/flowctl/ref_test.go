@@ -42,8 +42,8 @@ func TestRef(t *testing.T) {
 	}
 
 	must("set", "prefix", "192.0.2.9/24", "-site", "dc1", "-role", "servers")
-	must("set", "prefix", "192.0.2.0/24", "-role", "web") // the site is kept
-	if got, want := list("prefixes"), "PREFIX SITE ROLE SOURCE\n192.0.2.0/24 dc1 web manual"; got != want {
+	must("set", "prefix", "192.0.2.0/24", "-role", "web", "-by", "alice") // the site is kept
+	if got, want := list("prefixes"), "PREFIX SITE ROLE SOURCE CHANGED_BY\n192.0.2.0/24 dc1 web manual alice"; got != want {
 		t.Errorf("after set:\n%s\nwant\n%s", got, want)
 	}
 
@@ -55,22 +55,22 @@ func TestRef(t *testing.T) {
 	if out := must("import", "prefixes", file, "-source", "ipam"); !strings.Contains(out, "imported 2 prefixes") {
 		t.Errorf("import: %s", out)
 	}
-	want := "PREFIX SITE ROLE SOURCE\n192.0.2.0/24 dc1 web manual\n192.0.2.0/24 imported x ipam overridden\n198.51.100.0/24 branch users ipam"
+	want := "PREFIX SITE ROLE SOURCE CHANGED_BY\n192.0.2.0/24 dc1 web manual alice\n192.0.2.0/24 imported x ipam flowctl overridden\n198.51.100.0/24 branch users ipam flowctl"
 	if got := list("prefix"); got != want {
 		t.Errorf("after import:\n%s\nwant\n%s", got, want)
 	}
 	must("delete", "prefix", "192.0.2.0/24")
-	want = "PREFIX SITE ROLE SOURCE\n192.0.2.0/24 imported x ipam\n198.51.100.0/24 branch users ipam"
+	want = "PREFIX SITE ROLE SOURCE CHANGED_BY\n192.0.2.0/24 imported x ipam flowctl\n198.51.100.0/24 branch users ipam flowctl"
 	if got := list("prefixes"); got != want {
 		t.Errorf("after delete:\n%s\nwant\n%s", got, want)
 	}
 
 	must("set", "device", "192.0.2.1", "-name", "edge-1", "-site", "dc1")
 	must("set", "interface", "192.0.2.1", "7", "-name", "xe-0/0/1", "-speed-bps", "10000000000")
-	if got, want := list("devices"), "EXPORTER NAME SITE ROLE SOURCE\n192.0.2.1 edge-1 dc1 manual"; got != want {
+	if got, want := list("devices"), "EXPORTER NAME SITE ROLE SOURCE CHANGED_BY\n192.0.2.1 edge-1 dc1 manual flowctl"; got != want {
 		t.Errorf("devices:\n%s\nwant\n%s", got, want)
 	}
-	if got, want := list("interfaces"), "EXPORTER IFINDEX NAME DESCRIPTION SPEED_BPS SOURCE\n192.0.2.1 7 xe-0/0/1 10000000000 manual"; got != want {
+	if got, want := list("interfaces"), "EXPORTER IFINDEX NAME DESCRIPTION SPEED_BPS SOURCE CHANGED_BY\n192.0.2.1 7 xe-0/0/1 10000000000 manual flowctl"; got != want {
 		t.Errorf("interfaces:\n%s\nwant\n%s", got, want)
 	}
 
@@ -81,7 +81,7 @@ func TestRef(t *testing.T) {
 		t.Errorf("empty import without -allow-empty: exit %d: %s", code, out)
 	}
 	must("import", "prefixes", empty, "-source", "ipam", "-allow-empty")
-	if got := list("prefixes"); got != "PREFIX SITE ROLE SOURCE" {
+	if got := list("prefixes"); got != "PREFIX SITE ROLE SOURCE CHANGED_BY" {
 		t.Errorf("after an empty import: %q", got)
 	}
 
@@ -93,6 +93,7 @@ func TestRef(t *testing.T) {
 		{"set", "interface", "192.0.2.1"},
 		{"set", "interface", "192.0.2.1", "x"},
 		{"set", "prefix", "192.0.2.0/24", "-site", "a\tb"},
+		{"set", "prefix", "192.0.2.0/24", "-by", "a\nb"},  // an author with a control character
 		{"import", "prefixes", file},                      // no -source
 		{"import", "prefixes", file, "-source", "manual"}, // reserved
 		{"import", "prefixes", filepath.Join(dir, "none"), "-source", "x"},
