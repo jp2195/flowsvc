@@ -34,7 +34,7 @@ CREATE DATABASE IF NOT EXISTS flows;
 
 -- schema_version lets flow-writer refuse to start against a shape it does
 -- not expect, rather than insert into the wrong columns quietly. This file
--- is version 4; it must equal clickhouse.ExpectedSchemaVersion, and
+-- is version 5; it must equal clickhouse.ExpectedSchemaVersion, and
 -- TestSchemaVersionMatches fails if either moves alone.
 CREATE TABLE IF NOT EXISTS flows.schema_version
 (
@@ -44,7 +44,7 @@ CREATE TABLE IF NOT EXISTS flows.schema_version
 ENGINE = MergeTree ORDER BY version;
 
 INSERT INTO flows.schema_version (version)
-SELECT 4 WHERE (SELECT count() FROM flows.schema_version) = 0;
+SELECT 5 WHERE (SELECT count() FROM flows.schema_version) = 0;
 
 -- ingest is the one table flow-writer writes. Its columns are flow.v1's, one
 -- for one, plus the batch fields every record of a batch shares.
@@ -161,6 +161,10 @@ SETTINGS non_replicated_deduplication_window = 1000;
 -- An operator's row is edited in place: generation 0, replaced by a newer
 -- updated_at, removed by a newer row with deleted = 1.
 --
+-- changed_by names who wrote a row, and who ran an import: an API token's
+-- name, "flowctl", or a name flowctl's -by gives. '' is unknown (rows
+-- written before version 5).
+--
 -- An importer writes its whole snapshot under a new generation, then
 -- records that generation in ref_imports. Until then the rows are invisible,
 -- so a run that dies halfway changes nothing; after it, only the newest
@@ -180,6 +184,7 @@ CREATE TABLE IF NOT EXISTS flows.ref_prefixes
     generation  UInt64,
     updated_at  DateTime64(3) DEFAULT now64(3),
     deleted     UInt8 DEFAULT 0,
+    changed_by  LowCardinality(String) DEFAULT '',
     -- address/length, the length within the family's: an insert holding
     -- any other prefix is refused whole (see prefixes_current).
     CONSTRAINT prefix_valid CHECK ifNull(length(splitByChar('/', prefix)) = 2 AND toIPv6OrNull(splitByChar('/', prefix)[1]) IS NOT NULL
@@ -197,7 +202,8 @@ CREATE TABLE IF NOT EXISTS flows.ref_devices
     source      LowCardinality(String),
     generation  UInt64,
     updated_at  DateTime64(3) DEFAULT now64(3),
-    deleted     UInt8 DEFAULT 0
+    deleted     UInt8 DEFAULT 0,
+    changed_by  LowCardinality(String) DEFAULT ''
 )
 ENGINE = ReplacingMergeTree(updated_at, deleted)
 ORDER BY (source, generation, exporter_ip);
@@ -212,7 +218,8 @@ CREATE TABLE IF NOT EXISTS flows.ref_interfaces
     source      LowCardinality(String),
     generation  UInt64,
     updated_at  DateTime64(3) DEFAULT now64(3),
-    deleted     UInt8 DEFAULT 0
+    deleted     UInt8 DEFAULT 0,
+    changed_by  LowCardinality(String) DEFAULT ''
 )
 ENGINE = ReplacingMergeTree(updated_at, deleted)
 ORDER BY (source, generation, exporter_ip, if_index);
@@ -225,7 +232,8 @@ CREATE TABLE IF NOT EXISTS flows.ref_imports
     source      LowCardinality(String),
     generation  UInt64,
     rows        UInt64,
-    finished_at DateTime64(3) DEFAULT now64(3)
+    finished_at DateTime64(3) DEFAULT now64(3),
+    changed_by  LowCardinality(String) DEFAULT ''
 )
 ENGINE = MergeTree
 ORDER BY (ref, source, generation);

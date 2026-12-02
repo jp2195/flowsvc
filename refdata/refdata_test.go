@@ -8,6 +8,7 @@ import (
 	"net/netip"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ClickHouse/ch-go"
 
@@ -225,5 +226,61 @@ func TestStore(t *testing.T) {
 	}
 	if got := listed(t, st, KindPrefixes); got != "198.51.100.0/24 branch-2/users by csv" {
 		t.Errorf("a refused import changed the data: %s", got)
+	}
+}
+
+// TestStoreRecordsAuthor: every write names who made it, on the row and on
+// a recorded import, and List returns it with the time.
+func TestStoreRecordsAuthor(t *testing.T) {
+	st, admin, db := liveStore(t)
+	ctx := context.Background()
+	p := Set{Kind: KindPrefixes, Prefixes: []Prefix{{Prefix: netip.MustParsePrefix("192.0.2.0/24"), Site: "dc1"}}}
+	before := time.Now().Add(-time.Minute)
+	if err := st.As("alice").Set(ctx, p); err != nil {
+		t.Fatal(err)
+	}
+	imp := Set{Kind: KindPrefixes, Prefixes: []Prefix{{Prefix: netip.MustParsePrefix("198.51.100.0/24"), Site: "branch"}}}
+	if _, err := st.As("nightly-job").Import(ctx, "csv", imp); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := st.List(ctx, KindPrefixes)
+	if err != nil || len(rows) != 2 {
+		t.Fatalf("%d rows, %v", len(rows), err)
+	}
+	for i, want := range []string{"alice", "nightly-job"} {
+		if rows[i].ChangedBy != want || rows[i].ChangedAt.Before(before) || rows[i].ChangedAt.After(time.Now().Add(time.Minute)) {
+			t.Errorf("row %d: changed by %q at %s, want %q now", i, rows[i].ChangedBy, rows[i].ChangedAt, want)
+		}
+	}
+	if got := chtest.Strings(t, admin, "SELECT CAST(changed_by AS String) FROM "+db+".ref_imports"); len(got) != 1 || got[0] != "nightly-job" {
+		t.Errorf("ref_imports changed_by = %q, want nightly-job", got)
+	}
+	// A delete records its author on the row that removes.
+	if err := st.As("bob").Delete(ctx, p); err != nil {
+		t.Fatal(err)
+	}
+	if got := chtest.Strings(t, admin, "SELECT CAST(changed_by AS String) FROM "+db+".ref_prefixes WHERE deleted = 1"); len(got) != 1 || got[0] != "bob" {
+		t.Errorf("the delete's changed_by = %q, want bob", got)
+	}
+	// A Store with no author writes '' (unknown), as rows from before it did.
+	if err := st.Set(ctx, p); err != nil {
+		t.Fatal(err)
+	}
+	if rows, _ := st.List(ctx, KindPrefixes); rows[0].ChangedBy != "" {
+		t.Errorf("no author recorded as %q", rows[0].ChangedBy)
+	}
+	// An author with a control character is refused, and writes nothing.
+	n := chtest.Strings(t, admin, "SELECT toString(count()) FROM "+db+".ref_prefixes")[0]
+	if err := st.As("eve\n").Set(ctx, p); err == nil {
+		t.Error("an author with a newline was accepted")
+	}
+	if _, err := st.As("eve\x00").Import(ctx, "csv", imp); err == nil {
+		t.Error("an import by an author with a NUL was accepted")
+	}
+	if err := st.As(strings.Repeat("x", MaxText+1)).Delete(ctx, p); err == nil {
+		t.Error("a delete by an over-long author was accepted")
+	}
+	if m := chtest.Strings(t, admin, "SELECT toString(count()) FROM "+db+".ref_prefixes")[0]; m != n {
+		t.Errorf("refused writes changed ref_prefixes from %s to %s rows", n, m)
 	}
 }

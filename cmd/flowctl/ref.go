@@ -30,7 +30,8 @@ var refUsageText = `usage:
   flowctl ref sync netbox ` + netboxFlags + `
 KIND is prefixes, devices or interfaces. Every form also takes
   -clickhouse DSN (clickhouse://user:password@host:port/database)
-  -clickhouse-password-file FILE`
+  -clickhouse-password-file FILE
+  -by NAME, who is making the change (default flowctl), recorded with it`
 
 var errRefUsage = errors.New(refUsageText)
 
@@ -81,6 +82,7 @@ func cmdRef(args []string, stdout io.Writer) error {
 	speed := fs.Uint64("speed-bps", 0, "interface speed, bits per second")
 	source := fs.String("source", "", "the importer's name, for import")
 	allowEmpty := fs.Bool("allow-empty", false, "import an empty file, removing everything the source sent before")
+	by := fs.String("by", "flowctl", "who is making the change, recorded with it")
 	if err := fs.Parse(args[2+len(pos):]); err != nil || fs.NArg() != 0 {
 		return errRefUsage
 	}
@@ -98,7 +100,7 @@ func cmdRef(args []string, stdout io.Writer) error {
 		return fmt.Errorf("ref: connect %s: %w", o.Address, err)
 	}
 	defer c.Close()
-	st := refdata.NewStore(c, db)
+	st := refdata.NewStore(c, db).As(*by)
 
 	switch verb {
 	case "list":
@@ -252,11 +254,11 @@ func writeRefRows(w io.Writer, kind refdata.Kind, rows []refdata.Row) {
 	var last string
 	switch kind {
 	case refdata.KindPrefixes:
-		fmt.Fprintln(tw, "PREFIX\tSITE\tROLE\tSOURCE\t")
+		fmt.Fprintln(tw, "PREFIX\tSITE\tROLE\tSOURCE\tCHANGED_BY\t")
 	case refdata.KindDevices:
-		fmt.Fprintln(tw, "EXPORTER\tNAME\tSITE\tROLE\tSOURCE\t")
+		fmt.Fprintln(tw, "EXPORTER\tNAME\tSITE\tROLE\tSOURCE\tCHANGED_BY\t")
 	case refdata.KindInterfaces:
-		fmt.Fprintln(tw, "EXPORTER\tIFINDEX\tNAME\tDESCRIPTION\tSPEED_BPS\tSOURCE\t")
+		fmt.Fprintln(tw, "EXPORTER\tIFINDEX\tNAME\tDESCRIPTION\tSPEED_BPS\tSOURCE\tCHANGED_BY\t")
 	}
 	for _, r := range rows {
 		var key, line string
@@ -272,6 +274,11 @@ func writeRefRows(w io.Writer, kind refdata.Kind, rows []refdata.Row) {
 			line = fmt.Sprintf("%s\t%d\t%s\t%s\t%d\t%s", r.Interface.Exporter, r.Interface.IfIndex, r.Interface.Name,
 				r.Interface.Description, r.Interface.SpeedBps, r.Source)
 		}
+		by := r.ChangedBy
+		if by == "" {
+			by = "-"
+		}
+		line += "\t" + by
 		note := ""
 		if key == last {
 			note = "overridden"
