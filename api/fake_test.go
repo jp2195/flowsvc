@@ -22,6 +22,10 @@ var errDatabase = fmt.Errorf("query: timeseries: %w", &url.Error{
 
 func (fakeQuerier) Timeseries(_ context.Context, r query.TimeseriesRequest) (*query.Timeseries, error) {
 	switch r.Limit {
+	case 47:
+		return nil, fmt.Errorf("query: timeseries: %w", &query.QuotaError{Err: errDatabase})
+	case 48:
+		return nil, fmt.Errorf("query: timeseries: %w", &query.LimitError{Limit: "rows read", Err: errDatabase})
 	case 49:
 		return nil, invalidErr
 	case 50:

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"go/ast"
 	"go/parser"
@@ -15,6 +16,8 @@ import (
 	"github.com/prometheus/client_golang/prometheus/testutil"
 
 	"github.com/jp2195/netkit/secret"
+
+	"github.com/jp2195/flowsvc/query"
 )
 
 func apiToken(s string) secret.APIToken { return secret.NewAPIToken(s) }
@@ -47,14 +50,60 @@ func TestNewServerRefusesBadTokens(t *testing.T) {
 	}
 }
 
-func TestNewServerRequiresAQuerier(t *testing.T) {
-	if _, err := NewServer(Options{Tokens: []Token{{Name: "a", Token: apiToken("t")}}}); err == nil {
-		t.Error("accepted no Querier")
+func TestNewServerRequiresEachTokensTenant(t *testing.T) {
+	for name, opts := range map[string]Options{
+		"no tenants":     {Tokens: []Token{{Name: "a", Token: apiToken("t")}}},
+		"unknown tenant": {Tokens: []Token{{Name: "a", Token: apiToken("t"), Tenant: "noc"}}, Tenants: map[string]Querier{DefaultTenant: fakeQuerier{}}},
+		"no default":     {Tokens: []Token{{Name: "a", Token: apiToken("t")}}, Tenants: map[string]Querier{"noc": fakeQuerier{}}},
+	} {
+		if _, err := NewServer(opts); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}
+
+// recordingQuerier remembers that it was asked.
+type recordingQuerier struct {
+	fakeQuerier
+	asked *string
+	name  string
+}
+
+func (q recordingQuerier) Timeseries(ctx context.Context, r query.TimeseriesRequest) (*query.Timeseries, error) {
+	*q.asked = q.name
+	return q.fakeQuerier.Timeseries(ctx, r)
+}
+
+// TestTokensQueryAsTheirTenant: each token's queries go to its tenant.
+func TestTokensQueryAsTheirTenant(t *testing.T) {
+	var asked string
+	s, err := NewServer(Options{
+		Tokens: []Token{
+			{Name: "ops", Token: apiToken("ops-token")},
+			{Name: "grafana", Token: apiToken("grafana-token"), Tenant: "noc"},
+		},
+		Tenants: map[string]Querier{
+			DefaultTenant: recordingQuerier{asked: &asked, name: DefaultTenant},
+			"noc":         recordingQuerier{asked: &asked, name: "noc"},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for token, want := range map[string]string{"ops-token": DefaultTenant, "grafana-token": "noc"} {
+		asked = ""
+		req := httptest.NewRequest("POST", "/v1/query/timeseries", strings.NewReader(validBody+"}"))
+		req.Header.Set("Authorization", "Bearer "+token)
+		rec := httptest.NewRecorder()
+		s.Handler().ServeHTTP(rec, req)
+		if rec.Code != 200 || asked != want {
+			t.Errorf("%s: %d, asked %q, want %q", token, rec.Code, asked, want)
+		}
 	}
 }
 
 func TestGate(t *testing.T) {
-	s, err := NewServer(Options{Query: fakeQuerier{}, Tokens: []Token{
+	s, err := NewServer(Options{Tenants: map[string]Querier{DefaultTenant: fakeQuerier{}}, Tokens: []Token{
 		{Name: "alpha", Token: apiToken("alpha-token")},
 		{Name: "beta", Token: apiToken("beta-token")},
 	}})

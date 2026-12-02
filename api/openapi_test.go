@@ -10,9 +10,11 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -33,7 +35,7 @@ func newTestServer(t *testing.T) *Server {
 	s, err := NewServer(Options{
 		Tokens:  []Token{{Name: "test", Token: apiToken(testToken)}},
 		Version: "v0.0.0-test",
-		Query:   fakeQuerier{},
+		Tenants: map[string]Querier{DefaultTenant: fakeQuerier{}},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -548,6 +550,75 @@ func TestFlowsParametersMatchTheContract(t *testing.T) {
 	}
 	if !slices.Equal(documented, flowsParams) {
 		t.Errorf("the contract documents %v, the handler takes %v", documented, flowsParams)
+	}
+}
+
+// errQuerier fails every query with err.
+type errQuerier struct{ err error }
+
+func (q errQuerier) Timeseries(context.Context, query.TimeseriesRequest) (*query.Timeseries, error) {
+	return nil, q.err
+}
+func (q errQuerier) TopN(context.Context, query.TopNRequest) (*query.TopN, error) { return nil, q.err }
+func (q errQuerier) Sankey(context.Context, query.SankeyRequest) (*query.Sankey, error) {
+	return nil, q.err
+}
+func (q errQuerier) Flows(context.Context, query.FlowsRequest) (*query.Flows, error) {
+	return nil, q.err
+}
+
+// TestQueryErrorsAreDocumented drives every route that runs queries into
+// each kind of query failure, and checks the contract documents the status
+// it answers with and its body matches.
+func TestQueryErrorsAreDocumented(t *testing.T) {
+	doc := loadContract(t)
+	failures := map[string]error{
+		"invalid": invalidErr,
+		"limit":   &query.LimitError{Limit: "memory", Err: errDatabase},
+		"quota":   &query.QuotaError{Err: errDatabase},
+		"other":   errDatabase,
+	}
+	checked := 0
+	for kind, ferr := range failures {
+		s, err := NewServer(Options{Tokens: []Token{{Name: "t", Token: apiToken(testToken)}},
+			Tenants: map[string]Querier{DefaultTenant: errQuerier{ferr}}, Logger: slog.New(slog.DiscardHandler)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, rt := range s.routes() {
+			if !rt.queries {
+				continue
+			}
+			method, path, _ := strings.Cut(rt.pattern, " ")
+			example := requestExamples[rt.pattern]
+			var req *http.Request
+			if strings.HasPrefix(example, "?") {
+				req = httptest.NewRequest(method, path+example, nil)
+			} else {
+				req = httptest.NewRequest(method, path, strings.NewReader(example))
+			}
+			req.Header.Set("Authorization", "Bearer "+testToken)
+			rec := httptest.NewRecorder()
+			s.Handler().ServeHTTP(rec, req)
+			op := doc.Paths.Find(path).GetOperation(method)
+			resp := op.Responses.Status(rec.Code)
+			if resp == nil || resp.Value == nil {
+				t.Errorf("%s, %s failure: answered %d, which it does not document", rt.pattern, kind, rec.Code)
+				continue
+			}
+			var body any
+			if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+				t.Errorf("%s, %s failure: %v", rt.pattern, kind, err)
+				continue
+			}
+			if err := resp.Value.Content.Get("application/json").Schema.Value.VisitJSON(body); err != nil {
+				t.Errorf("%s, %s failure: %v", rt.pattern, kind, err)
+			}
+			checked++
+		}
+	}
+	if checked < 4*len(failures) {
+		t.Errorf("checked %d responses; expected every query route under every failure", checked)
 	}
 }
 

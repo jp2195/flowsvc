@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 
@@ -36,9 +37,46 @@ type Config struct {
 	LogLevel  string `yaml:"log_level"`
 	LogFormat string `yaml:"log_format"`
 
+	// Tenants are the tenants besides "default", which is the connection
+	// above. See docs/tenants.md.
+	Tenants []TenantConfig `yaml:"tenants"`
+
 	// Tokens are the callers the API admits, each a name and a bearer
 	// token. flow-api refuses to start without one.
 	Tokens []api.Token `yaml:"tokens"`
+}
+
+// TenantConfig is one tenant: the ClickHouse user its queries run as.
+type TenantConfig struct {
+	Name                   string               `yaml:"name"`
+	ClickHouseDSN          secret.ClickHouseDSN `yaml:"clickhouse_dsn"`
+	ClickHousePasswordFile string               `yaml:"clickhouse_password_file"`
+	ClickHouseMaxConns     int                  `yaml:"clickhouse_max_conns"`
+}
+
+// tenantConn is a tenant's connection settings, ready to dial.
+type tenantConn struct {
+	name     string
+	opts     ch.Options
+	db       string
+	maxConns int
+}
+
+// tenants returns every tenant's connection, the default first.
+func (c Config) tenants() ([]tenantConn, error) {
+	o, db, err := c.clickHouse()
+	if err != nil {
+		return nil, err
+	}
+	out := []tenantConn{{api.DefaultTenant, o, db, c.ClickHouseMaxConns}}
+	for _, t := range c.Tenants {
+		o, db, err := chdsn.Options("tenants["+t.Name+"].clickhouse_dsn", t.ClickHouseDSN, t.ClickHousePasswordFile)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, tenantConn{t.Name, o, db, t.ClickHouseMaxConns})
+	}
+	return out, nil
 }
 
 // LoadConfig reads path (or nothing, for every default) and applies
@@ -80,6 +118,33 @@ func LoadConfig(path string) (Config, error) {
 	}
 	if cfg.ClickHouseMaxConns < 1 || cfg.ClickHouseMaxConns > 256 {
 		errs = append(errs, errors.New("clickhouse_max_conns: 1 to 256"))
+	}
+	names := map[string]bool{api.DefaultTenant: true}
+	for i := range cfg.Tenants {
+		t := &cfg.Tenants[i]
+		switch {
+		case t.Name == "":
+			errs = append(errs, fmt.Errorf("tenants[%d]: name is empty", i))
+		case t.Name == api.DefaultTenant:
+			errs = append(errs, fmt.Errorf("tenants[%d]: %q is the top-level clickhouse_dsn's tenant", i, t.Name))
+		case names[t.Name]:
+			errs = append(errs, fmt.Errorf("tenants[%d]: %q twice", i, t.Name))
+		}
+		names[t.Name] = true
+		if t.ClickHouseDSN.Empty() {
+			errs = append(errs, fmt.Errorf("tenants[%d] (%q): clickhouse_dsn is required", i, t.Name))
+		}
+		if t.ClickHouseMaxConns == 0 {
+			t.ClickHouseMaxConns = 8
+		}
+		if t.ClickHouseMaxConns < 1 || t.ClickHouseMaxConns > 256 {
+			errs = append(errs, fmt.Errorf("tenants[%d] (%q): clickhouse_max_conns: 1 to 256", i, t.Name))
+		}
+	}
+	for i, tok := range cfg.Tokens {
+		if tok.Tenant != "" && !names[tok.Tenant] {
+			errs = append(errs, fmt.Errorf("tokens[%d] (%q): no tenant %q", i, tok.Name, tok.Tenant))
+		}
 	}
 	if len(cfg.Tokens) == 0 {
 		errs = append(errs, errors.New("tokens: none configured; flow-api serves only authenticated callers"))

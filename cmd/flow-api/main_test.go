@@ -51,6 +51,11 @@ func TestLoadConfig(t *testing.T) {
 		"misspelt key":   oneToken + "listn: :1\n",
 		"bad log level":  oneToken + "log_level: loud\n",
 		"no connections": oneToken + "clickhouse_max_conns: -1\n",
+		"unknown tenant": "tokens:\n  - {name: a, token: b, tenant: noc}\n",
+		"default tenant": oneToken + "tenants:\n  - {name: default, clickhouse_dsn: clickhouse://u@h/flows}\n",
+		"tenant twice":   oneToken + "tenants:\n  - {name: noc, clickhouse_dsn: clickhouse://u@h/flows}\n  - {name: noc, clickhouse_dsn: clickhouse://u@h/flows}\n",
+		"tenant no dsn":  oneToken + "tenants:\n  - {name: noc}\n",
+		"tenant unnamed": oneToken + "tenants:\n  - {clickhouse_dsn: clickhouse://u@h/flows}\n",
 	} {
 		if _, err := LoadConfig(writeFile(t, "a.yaml", body)); err == nil {
 			t.Errorf("%s: accepted", name)
@@ -222,5 +227,123 @@ func TestRunChecksTokensFirst(t *testing.T) {
 	err := run(context.Background(), cfg, nil)
 	if err == nil || !strings.Contains(err.Error(), "tokens[1]") {
 		t.Errorf("run = %v, want the duplicate token reported", err)
+	}
+}
+
+// createTenant applies docs/tenants.md's SQL as an operator would, with the
+// tenant's name, password and limits substituted, and returns its DSN.
+func createTenant(t *testing.T, c *ch.Client, db, name string, limits map[string]string) secret.ClickHouseDSN {
+	t.Helper()
+	doc, err := os.ReadFile("../../docs/tenants.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, block, ok := strings.Cut(string(doc), "```sql\n")
+	block, _, ok2 := strings.Cut(block, "```")
+	if !ok || !ok2 {
+		t.Fatal("docs/tenants.md has no sql block")
+	}
+	var b [6]byte
+	_, _ = rand.Read(b[:])
+	pass := hex.EncodeToString(b[:]) + "Aa1!"
+	block = strings.ReplaceAll(block, "CHANGE-ME", pass)
+	block = strings.ReplaceAll(block, "_noc", "_"+name)
+	for from, to := range limits {
+		if !strings.Contains(block, from) {
+			t.Fatalf("docs/tenants.md no longer sets %q", from)
+		}
+		block = strings.ReplaceAll(block, from, to)
+	}
+	t.Cleanup(func() {
+		if c2, err := ch.Dial(context.Background(), chtest.Options()); err == nil {
+			for _, q := range []string{"DROP QUOTA IF EXISTS flowsvc_tenant_" + name, "DROP USER IF EXISTS flowsvc_" + name,
+				"DROP SETTINGS PROFILE IF EXISTS flowsvc_tenant_" + name} {
+				_ = c2.Do(context.Background(), ch.Query{Body: q})
+			}
+			c2.Close()
+		}
+	})
+	for _, stmt := range strings.Split(block, ";") {
+		if strings.TrimSpace(stmt) != "" {
+			chtest.Exec(t, c, stmt)
+		}
+	}
+	o := chtest.Options()
+	return secret.NewClickHouseDSN("clickhouse://flowsvc_" + name + ":" + pass + "@" + o.Address + "/" + db)
+}
+
+// TestTenants: each token's queries run as its tenant's ClickHouse user,
+// so the tenant's profile and quota apply; a limit answers 422 and a used-up
+// quota 429, while the default tenant is unaffected.
+func TestTenants(t *testing.T) {
+	cfg, c, db := liveConfig(t)
+	// Ten raw flows, so a raw query reads more than a five-row limit.
+	now := time.Now().UTC().Truncate(time.Hour)
+	var rows []string
+	for i := range 10 {
+		rows = append(rows, fmt.Sprintf("(toDateTime64('%s', 9, 'UTC'), toIPv6('192.0.2.1'), 'ipfix', 100, 1, %d)",
+			now.Add(time.Duration(i)*time.Minute).Format("2006-01-02 15:04:05"), 1000+i))
+	}
+	chtest.Exec(t, c, "INSERT INTO "+db+".ingest (ts, exporter_ip, flow_type, bytes, packets, src_port) VALUES "+strings.Join(rows, ", "))
+
+	var b [4]byte
+	_, _ = rand.Read(b[:])
+	id := hex.EncodeToString(b[:])
+	cfg.Tenants = []TenantConfig{
+		{Name: "small", ClickHouseMaxConns: 2, ClickHouseDSN: createTenant(t, c, db, "small"+id,
+			map[string]string{"max_rows_to_read = 2000000000": "max_rows_to_read = 5"})},
+		// Three queries an hour: the startup schema check is the first.
+		{Name: "metered", ClickHouseMaxConns: 2, ClickHouseDSN: createTenant(t, c, db, "metered"+id,
+			map[string]string{"MAX queries = 3600": "MAX queries = 3"})},
+	}
+	cfg.Tokens = append(cfg.Tokens,
+		api.Token{Name: "small-token", Token: secret.NewAPIToken("small-token"), Tenant: "small"},
+		api.Token{Name: "metered-token", Token: secret.NewAPIToken("metered-token"), Tenant: "metered"})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ready := make(chan string, 1)
+	done := make(chan error, 1)
+	go func() { done <- run(ctx, cfg, func(a, _ string) { ready <- a }) }()
+	var base string
+	select {
+	case a := <-ready:
+		base = "http://" + a
+	case err := <-done:
+		t.Fatalf("run returned before listening: %v", err)
+	case <-time.After(15 * time.Second):
+		t.Fatal("run did not start listening")
+	}
+
+	// By source port, so the query reads raw: all ten rows.
+	q := fmt.Sprintf(`{"time_range": {"from": %q, "to": %q}, "granularity": "1m", "metric": "flows", "dimensions": ["src_port"]}`,
+		now.Format(time.RFC3339), now.Add(time.Hour).Format(time.RFC3339))
+	if code, body := post(t, base+"/v1/query/timeseries", "ops-token", q); code != 200 {
+		t.Errorf("default tenant: %d %s", code, body)
+	}
+	if code, body := post(t, base+"/v1/query/timeseries", "small-token", q); code != 422 || !strings.Contains(body, "rows read") {
+		t.Errorf("over the rows limit: %d %s", code, body)
+	}
+	for i, want := range []int{200, 200, 429} {
+		if code, body := post(t, base+"/v1/query/timeseries", "metered-token", q); code != want {
+			t.Errorf("metered query %d: %d %s, want %d", i+1, code, body, want)
+		}
+	}
+	if code, body := post(t, base+"/v1/query/timeseries", "ops-token", q); code != 200 {
+		t.Errorf("default tenant after the others: %d %s", code, body)
+	}
+}
+
+// TestRunRefusesABrokenTenant: a tenant whose user cannot connect stops
+// flow-api at startup.
+func TestRunRefusesABrokenTenant(t *testing.T) {
+	cfg, _, db := liveConfig(t)
+	o := chtest.Options()
+	cfg.Tenants = []TenantConfig{{Name: "noc", ClickHouseMaxConns: 1,
+		ClickHouseDSN: secret.NewClickHouseDSN("clickhouse://nobody:wrong@" + o.Address + "/" + db)}}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	if err := run(ctx, cfg, nil); err == nil || !strings.Contains(err.Error(), "tenant noc") {
+		t.Errorf("run = %v, want the noc tenant's failure", err)
 	}
 }

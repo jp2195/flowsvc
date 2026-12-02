@@ -3,6 +3,7 @@ package api
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"net/http/httptest"
 	"net/url"
@@ -74,13 +75,33 @@ func TestCheckDuplicateKeys(t *testing.T) {
 	}
 }
 
+// TestLimitsAndQuotas: a query stopped at a tenant's limit answers 422, and
+// one refused by its quota 429; neither carries ClickHouse's text.
+func TestLimitsAndQuotas(t *testing.T) {
+	s := newTestServer(t)
+	for limit, want := range map[int]struct {
+		code int
+		err  string
+		msg  string
+	}{
+		48: {422, ErrLimitExceeded, "rows read limit"},
+		47: {429, ErrRateLimited, "quota"},
+	} {
+		rec := post(s, validBody+fmt.Sprintf(`, "limit": %d}`, limit))
+		e := errorOf(t, rec)
+		if rec.Code != want.code || e.Code != want.err || !strings.Contains(e.Message, want.msg) || strings.Contains(e.Message, "10.0.0.9") {
+			t.Errorf("limit %d: %d %+v, want %d %s", limit, rec.Code, e, want.code, want.err)
+		}
+	}
+}
+
 // TestInternalErrorsGoToTheLog: a database failure answers 500 with a
 // reference, and only the log, under that reference, holds the cause.
 func TestInternalErrorsGoToTheLog(t *testing.T) {
 	var log bytes.Buffer
 	s, err := NewServer(Options{
-		Tokens: []Token{{Name: "ops", Token: apiToken(testToken)}},
-		Query:  fakeQuerier{}, Logger: slog.New(slog.NewTextHandler(&log, nil)),
+		Tokens:  []Token{{Name: "ops", Token: apiToken(testToken)}},
+		Tenants: map[string]Querier{DefaultTenant: fakeQuerier{}}, Logger: slog.New(slog.NewTextHandler(&log, nil)),
 	})
 	if err != nil {
 		t.Fatal(err)

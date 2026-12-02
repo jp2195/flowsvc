@@ -18,6 +18,20 @@ import (
 type Token struct {
 	Name  string          `yaml:"name"`
 	Token secret.APIToken `yaml:"token"`
+	// Tenant is whose ClickHouse user, limits and quota the token's
+	// queries run under. "" means DefaultTenant.
+	Tenant string `yaml:"tenant"`
+}
+
+// DefaultTenant is the tenant of a token that names none.
+const DefaultTenant = "default"
+
+// tenant returns the token's tenant, DefaultTenant when it names none.
+func (t Token) tenant() string {
+	if t.Tenant == "" {
+		return DefaultTenant
+	}
+	return t.Tenant
 }
 
 // authToken is a Token with its value revealed, once, when the gate is
