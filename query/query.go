@@ -202,6 +202,20 @@ func (q *Q) do(ctx context.Context, query ch.Query) error {
 	return err
 }
 
+// rows runs query and calls row for each row of its result, as each block
+// of it arrives. ClickHouse may answer in several blocks, and ch-go decodes
+// each into res's columns over the one before. res becomes query.Result.
+func (q *Q) rows(ctx context.Context, query ch.Query, res proto.Results, row func(i int)) error {
+	query.Result = res
+	query.OnResult = func(_ context.Context, b proto.Block) error {
+		for i := range b.Rows {
+			row(i)
+		}
+		return nil
+	}
+	return q.do(ctx, query)
+}
+
 // LimitError is a query ClickHouse stopped at one of the caller's limits:
 // rows read, execution time or memory. Narrowing the query may help.
 type LimitError struct {

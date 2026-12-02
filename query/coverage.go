@@ -113,24 +113,23 @@ func (q *Q) Coverage(ctx context.Context, r CoverageRequest) (*Coverage, error) 
 	var addr proto.ColIPv6
 	var bits proto.ColUInt8
 	var sum proto.ColUInt64
-	if err := q.do(ctx, ch.Query{
+	out.Blocks = []Block{}
+	err = q.rows(ctx, ch.Query{
 		Body: "SELECT block, bits, sum(b) AS sum FROM (" +
 			"SELECT " + block("src_addr") + ", bytes AS b FROM " + q.db + ".raw WHERE " + raw + " AND src_site = '' AND src_addr != toIPv6('::') " +
 			"UNION ALL " +
 			"SELECT " + block("dst_addr") + ", bytes AS b FROM " + q.db + ".raw WHERE " + raw + " AND dst_site = '' AND dst_addr != toIPv6('::')" +
 			") GROUP BY block, bits ORDER BY sum DESC, block LIMIT " + fmt.Sprint(n),
-		Result: proto.Results{{Name: "block", Data: &addr}, {Name: "bits", Data: &bits}, {Name: "sum", Data: &sum}},
-	}); err != nil {
-		return nil, fmt.Errorf("query: coverage: %w", err)
-	}
-	out.Blocks = make([]Block, 0, addr.Rows())
-	for i := range addr.Rows() {
+	}, proto.Results{{Name: "block", Data: &addr}, {Name: "bits", Data: &bits}, {Name: "sum", Data: &sum}}, func(i int) {
 		a := netip.AddrFrom16(addr.Row(i))
 		b := int(bits.Row(i))
 		if a.Is4In6() {
 			a, b = a.Unmap(), b-96
 		}
 		out.Blocks = append(out.Blocks, Block{Prefix: netip.PrefixFrom(a, b), Bytes: sum.Row(i)})
+	})
+	if err != nil {
+		return nil, fmt.Errorf("query: coverage: %w", err)
 	}
 	return out, nil
 }

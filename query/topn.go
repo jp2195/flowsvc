@@ -133,11 +133,8 @@ func (q *Q) ranked(ctx context.Context, pl plan, limit int) (rankedResult, error
 	}
 	results = append(results, proto.ResultColumn{Name: "v", Data: &v},
 		proto.ResultColumn{Name: "total", Data: &total}, proto.ResultColumn{Name: "distinct_keys", Data: &distinct})
-	if err := q.do(ctx, ch.Query{Body: body, Parameters: p.list, Result: results}); err != nil {
-		return rankedResult{}, err
-	}
 	var out rankedResult
-	for row := 0; row < v.Rows(); row++ {
+	err := q.rows(ctx, ch.Query{Body: body, Parameters: p.list}, results, func(row int) {
 		key := make([]any, len(pl.dims))
 		for i := range pl.dims {
 			key[i] = cols.value(i, row)
@@ -145,6 +142,9 @@ func (q *Q) ranked(ctx context.Context, pl plan, limit int) (rankedResult, error
 		out.keys = append(out.keys, key)
 		out.values = append(out.values, v.Row(row))
 		out.total, out.distinct = total.Row(row), distinct.Row(row)
+	})
+	if err != nil {
+		return rankedResult{}, err
 	}
 	return out, nil
 }
