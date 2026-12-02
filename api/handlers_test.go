@@ -101,7 +101,7 @@ func TestInternalErrorsGoToTheLog(t *testing.T) {
 	var log bytes.Buffer
 	s, err := NewServer(Options{
 		Tokens:  []Token{{Name: "ops", Token: apiToken(testToken)}},
-		Tenants: map[string]Querier{DefaultTenant: fakeQuerier{}}, Logger: slog.New(slog.NewTextHandler(&log, nil)),
+		Tenants: map[string]Tenant{DefaultTenant: {Query: fakeQuerier{}}}, Logger: slog.New(slog.NewTextHandler(&log, nil)),
 	})
 	if err != nil {
 		t.Fatal(err)

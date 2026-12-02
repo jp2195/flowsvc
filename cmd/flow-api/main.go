@@ -88,7 +88,7 @@ func run(ctx context.Context, cfg Config, onListen func(apiAddr, metricsAddr str
 	}
 	// A pool per tenant, each checked before anything listens: a wrong
 	// password or missing grant fails here, not on a tenant's first query.
-	tenants := map[string]api.Querier{}
+	tenants := map[string]api.Tenant{}
 	var pings []health.Check
 	for _, tc := range conns {
 		pool, err := chpool.New(ctx, chpool.Options{ClientOptions: tc.opts, MaxConns: int32(tc.maxConns)})
@@ -99,11 +99,12 @@ func run(ctx context.Context, cfg Config, onListen func(apiAddr, metricsAddr str
 		if err := checkSchema(ctx, pool, tc.db); err != nil {
 			return fmt.Errorf("tenant %s: %w", tc.name, err)
 		}
-		tenants[tc.name] = query.New(pool, tc.db)
+		tenants[tc.name] = api.Tenant{Query: query.New(pool, tc.db), RequestsPerSecond: tc.rps, Burst: tc.burst}
 		pings = append(pings, func(ctx context.Context) error { return redact.Err(pool.Ping(ctx)) })
 	}
 	srv, err := api.NewServer(api.Options{
-		Tokens: cfg.Tokens, Version: buildinfo.Version, Tenants: tenants, Logger: slog.Default(),
+		Tokens: cfg.Tokens, Version: buildinfo.Version, Tenants: tenants, CacheTTL: cfg.cacheTTL(),
+		Logger: slog.Default(),
 	})
 	if err != nil {
 		return err

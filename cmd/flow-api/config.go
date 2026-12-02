@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
+	"time"
 
 	"github.com/ClickHouse/ch-go"
 	"gopkg.in/yaml.v3"
@@ -37,6 +39,16 @@ type Config struct {
 	LogLevel  string `yaml:"log_level"`
 	LogFormat string `yaml:"log_format"`
 
+	// RequestsPerSecond and Burst limit the default tenant's query
+	// requests: unset is 10 a second with a burst of 20, and 0 a second is
+	// no limit. Each tenant sets its own.
+	RequestsPerSecond *float64 `yaml:"requests_per_second"`
+	Burst             int      `yaml:"burst"`
+
+	// QueryCacheTTL is how long a query answer is reused for the same
+	// tenant and request: unset is 30s, and 0 caches nothing.
+	QueryCacheTTL *time.Duration `yaml:"query_cache_ttl"`
+
 	// Tenants are the tenants besides "default", which is the connection
 	// above. See docs/tenants.md.
 	Tenants []TenantConfig `yaml:"tenants"`
@@ -52,14 +64,19 @@ type TenantConfig struct {
 	ClickHouseDSN          secret.ClickHouseDSN `yaml:"clickhouse_dsn"`
 	ClickHousePasswordFile string               `yaml:"clickhouse_password_file"`
 	ClickHouseMaxConns     int                  `yaml:"clickhouse_max_conns"`
+	RequestsPerSecond      *float64             `yaml:"requests_per_second"`
+	Burst                  int                  `yaml:"burst"`
 }
 
-// tenantConn is a tenant's connection settings, ready to dial.
+// tenantConn is a tenant's connection settings, ready to dial, and its
+// request limit.
 type tenantConn struct {
 	name     string
 	opts     ch.Options
 	db       string
 	maxConns int
+	rps      float64
+	burst    int
 }
 
 // tenants returns every tenant's connection, the default first.
@@ -68,13 +85,17 @@ func (c Config) tenants() ([]tenantConn, error) {
 	if err != nil {
 		return nil, err
 	}
-	out := []tenantConn{{api.DefaultTenant, o, db, c.ClickHouseMaxConns}}
+	rps, burst := c.RequestsPerSecond, c.Burst
+	defaultLimit(&rps, &burst)
+	out := []tenantConn{{api.DefaultTenant, o, db, c.ClickHouseMaxConns, *rps, burst}}
 	for _, t := range c.Tenants {
 		o, db, err := chdsn.Options("tenants["+t.Name+"].clickhouse_dsn", t.ClickHouseDSN, t.ClickHousePasswordFile)
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, tenantConn{t.Name, o, db, t.ClickHouseMaxConns})
+		rps, burst := t.RequestsPerSecond, t.Burst
+		defaultLimit(&rps, &burst)
+		out = append(out, tenantConn{t.Name, o, db, t.ClickHouseMaxConns, *rps, burst})
 	}
 	return out, nil
 }
@@ -106,6 +127,7 @@ func LoadConfig(path string) (Config, error) {
 	if cfg.ClickHouseMaxConns == 0 {
 		cfg.ClickHouseMaxConns = 8
 	}
+	defaultLimit(&cfg.RequestsPerSecond, &cfg.Burst)
 	if cfg.LogLevel == "" {
 		cfg.LogLevel = logging.LevelInfo
 	}
@@ -118,6 +140,12 @@ func LoadConfig(path string) (Config, error) {
 	}
 	if cfg.ClickHouseMaxConns < 1 || cfg.ClickHouseMaxConns > 256 {
 		errs = append(errs, errors.New("clickhouse_max_conns: 1 to 256"))
+	}
+	if err := checkLimit(*cfg.RequestsPerSecond, cfg.Burst); err != nil {
+		errs = append(errs, err)
+	}
+	if cfg.cacheTTL() < 0 {
+		errs = append(errs, errors.New("query_cache_ttl: must not be negative"))
 	}
 	names := map[string]bool{api.DefaultTenant: true}
 	for i := range cfg.Tenants {
@@ -137,6 +165,10 @@ func LoadConfig(path string) (Config, error) {
 		if t.ClickHouseMaxConns == 0 {
 			t.ClickHouseMaxConns = 8
 		}
+		defaultLimit(&t.RequestsPerSecond, &t.Burst)
+		if err := checkLimit(*t.RequestsPerSecond, t.Burst); err != nil {
+			errs = append(errs, fmt.Errorf("tenants[%d] (%q): %w", i, t.Name, err))
+		}
 		if t.ClickHouseMaxConns < 1 || t.ClickHouseMaxConns > 256 {
 			errs = append(errs, fmt.Errorf("tenants[%d] (%q): clickhouse_max_conns: 1 to 256", i, t.Name))
 		}
@@ -150,6 +182,35 @@ func LoadConfig(path string) (Config, error) {
 		errs = append(errs, errors.New("tokens: none configured; flow-api serves only authenticated callers"))
 	}
 	return cfg, errors.Join(errs...)
+}
+
+// cacheTTL is the query cache's TTL, 30s when unset.
+func (c Config) cacheTTL() time.Duration {
+	if c.QueryCacheTTL == nil {
+		return 30 * time.Second
+	}
+	return *c.QueryCacheTTL
+}
+
+// defaultLimit fills in an unset request limit: 10 a second, burst 20.
+func defaultLimit(rps **float64, burst *int) {
+	if *rps == nil {
+		v := 10.0
+		*rps = &v
+	}
+	if *burst == 0 && **rps > 0 {
+		*burst = int(math.Max(1, math.Ceil(2***rps)))
+	}
+}
+
+func checkLimit(rps float64, burst int) error {
+	if rps < 0 || math.IsNaN(rps) || math.IsInf(rps, 0) {
+		return errors.New("requests_per_second: must be 0 (no limit) or more")
+	}
+	if rps > 0 && burst < 1 {
+		return errors.New("burst: must be at least 1")
+	}
+	return nil
 }
 
 // clickHouse turns the DSN into ch-go options and the database name.

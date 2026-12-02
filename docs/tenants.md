@@ -10,10 +10,22 @@ by `flow-api`:
 - a **quota** caps a tenant over time: how many queries, and how many rows,
   in an interval.
 
+`flow-api` adds two of its own, per tenant:
+
+- a **request limit**: query requests a second, with a burst, across all
+  the tenant's tokens (10 a second, burst 20, unless set);
+- a **response cache**: the same query from the same tenant within 30
+  seconds is answered without asking ClickHouse, so a dashboard open on
+  several screens costs one query per refresh. Raw flow pages are never
+  cached, and every request, cached or not, counts against the request
+  limit.
+
 When ClickHouse stops a query at a profile limit, `flow-api` answers 422
-`limit_exceeded` and names the limit; when a quota is used up, or the tenant
-has too many queries running, it answers 429 `rate_limited`. Neither answer
-carries ClickHouse's own message.
+`limit_exceeded` and names the limit. When the request limit refuses a
+request it answers 429 `rate_limited` with `Retry-After`; when a quota is
+used up, or the tenant has too many queries running, it answers 429 without
+one, since when a quota's interval ends is ClickHouse's to know. None of
+these answers carries ClickHouse's own message.
 
 ## Creating a tenant
 
@@ -52,6 +64,8 @@ tenants:
     clickhouse_dsn: clickhouse://flowsvc_noc@clickhouse:9000/flows
     clickhouse_password_file: /run/secrets/flowsvc-noc
     clickhouse_max_conns: 4
+    requests_per_second: 2
+    burst: 10
 tokens:
   - name: ops
     token: ...
@@ -59,6 +73,11 @@ tokens:
     token: ...
     tenant: noc
 ```
+
+The default tenant's request limit is the top-level `requests_per_second`
+and `burst`; `requests_per_second: 0` turns a tenant's limit off, and a
+burst left unset is twice the rate. `query_cache_ttl` (default `30s`, `0`
+for none) applies to every tenant.
 
 Each tenant gets its own connection pool (`clickhouse_max_conns`, default
 8), and `flow-api` checks every tenant's connection and schema version when

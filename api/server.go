@@ -14,8 +14,10 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
+	"golang.org/x/time/rate"
 )
 
 // openapiYAML is the contract, compiled in and served at /v1/openapi.yaml,
@@ -32,8 +34,11 @@ type Options struct {
 	// Version is the build version /v1/module reports.
 	Version string
 	// Tenants answer the query endpoints, each under its own ClickHouse
-	// user. Every token's tenant must be here.
-	Tenants map[string]Querier
+	// user and request limit. Every token's tenant must be here.
+	Tenants map[string]Tenant
+	// CacheTTL is how long a query answer is reused for the same tenant
+	// and request; 0 caches nothing.
+	CacheTTL time.Duration
 	// Logger records failures; nil means slog.Default().
 	Logger *slog.Logger
 }
@@ -43,6 +48,8 @@ type Server struct {
 	opts     Options
 	logger   *slog.Logger
 	tenantOf map[string]string // token name to tenant
+	limiters map[string]*rate.Limiter
+	cache    *responseCache
 	handler  http.Handler
 	metrics  *httpMetrics
 }
@@ -62,6 +69,9 @@ type route struct {
 	queries bool
 	handler http.HandlerFunc
 }
+
+// maxCacheEntries bounds the response cache.
+const maxCacheEntries = 4096
 
 // routes is the routing table, in contract order.
 func (s *Server) routes() []route {
@@ -83,12 +93,22 @@ func NewServer(opts Options) (*Server, error) {
 	if err != nil {
 		return nil, fmt.Errorf("api: %w", err)
 	}
-	s := &Server{opts: opts, logger: opts.Logger, tenantOf: map[string]string{}}
+	s := &Server{opts: opts, logger: opts.Logger, tenantOf: map[string]string{}, limiters: map[string]*rate.Limiter{}}
 	for _, t := range opts.Tokens {
-		if opts.Tenants[t.tenant()] == nil {
+		if opts.Tenants[t.tenant()].Query == nil {
 			return nil, fmt.Errorf("api: token %q: no tenant %q", t.Name, t.tenant())
 		}
 		s.tenantOf[t.Name] = t.tenant()
+	}
+	for name, t := range opts.Tenants {
+		lim, err := t.newLimiter()
+		if err != nil {
+			return nil, fmt.Errorf("api: tenant %q: %w", name, err)
+		}
+		s.limiters[name] = lim
+	}
+	if opts.CacheTTL > 0 {
+		s.cache = newResponseCache(opts.CacheTTL, maxCacheEntries)
 	}
 	if s.logger == nil {
 		s.logger = slog.Default()
@@ -96,7 +116,11 @@ func NewServer(opts Options) (*Server, error) {
 	mux := http.NewServeMux()
 	public := map[string]bool{}
 	for _, rt := range s.routes() {
-		mux.Handle(rt.pattern, rt.handler)
+		h := rt.handler
+		if rt.queries {
+			h = s.limit(h)
+		}
+		mux.Handle(rt.pattern, h)
 		if rt.public {
 			public[rt.pattern] = true
 		}
@@ -109,7 +133,7 @@ func NewServer(opts Options) (*Server, error) {
 // tenant returns the tenant and Querier of an authenticated request.
 func (s *Server) tenant(r *http.Request) (string, Querier) {
 	name := s.tenantOf[Caller(r.Context())]
-	return name, s.opts.Tenants[name]
+	return name, s.opts.Tenants[name].Query
 }
 
 // Handler returns the routed, authenticated handler to serve.
