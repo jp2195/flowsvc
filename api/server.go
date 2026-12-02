@@ -89,8 +89,11 @@ const maxCacheEntries = 4096
 func (s *Server) routes() []route {
 	return []route{
 		{pattern: "POST /v1/query/timeseries", queries: true, handler: s.handleTimeseries},
+		{pattern: "GET /v1/query/timeseries", queries: true, handler: s.handleTimeseries},
 		{pattern: "POST /v1/query/topn", queries: true, handler: s.handleTopN},
+		{pattern: "GET /v1/query/topn", queries: true, handler: s.handleTopN},
 		{pattern: "POST /v1/query/sankey", queries: true, handler: s.handleSankey},
+		{pattern: "GET /v1/query/sankey", queries: true, handler: s.handleSankey},
 		{pattern: "GET /v1/flows", queries: true, handler: s.handleFlows},
 		{pattern: "GET /v1/dimensions", handler: s.handleDimensions},
 		{pattern: "GET /v1/reference/prefixes", limited: true, handler: s.handlePrefixes},

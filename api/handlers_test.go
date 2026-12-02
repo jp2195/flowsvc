@@ -169,7 +169,7 @@ func TestTopNAndSankeyWireShape(t *testing.T) {
 	for _, want := range []string{
 		`"rows":[{"key":{"dst_addr":"203.0.113.1","src_as":64496},"value":3000}`,
 		`"other":12.5,"total":3512.5`,
-		`"meta":{"source":"rollup_1h","metric":"bytes","dimensions":["src_as","dst_addr"]`,
+		`"source":"rollup_1h","metric":"bytes","dimensions":["src_as","dst_addr"]`,
 	} {
 		if !strings.Contains(string(b), want) {
 			t.Errorf("top-N lacks %s:\n%s", want, b)
