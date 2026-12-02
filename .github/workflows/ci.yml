@@ -1,6 +1,7 @@
 # CI: Go version source, build, vet, gofmt, tests with the race detector,
 # generated-code freshness, the flow.v1 backward-compatibility gate (buf
-# breaking), and the container image builds.
+# breaking), and the container image builds; and in the ui job, the UI's
+# typecheck, build, tests and generated API client.
 #
 # buf and protoc-gen-go are pinned to the versions the Makefile documents,
 # so CI's codegen and breaking-check output cannot drift from a local
@@ -185,3 +186,53 @@ jobs:
           docker build -f Dockerfile.collector -t flow-collector:ci .
           docker build -f Dockerfile.writer -t flow-writer:ci .
           docker build -f Dockerfile.api -t flow-api:ci .
+
+  # The UI: ui/ is an npm workspace of the shared kit, the flows module and
+  # the standalone shell flow-api embeds. The ci job builds Go with no Node,
+  # so it embeds an empty webui/dist on purpose; this job is the one that
+  # reads what the shell's build produces.
+  ui:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: ui
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - run: npm ci
+      # vue-tsc over every package, then the shell's production build.
+      - run: npm run build
+      # A build that emitted assets and no index.html would pass every other
+      # step and ship a flow-api whose every page says "run make ui".
+      - name: the build produced an app for flow-api to embed
+        run: test -f ../webui/dist/index.html
+      - run: npm test
+      # emptyOutDir wipes webui/dist, .gitkeep included; shell/public/.gitkeep
+      # is what Vite copies back. webui/dist/.gitkeep is load-bearing (see
+      # webui/webui.go): without it `go build` fails on a fresh checkout.
+      - name: webui/dist/.gitkeep survived the build
+        run: |
+          if ! git diff --exit-code -- ../webui/dist; then
+            echo "the build changed webui/dist/.gitkeep -- see ui/shell/public/.gitkeep and ui/shell/vite.config.ts"
+            exit 1
+          fi
+      # The committed client is the contract's client, as buf's check holds
+      # the protobuf code to its .proto files. git status rather than git
+      # diff, so a newly generated file nobody committed fails too.
+      - name: generated client is up to date
+        run: |
+          npm run generate
+          if [ -n "$(git status --porcelain -- packages/flows-ui/src/api/generated)" ]; then
+            git status --short -- packages/flows-ui/src/api/generated
+            echo "the generated client is stale -- run 'make ui-gen' and commit the result"
+            exit 1
+          fi

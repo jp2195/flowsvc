@@ -5,3 +5,8 @@
 **/nats-tls/*.key
 **/nats-tls/*.crt
 .tls/
+# The UI build lands in webui/dist for go:embed; only its .gitkeep is
+# committed (see webui/webui.go).
+/webui/dist/*
+!/webui/dist/.gitkeep
+node_modules/

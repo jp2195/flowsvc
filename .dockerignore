@@ -6,3 +6,7 @@ bin
 .claude/
 **/nats-tls
 .tls/
+# The UI stage installs its own; a host's would be the wrong platform's.
+**/node_modules
+# Built inside the image by the ui stage.
+webui/dist

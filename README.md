@@ -37,7 +37,7 @@ to a Parquet or CSV file in object storage in the background, followed at
 |---|---|
 | `flow-collector` | UDP ingest: decode, map to `flow.v1`, batch, publish to JetStream |
 | `flow-writer` | JetStream to ClickHouse, columnar inserts, ack after commit |
-| `flow-api` | versioned query API (OpenAPI 3.1) |
+| `flow-api` | versioned query API (OpenAPI 3.1), and the flow UI embedded at `/` |
 | `flowctl` | stream provisioning, synthetic traffic, pcap replay, debugging |
 
 ## Dev stack
@@ -62,7 +62,9 @@ Linux host for those. Every host port moves with an environment variable
 when another stack holds it: `FLOWSVC_NATS_PORT`, `FLOWSVC_CH_NATIVE_PORT`,
 `FLOWSVC_GRAFANA_PORT` and the rest at the top of each service.
 
-`flow-api` is at http://127.0.0.1:9482, with the stack's token:
+`flow-api` is at http://127.0.0.1:9482, the UI at its root (sign in with the
+token below; see [ui/README.md](ui/README.md)), and the API with the stack's
+token:
 
 ```
 curl -H 'Authorization: Bearer flowsvc-dev-token' http://127.0.0.1:9482/v1/query/timeseries -d '{
@@ -215,6 +217,9 @@ make generate   # regenerate Go code from proto/ (pinned buf and protoc-gen-go)
 make fuzz       # every Fuzz target, FUZZTIME each (default 30s)
 make build      # every command into bin/
 make images     # the three container images
+make ui         # build the UI into webui/dist, then `make build` embeds it
+make ui-test    # the UI's tests
+make ui-gen     # regenerate the UI's API client from api/openapi.yaml
 ```
 
 Go's version comes only from `go.mod`'s `toolchain` line. CI and the

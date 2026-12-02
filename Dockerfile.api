@@ -1,6 +1,20 @@
-# Dockerfile.api builds flow-api's container image. The build stage runs on
-# the build machine's own platform and cross-compiles for the target, so a
-# multi-platform build never runs the Go compiler under emulation.
+# Dockerfile.api builds flow-api's container image. The UI is built first and
+# copied into webui/dist so the Go build embeds it; the Go stage cannot run
+# npm and must not have to. The UI and Go stages run on the build machine's
+# own platform and cross-compile, so a multi-platform build never runs npm or
+# the Go compiler under emulation.
+FROM --platform=$BUILDPLATFORM node:24@sha256:64af3819f9275802414d7cdc38c27e9d82bd564dec4d4da87d008255d36c63b4 AS ui
+WORKDIR /src/ui
+# The workspace's manifests first, so npm ci is cached until one changes.
+COPY ui/package.json ui/package-lock.json ./
+COPY ui/packages/ui-kit/package.json packages/ui-kit/
+COPY ui/packages/flows-ui/package.json packages/flows-ui/
+COPY ui/shell/package.json shell/
+RUN npm ci
+COPY ui/ ./
+# Writes /src/webui/dist (ui/shell/vite.config.ts's outDir).
+RUN npm run build
+
 FROM --platform=$BUILDPLATFORM golang:1.27@sha256:5f1b98fa02fe396ebce2a0227a0e08309e11792915b9dd2e1f71053d7e7e6666 AS build
 ARG TARGETOS TARGETARCH
 WORKDIR /src
@@ -12,6 +26,7 @@ ENV GOTOOLCHAIN=
 RUN tc=$(awk '$1 == "toolchain" { print $2 }' go.mod) && test -n "$tc" && \
     go env -w GOTOOLCHAIN="$tc" && go mod download && go version
 COPY . .
+COPY --from=ui /src/webui/dist ./webui/dist
 ARG VERSION=dev
 ARG REVISION=unknown
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w -X github.com/jp2195/netkit/buildinfo.Version=${VERSION} -X github.com/jp2195/netkit/buildinfo.Revision=${REVISION}" -o /out/flow-api ./cmd/flow-api

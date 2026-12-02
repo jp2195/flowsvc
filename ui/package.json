@@ -1,0 +1,35 @@
+{
+  "name": "flowsvc-ui",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/ui-kit",
+    "packages/flows-ui",
+    "shell"
+  ],
+  "scripts": {
+    "dev": "npm run dev -w @jp2195/flows-shell",
+    "typecheck": "vue-tsc --noEmit -p tsconfig.json",
+    "build": "npm run typecheck && npm run build -w @jp2195/flows-shell",
+    "test": "vitest run",
+    "generate": "npm run generate -w @jp2195/flows-ui"
+  },
+  "devDependencies": {
+    "@hey-api/openapi-ts": "^0.99.0",
+    "@types/node": "24.19.2",
+    "@vitejs/plugin-vue": "^6.0.9",
+    "@vue/test-utils": "^2.5.1",
+    "jsdom": "^30.1.0",
+    "typescript": "^6.0.3",
+    "vite": "^8.3.0",
+    "vitest": "^5.0.1",
+    "vue-tsc": "^3.3.11"
+  },
+  "overrides": {
+    "js-yaml": "^5.0.0",
+    "js-beautify": {
+      "editorconfig": "^4.0.1",
+      "glob": "^14.0.6"
+    }
+  }
+}

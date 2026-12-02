@@ -1,4 +1,4 @@
-.PHONY: help check generate test build fuzz images go-versions loadtest
+.PHONY: help check generate test build fuzz images go-versions loadtest ui ui-gen ui-test ui-dev
 
 # Default target: an index derived from the recipes, so it cannot fall behind
 # the targets it describes.
@@ -64,3 +64,21 @@ images: ## Build the three container images, tagged with the git short SHA
 
 go-versions: ## Fail if anything but go.mod's toolchain line sets the Go version (workflows, Dockerfiles)
 	@./scripts/check-go-versions.sh
+
+# The UI is built into webui/dist, which webui/webui.go embeds; build flow-api
+# after it. Without it flow-api still builds and serves the API, and answers
+# its pages with "the web UI is not built", which is the intended behavior for
+# a Go-only checkout.
+ui: ## Build the UI into webui/dist (embedded by webui/webui.go)
+	cd ui && npm ci && npm run build
+
+# CI regenerates and fails on any difference, so the committed client cannot
+# drift from the contract.
+ui-gen: ## Regenerate the flows module's typed client from api/openapi.yaml
+	cd ui && npm ci && npm run generate
+
+ui-test: ## Run the UI test suite
+	cd ui && npm ci && npm test
+
+ui-dev: ## Serve the UI with hot reload, proxying /v1 to the dev stack's flow-api on 9482
+	cd ui && npm ci && npm run dev
