@@ -27,6 +27,7 @@ type Querier interface {
 	TopN(ctx context.Context, r query.TopNRequest) (*query.TopN, error)
 	Sankey(ctx context.Context, r query.SankeyRequest) (*query.Sankey, error)
 	Flows(ctx context.Context, r query.FlowsRequest) (*query.Flows, error)
+	Coverage(ctx context.Context, r query.CoverageRequest) (*query.Coverage, error)
 }
 
 // Request limits.

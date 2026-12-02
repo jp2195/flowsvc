@@ -262,6 +262,12 @@ func TestRun(t *testing.T) {
 	if _, body := get(t, base+"/v1/reference/prefixes?q=198.51.100.1", "ops-token"); strings.Contains(body, "198.51.100.0/24") {
 		t.Errorf("after the delete: %s", body)
 	}
+	// Coverage reads rollups, raw and two dictionaries as the tenant's
+	// flow_read user: an empty database answers zeros.
+	if code, body := get(t, base+"/v1/reference/coverage?hours=1", "ops-token"); code != 200 ||
+		!strings.Contains(body, `"bytes":0,"src_site_known":null`) || !strings.Contains(body, `"blocks":[]`) {
+		t.Errorf("/v1/reference/coverage = %d %s", code, body)
+	}
 	if code, body := get(t, base+"/v1/dimensions", "ops-token"); code != 200 || !strings.Contains(body, `"name":"src_as"`) {
 		t.Errorf("/v1/dimensions = %d %s", code, body)
 	}

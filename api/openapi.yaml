@@ -650,6 +650,40 @@ paths:
         "429": { $ref: "#/components/responses/RateLimited" }
         "500": { $ref: "#/components/responses/Internal" }
 
+  /v1/reference/coverage:
+    get:
+      operationId: getReferenceCoverage
+      tags: [reference]
+      summary: How much traffic reference data describes.
+      description: >
+        Over the last hours (from the hourly rollup, the current hour
+        included): the bytes whose source and destination had a site, and
+        how many exporters and interfaces seen in traffic have a name. Over
+        the last hour (from raw flows): the busiest /24s and /48s whose
+        addresses had no site, as source or destination; adding a prefix
+        for one gives later flows a site. Runs as the caller's tenant, under
+        its limits, like a query.
+      parameters:
+        - name: hours
+          in: query
+          description: The window for the fractions and counts. Absent means 24.
+          schema: { type: integer, minimum: 1, maximum: 720 }
+        - name: unmatched
+          in: query
+          description: How many unmatched blocks. Absent means 10.
+          schema: { type: integer, minimum: 1, maximum: 100 }
+      responses:
+        "200":
+          description: The coverage.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CoverageResponse" }
+        "400": { $ref: "#/components/responses/InvalidParam" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "422": { $ref: "#/components/responses/LimitExceeded" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "500": { $ref: "#/components/responses/Internal" }
+
   /v1/module:
     get:
       operationId: getModule
@@ -917,6 +951,58 @@ components:
               description: >
                 Set when the import counts but the source's older rows were not
                 cleared yet; the next import clears them.
+
+    CoverageResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: object
+          required: [time_range, bytes, src_site_known, dst_site_known, exporters, interfaces, unmatched]
+          properties:
+            time_range:
+              type: object
+              required: [from, to]
+              properties:
+                from: { type: string, format: date-time }
+                to: { type: string, format: date-time }
+            bytes:
+              type: number
+              description: All bytes in the window. Exact up to 2^53.
+            src_site_known:
+              type: [number, "null"]
+              description: The fraction of bytes whose source had a site, 0 to 1. Null with no traffic.
+            dst_site_known:
+              type: [number, "null"]
+              description: The fraction of bytes whose destination had a site. Null with no traffic.
+            exporters: { $ref: "#/components/schemas/NamedCount" }
+            interfaces: { $ref: "#/components/schemas/NamedCount" }
+            unmatched:
+              type: object
+              required: [time_range, blocks]
+              properties:
+                time_range:
+                  type: object
+                  required: [from, to]
+                  properties:
+                    from: { type: string, format: date-time }
+                    to: { type: string, format: date-time }
+                blocks:
+                  type: array
+                  description: Largest first. Empty when every address had a site.
+                  items:
+                    type: object
+                    required: [prefix, bytes]
+                    properties:
+                      prefix: { type: string, description: "A /24 for IPv4, a /48 for IPv6." }
+                      bytes: { type: number }
+
+    NamedCount:
+      type: object
+      required: [seen, named]
+      properties:
+        seen: { type: integer, description: "Seen in traffic in the window." }
+        named: { type: integer, description: "Of those, how many reference data names." }
 
     RefImport:
       type: object

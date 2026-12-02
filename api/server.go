@@ -106,6 +106,7 @@ func (s *Server) routes() []route {
 		{pattern: "POST /v1/reference/interfaces/delete", edits: true, handler: s.handleDeleteInterfaces},
 		{pattern: "POST /v1/reference/interfaces/import", edits: true, handler: s.handleImportInterfaces},
 		{pattern: "GET /v1/reference/imports", limited: true, handler: s.handleImports},
+		{pattern: "GET /v1/reference/coverage", queries: true, handler: s.handleCoverage},
 		{pattern: "GET /v1/module", handler: s.handleModule},
 		{pattern: "GET /v1/openapi.yaml", public: true, handler: s.serveOpenAPI},
 	}

@@ -8,6 +8,8 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+
+	"github.com/jp2195/flowsvc/query"
 )
 
 func refList(t *testing.T, s *Server, path string) (int, []map[string]any, ListMeta) {
@@ -118,5 +120,34 @@ func TestNewServerRequiresReference(t *testing.T) {
 	if _, err := NewServer(Options{Tokens: []Token{{Name: "a", Token: apiToken("t")}},
 		Tenants: map[string]Tenant{DefaultTenant: {Query: fakeQuerier{}}}}); err == nil {
 		t.Error("accepted no Reference")
+	}
+}
+
+func TestCoverageWire(t *testing.T) {
+	s := newTestServer(t)
+	req := httptest.NewRequest("GET", "/v1/reference/coverage?hours=24&unmatched=5", nil)
+	req.Header.Set("Authorization", "Bearer "+testToken)
+	rec := httptest.NewRecorder()
+	s.Handler().ServeHTTP(rec, req)
+	for _, want := range []string{
+		`"bytes":1700,"src_site_known":0.8235294117647058,"dst_site_known":0.17647058823529413`,
+		`"exporters":{"seen":2,"named":1},"interfaces":{"seen":3,"named":1}`,
+		`"blocks":[{"prefix":"203.0.113.0/24","bytes":1400},{"prefix":"2001:db8:77::/48","bytes":300}]`,
+	} {
+		if !strings.Contains(rec.Body.String(), want) {
+			t.Errorf("coverage lacks %s:\n%s", want, rec.Body)
+		}
+	}
+	empty := newCoverageResponse(&query.Coverage{Blocks: []query.Block{}})
+	if empty.Data.SrcSiteKnown != nil || empty.Data.DstSiteKnown != nil || empty.Data.Unmatched.Blocks == nil {
+		t.Errorf("no traffic: %+v", empty.Data)
+	}
+	for _, q := range []string{"?hours=0", "?hours=721", "?unmatched=101", "?site=x"} {
+		if code, _, _ := refList(t, s, "/v1/reference/coverage"+q); code != 400 {
+			t.Errorf("%s: %d, want 400", q, code)
+		}
+	}
+	if code, _, _ := refList(t, s, "/v1/reference/coverage?hours=13"); code != 500 {
+		t.Errorf("a database failure: %d", code)
 	}
 }

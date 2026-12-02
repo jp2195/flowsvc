@@ -19,7 +19,8 @@ and quota: see [docs/tenants.md](docs/tenants.md). `/v1/reference/*` lists
 reference data and its import history, and lets a token with `role:
 editor` add, change, remove and import it, each change recorded under the
 token's name; it uses a connection of its own as a `flow_ref` user
-(`reference_clickhouse_dsn`).
+(`reference_clickhouse_dsn`). `/v1/reference/coverage` says how much traffic
+that reference data describes, and which busy address blocks it misses.
 
 | Command | Role |
 |---|---|
