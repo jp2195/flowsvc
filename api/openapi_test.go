@@ -26,13 +26,14 @@ import (
 	"github.com/getkin/kin-openapi/openapi3"
 
 	"github.com/jp2195/flowsvc/query"
+	"github.com/jp2195/flowsvc/refdata"
 )
 
 const testToken = "test-token-0123456789"
 
 func newTestServer(t *testing.T) *Server {
 	t.Helper()
-	s, err := NewServer(Options{
+	s, err := NewServer(Options{Reference: fakeRef{},
 		Tokens:  []Token{{Name: "test", Token: apiToken(testToken)}},
 		Version: "v0.0.0-test",
 		Tenants: map[string]Tenant{DefaultTenant: {Query: fakeQuerier{}}},
@@ -195,6 +196,10 @@ func goldens() map[string][]any {
 	full, total := goldenTimeseries(), goldenTotal()
 	topn, sankey := goldenTopN(), goldenSankey()
 	flows := goldenFlows()
+	prefixRows, _ := fakeRef{}.List(context.Background(), refdata.KindPrefixes)
+	deviceRows, _ := fakeRef{}.List(context.Background(), refdata.KindDevices)
+	ifRows, _ := fakeRef{}.List(context.Background(), refdata.KindInterfaces)
+	prov := RefProvenance{Source: "manual", ChangedBy: "ops-token", ChangedAt: "2026-11-30T12:00:00.000Z", Effective: true}
 	emptyTopN := query.TopN{Source: query.SourceRaw, Metric: query.MetricBPS, Dimensions: []string{"dst_port"}, Rows: []query.Row{}}
 	emptySankey := query.Sankey{Source: query.SourceRollup1m, Metric: query.MetricBytes, Dimensions: []string{"src_as", "dst_as"},
 		Nodes: []query.Node{}, Links: []query.Link{}}
@@ -236,6 +241,12 @@ func goldens() map[string][]any {
 		"RangeMeta":      {newTopNResponse(&topn).Meta},
 		"FlowsResponse":  {newFlowsResponse(&flows), newFlowsResponse(&query.Flows{Flows: []query.Flow{}})},
 		"Flow":           {newFlowsResponse(&flows).Data[0], newFlowsResponse(&flows).Data[1]},
+		"ListMeta":       {ListMeta{Total: 1212, Limit: 100, Offset: 0}},
+		"RefProvenance":  {prov},
+		"RefPrefix":      {newWireRef(refdata.KindPrefixes, prefixRows[0], true), newWireRef(refdata.KindPrefixes, prefixRows[1], false)},
+		"RefDevice":      {newWireRef(refdata.KindDevices, deviceRows[0], true)},
+		"RefInterface":   {newWireRef(refdata.KindInterfaces, ifRows[0], true)},
+		"RefImport":      {WireImport{Kind: "prefixes", Source: "netbox", Generation: "1796170000123456789", Rows: 1194, FinishedAt: "2026-11-30T12:00:00.000Z", ChangedBy: "", Current: false}},
 		"Module": {
 			Module{ID: ModuleID, Title: "Flows", Version: "v1.2.3", APIBase: "/v1", UIEntry: &ui, Capabilities: []string{"example"}},
 			Module{ID: ModuleID, Title: "Flows", Version: "dev", APIBase: "/v1", UIEntry: nil, Capabilities: []string{}},
@@ -538,18 +549,26 @@ func TestRequestBoundsMatchTheContract(t *testing.T) {
 	}
 }
 
-// TestFlowsParametersMatchTheContract: GET /v1/flows takes exactly the
-// query parameters the contract documents.
-func TestFlowsParametersMatchTheContract(t *testing.T) {
-	op := loadContract(t).Paths.Find("/v1/flows").Get
-	var documented []string
-	for _, p := range op.Parameters {
-		if p.Value.In == "query" {
-			documented = append(documented, p.Value.Name)
+// TestParametersMatchTheContract: each GET that reads query parameters
+// takes exactly the ones the contract documents.
+func TestParametersMatchTheContract(t *testing.T) {
+	doc := loadContract(t)
+	for path, takes := range map[string][]string{
+		"/v1/flows":                flowsParams,
+		"/v1/reference/prefixes":   refParams,
+		"/v1/reference/devices":    refParams,
+		"/v1/reference/interfaces": refParams,
+		"/v1/reference/imports":    importsParams,
+	} {
+		var documented []string
+		for _, p := range doc.Paths.Find(path).Get.Parameters {
+			if p.Value.In == "query" {
+				documented = append(documented, p.Value.Name)
+			}
 		}
-	}
-	if !slices.Equal(documented, flowsParams) {
-		t.Errorf("the contract documents %v, the handler takes %v", documented, flowsParams)
+		if !slices.Equal(documented, takes) {
+			t.Errorf("%s: the contract documents %v, the handler takes %v", path, documented, takes)
+		}
 	}
 }
 
@@ -580,7 +599,7 @@ func TestQueryErrorsAreDocumented(t *testing.T) {
 	}
 	checked := 0
 	for kind, ferr := range failures {
-		s, err := NewServer(Options{Tokens: []Token{{Name: "t", Token: apiToken(testToken)}},
+		s, err := NewServer(Options{Reference: fakeRef{}, Tokens: []Token{{Name: "t", Token: apiToken(testToken)}},
 			Tenants: map[string]Tenant{DefaultTenant: {Query: errQuerier{ferr}}}, Logger: slog.New(slog.DiscardHandler)})
 		if err != nil {
 			t.Fatal(err)

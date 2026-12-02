@@ -49,6 +49,7 @@ GRANT dictGet ON flows.rib_dict TO flow_read;
 -- tables and records imports; ALTER DELETE is for the lightweight DELETE an
 -- import uses to drop its source's older snapshots.
 CREATE ROLE IF NOT EXISTS flow_ref;
+GRANT SELECT ON flows.schema_version TO flow_ref;
 GRANT SELECT, INSERT, ALTER DELETE ON flows.ref_prefixes TO flow_ref;
 GRANT SELECT, INSERT, ALTER DELETE ON flows.ref_devices TO flow_ref;
 GRANT SELECT, INSERT, ALTER DELETE ON flows.ref_interfaces TO flow_ref;

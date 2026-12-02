@@ -13,14 +13,20 @@ import (
 // Store reads and writes the reference data in one database. Its user
 // needs the flow_ref role (roles.sql).
 type Store struct {
-	c  *ch.Client
+	c  Conn
 	db string
 	by string
 }
 
+// Conn runs a query: a *ch.Client, or a *chpool.Pool where several
+// goroutines share the Store.
+type Conn interface {
+	Do(ctx context.Context, q ch.Query) error
+}
+
 // NewStore returns a Store on database db through c. Its writes record no
 // author until As names one.
-func NewStore(c *ch.Client, db string) *Store { return &Store{c: c, db: db} }
+func NewStore(c Conn, db string) *Store { return &Store{c: c, db: db} }
 
 // As returns a Store whose writes record by as who made them: in
 // changed_by on each row written, and on each import recorded.
@@ -272,4 +278,50 @@ func (st *Store) List(ctx context.Context, k Kind) ([]Row, error) {
 		return nil, fmt.Errorf("refdata: list %s: %w", k, err)
 	}
 	return rows, nil
+}
+
+// Import is one recorded import.
+type Import struct {
+	Kind       Kind
+	Source     string
+	Generation uint64
+	Rows       uint64
+	FinishedAt time.Time
+	ChangedBy  string
+	// Current is true for the newest import of its kind and source: the
+	// snapshot that counts.
+	Current bool
+}
+
+// Imports returns the recorded imports, newest first, at most limit.
+func (st *Store) Imports(ctx context.Context, limit int) ([]Import, error) {
+	var (
+		ref, source, by = new(proto.ColStr).LowCardinality(), new(proto.ColStr).LowCardinality(), new(proto.ColStr).LowCardinality()
+		gen, rows       proto.ColUInt64
+		at              = new(proto.ColDateTime64).WithPrecision(proto.PrecisionMilli)
+		current         proto.ColUInt8
+		out             []Import
+	)
+	res := proto.Results{{Name: "ref", Data: ref}, {Name: "source", Data: source}, {Name: "generation", Data: &gen},
+		{Name: "rows", Data: &rows}, {Name: "finished_at", Data: at}, {Name: "changed_by", Data: by}, {Name: "current", Data: &current}}
+	q := ch.Query{
+		Body: "SELECT ref, source, generation, rows, finished_at, changed_by, " +
+			"toUInt8(generation = max(generation) OVER (PARTITION BY ref, source)) AS current " +
+			"FROM " + st.db + ".ref_imports ORDER BY finished_at DESC, ref, source LIMIT " + fmt.Sprint(max(limit, 0)),
+		Result: res,
+		OnResult: func(context.Context, proto.Block) error {
+			for i := range gen.Rows() {
+				out = append(out, Import{Kind: Kind(ref.Row(i)), Source: source.Row(i), Generation: gen.Row(i), Rows: rows.Row(i),
+					FinishedAt: at.Row(i).UTC(), ChangedBy: by.Row(i), Current: current.Row(i) == 1})
+			}
+			for _, c := range res {
+				c.Data.Reset()
+			}
+			return nil
+		},
+	}
+	if err := st.c.Do(ctx, q); err != nil {
+		return nil, fmt.Errorf("refdata: list imports: %w", err)
+	}
+	return out, nil
 }

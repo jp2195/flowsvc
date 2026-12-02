@@ -25,6 +25,7 @@ security:
 
 tags:
   - name: query
+  - name: reference
   - name: meta
 
 paths:
@@ -180,6 +181,136 @@ paths:
               schema: { $ref: "#/components/schemas/Catalog" }
         "401": { $ref: "#/components/responses/Unauthorized" }
 
+  /v1/reference/prefixes:
+    get:
+      operationId: getReferencePrefixes
+      tags: [reference]
+      summary: The site and role of each prefix.
+      description: >
+        The prefixes flows are given a source and destination site and role by, longest match first. Every row that counts is listed: your own (source manual)
+        and each importer's latest snapshot. For each key the row flows use
+        comes first and is marked effective; the others are what it
+        overrides. Filtering and paging apply after that.
+      parameters:
+        - $ref: "#/components/parameters/refQ"
+        - $ref: "#/components/parameters/refSource"
+        - $ref: "#/components/parameters/refLimit"
+        - $ref: "#/components/parameters/refOffset"
+      responses:
+        "200":
+          description: One page of rows.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: "#/components/schemas/RefPrefix" }
+                  meta: { $ref: "#/components/schemas/ListMeta" }
+        "400": { $ref: "#/components/responses/InvalidParam" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "500": { $ref: "#/components/responses/Internal" }
+
+  /v1/reference/devices:
+    get:
+      operationId: getReferenceDevices
+      tags: [reference]
+      summary: The name, site and role of each exporter.
+      description: >
+        The exporters flows are given a name and site by. Every row that counts is listed: your own (source manual)
+        and each importer's latest snapshot. For each key the row flows use
+        comes first and is marked effective; the others are what it
+        overrides. Filtering and paging apply after that.
+      parameters:
+        - $ref: "#/components/parameters/refQ"
+        - $ref: "#/components/parameters/refSource"
+        - $ref: "#/components/parameters/refLimit"
+        - $ref: "#/components/parameters/refOffset"
+      responses:
+        "200":
+          description: One page of rows.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: "#/components/schemas/RefDevice" }
+                  meta: { $ref: "#/components/schemas/ListMeta" }
+        "400": { $ref: "#/components/responses/InvalidParam" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "500": { $ref: "#/components/responses/Internal" }
+
+  /v1/reference/interfaces:
+    get:
+      operationId: getReferenceInterfaces
+      tags: [reference]
+      summary: The name, description and speed of each exporter interface.
+      description: >
+        The interfaces, by exporter and ifIndex, that the screens name and measure utilization against. Every row that counts is listed: your own (source manual)
+        and each importer's latest snapshot. For each key the row flows use
+        comes first and is marked effective; the others are what it
+        overrides. Filtering and paging apply after that.
+      parameters:
+        - $ref: "#/components/parameters/refQ"
+        - $ref: "#/components/parameters/refSource"
+        - $ref: "#/components/parameters/refLimit"
+        - $ref: "#/components/parameters/refOffset"
+      responses:
+        "200":
+          description: One page of rows.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: "#/components/schemas/RefInterface" }
+                  meta: { $ref: "#/components/schemas/ListMeta" }
+        "400": { $ref: "#/components/responses/InvalidParam" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "500": { $ref: "#/components/responses/Internal" }
+
+  /v1/reference/imports:
+    get:
+      operationId: getReferenceImports
+      tags: [reference]
+      summary: Recorded imports of reference data, newest first.
+      description: >
+        Each finished import: which kind, which source, how many rows, when
+        and by whom. The newest of each kind and source is current: the
+        snapshot that counts. Imports run outside flow-api, from flowctl.
+      parameters:
+        - name: limit
+          in: query
+          description: How many imports. Absent means 50.
+          schema: { type: integer, minimum: 1, maximum: 500 }
+      responses:
+        "200":
+          description: The imports.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: "#/components/schemas/RefImport" }
+        "400": { $ref: "#/components/responses/InvalidParam" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "500": { $ref: "#/components/responses/Internal" }
+
   /v1/module:
     get:
       operationId: getModule
@@ -220,6 +351,33 @@ components:
         Static named tokens from flow-api's configuration. flow-api refuses
         to start with none configured. Each token belongs to a tenant, whose
         ClickHouse user, settings profile and quota its queries run under.
+
+  parameters:
+    refQ:
+      name: q
+      in: query
+      description: >
+        An address matches the prefixes that contain it and the devices and
+        interfaces of that exporter; a prefix matches the prefixes that
+        overlap it and the exporters inside it; anything else matches rows
+        with it in their text (key, site, role, name, description, source,
+        who changed it), ignoring case.
+      schema: { type: string }
+    refSource:
+      name: source
+      in: query
+      description: Only rows from this source; manual is your own.
+      schema: { type: string }
+    refLimit:
+      name: limit
+      in: query
+      description: Rows per page. Absent means 100.
+      schema: { type: integer, minimum: 1, maximum: 1000 }
+    refOffset:
+      name: offset
+      in: query
+      description: Rows to skip. Absent means 0.
+      schema: { type: integer, minimum: 0 }
 
   responses:
     InvalidParam:
@@ -273,6 +431,86 @@ components:
           schema: { $ref: "#/components/schemas/ErrorResponse" }
 
   schemas:
+    ListMeta:
+      type: object
+      required: [total, limit, offset]
+      properties:
+        total:
+          type: integer
+          description: Rows matching the filter, on every page.
+        limit: { type: integer }
+        offset: { type: integer }
+
+    RefProvenance:
+      type: object
+      required: [source, changed_by, changed_at, effective]
+      properties:
+        source:
+          type: string
+          description: manual for your own rows, else the importer's name.
+        changed_by:
+          type: string
+          description: >
+            Who wrote the row: a token's name, flowctl, or what flowctl's
+            -by gave. "" is unknown.
+        changed_at: { type: string, format: date-time }
+        effective:
+          type: boolean
+          description: >
+            True for the row flows use for its key; false for a row it
+            overrides.
+
+    RefPrefix:
+      allOf:
+        - type: object
+          required: [prefix, site, role]
+          properties:
+            prefix: { type: string, description: "Canonical: host bits zero, IPv4 as IPv4." }
+            site: { type: string }
+            role: { type: string }
+        - $ref: "#/components/schemas/RefProvenance"
+
+    RefDevice:
+      allOf:
+        - type: object
+          required: [exporter_ip, name, site, role]
+          properties:
+            exporter_ip: { type: string }
+            name: { type: string }
+            site: { type: string }
+            role: { type: string }
+        - $ref: "#/components/schemas/RefProvenance"
+
+    RefInterface:
+      allOf:
+        - type: object
+          required: [exporter_ip, if_index, name, description, speed_bps]
+          properties:
+            exporter_ip: { type: string }
+            if_index: { type: integer }
+            name: { type: string }
+            description: { type: string }
+            speed_bps: { type: integer, description: "0 when unknown." }
+        - $ref: "#/components/schemas/RefProvenance"
+
+    RefImport:
+      type: object
+      required: [kind, source, generation, rows, finished_at, changed_by, current]
+      properties:
+        kind: { type: string, enum: [prefixes, devices, interfaces] }
+        source: { type: string }
+        generation:
+          type: string
+          description: >
+            The import's generation, a nanosecond timestamp as a decimal
+            string: it is past what a JSON number holds exactly.
+        rows: { type: integer }
+        finished_at: { type: string, format: date-time }
+        changed_by: { type: string }
+        current:
+          type: boolean
+          description: True for the newest import of its kind and source, the snapshot that counts.
+
     TimeseriesRequest:
       type: object
       additionalProperties: false

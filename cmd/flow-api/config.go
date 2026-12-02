@@ -49,6 +49,12 @@ type Config struct {
 	// tenant and request: unset is 30s, and 0 caches nothing.
 	QueryCacheTTL *time.Duration `yaml:"query_cache_ttl"`
 
+	// ReferenceClickHouseDSN is the connection reference data is read and
+	// written through, as a user holding the flow_ref role. Unset is
+	// clickhouse://flowsvc_ref@127.0.0.1:9000/flows.
+	ReferenceClickHouseDSN          secret.ClickHouseDSN `yaml:"reference_clickhouse_dsn"`
+	ReferenceClickHousePasswordFile string               `yaml:"reference_clickhouse_password_file"`
+
 	// Tenants are the tenants besides "default", which is the connection
 	// above. See docs/tenants.md.
 	Tenants []TenantConfig `yaml:"tenants"`
@@ -211,6 +217,15 @@ func checkLimit(rps float64, burst int) error {
 		return errors.New("burst: must be at least 1")
 	}
 	return nil
+}
+
+// reference turns the reference DSN into ch-go options and the database.
+func (c Config) reference() (ch.Options, string, error) {
+	dsn := c.ReferenceClickHouseDSN
+	if dsn.Empty() {
+		dsn = secret.NewClickHouseDSN("clickhouse://flowsvc_ref@127.0.0.1:9000/flows")
+	}
+	return chdsn.Options("reference_clickhouse_dsn", dsn, c.ReferenceClickHousePasswordFile)
 }
 
 // clickHouse turns the DSN into ch-go options and the database name.

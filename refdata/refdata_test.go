@@ -284,3 +284,42 @@ func TestStoreRecordsAuthor(t *testing.T) {
 		t.Errorf("refused writes changed ref_prefixes from %s to %s rows", n, m)
 	}
 }
+
+// TestImports: the import history, newest first, with the snapshot that
+// counts for each kind and source marked current.
+func TestImports(t *testing.T) {
+	st, _, _ := liveStore(t)
+	ctx := context.Background()
+	pfx := Set{Kind: KindPrefixes, Prefixes: []Prefix{{Prefix: netip.MustParsePrefix("192.0.2.0/24"), Site: "dc1"}}}
+	dev := Set{Kind: KindDevices, Devices: []Device{{Exporter: netip.MustParseAddr("192.0.2.1"), Name: "edge-1"}}}
+	for _, step := range []struct {
+		by, source string
+		set        Set
+	}{{"job", "csv", pfx}, {"job", "netbox", dev}, {"job", "netbox", pfx}, {"alice", "csv", pfx}} {
+		if _, err := st.As(step.by).Import(ctx, step.source, step.set); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(5 * time.Millisecond) // finished_at is to the millisecond
+	}
+	got, err := st.Imports(ctx, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var lines []string
+	for _, im := range got {
+		lines = append(lines, fmt.Sprintf("%s/%s by %s rows=%d current=%v", im.Kind, im.Source, im.ChangedBy, im.Rows, im.Current))
+	}
+	// Current is per kind and source: netbox's prefixes are current though
+	// csv's are newer.
+	want := "prefixes/csv by alice rows=1 current=true; prefixes/netbox by job rows=1 current=true; " +
+		"devices/netbox by job rows=1 current=true; prefixes/csv by job rows=1 current=false"
+	if s := strings.Join(lines, "; "); s != want {
+		t.Errorf("imports:\n%s\nwant\n%s", s, want)
+	}
+	if got[0].Generation <= got[3].Generation || got[0].FinishedAt.IsZero() {
+		t.Errorf("generations %d, %d; finished %s", got[0].Generation, got[3].Generation, got[0].FinishedAt)
+	}
+	if two, _ := st.Imports(ctx, 2); len(two) != 2 {
+		t.Errorf("limit 2 returned %d", len(two))
+	}
+}

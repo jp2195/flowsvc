@@ -1,9 +1,10 @@
-# flow-api in docker-compose.dev.yml. The flowsvc_api user is created by
-# deploy/dev/clickhouse-users.sql; the user, its password and the token are
-# for this stack only.
+# flow-api in docker-compose.dev.yml. The flowsvc_api and flowsvc_ref users are created by
+# deploy/dev/clickhouse-users.sql; the users, their passwords and the token
+# are for this stack only.
 listen: 0.0.0.0:9482
 metrics_listen: 0.0.0.0:9483
 clickhouse_dsn: clickhouse://flowsvc_api:flowsvc_api@clickhouse:9000/flows
+reference_clickhouse_dsn: clickhouse://flowsvc_ref:flowsvc_ref@clickhouse:9000/flows
 tokens:
   - name: dev
     token: flowsvc-dev-token
