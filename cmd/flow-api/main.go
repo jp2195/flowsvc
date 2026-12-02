@@ -82,30 +82,36 @@ func run(ctx context.Context, cfg Config, onListen func(apiAddr, metricsAddr str
 	if err := api.CheckTokens(cfg.Tokens); err != nil {
 		return fmt.Errorf("api: %w", err)
 	}
-	chOpts, db, err := cfg.clickHouse()
+	conns, err := cfg.tenants()
 	if err != nil {
 		return err
 	}
-	pool, err := chpool.New(ctx, chpool.Options{ClientOptions: chOpts, MaxConns: int32(cfg.ClickHouseMaxConns)})
-	if err != nil {
-		return fmt.Errorf("connect clickhouse: %w", redact.Err(err))
-	}
-	defer pool.Close()
-	if err := checkSchema(ctx, pool, db); err != nil {
-		return err
+	// A pool per tenant, each checked before anything listens: a wrong
+	// password or missing grant fails here, not on a tenant's first query.
+	tenants := map[string]api.Querier{}
+	var pings []health.Check
+	for _, tc := range conns {
+		pool, err := chpool.New(ctx, chpool.Options{ClientOptions: tc.opts, MaxConns: int32(tc.maxConns)})
+		if err != nil {
+			return fmt.Errorf("tenant %s: connect clickhouse: %w", tc.name, redact.Err(err))
+		}
+		defer pool.Close()
+		if err := checkSchema(ctx, pool, tc.db); err != nil {
+			return fmt.Errorf("tenant %s: %w", tc.name, err)
+		}
+		tenants[tc.name] = query.New(pool, tc.db)
+		pings = append(pings, func(ctx context.Context) error { return redact.Err(pool.Ping(ctx)) })
 	}
 	srv, err := api.NewServer(api.Options{
-		Tokens: cfg.Tokens, Version: buildinfo.Version, Query: query.New(pool, db), Logger: slog.Default(),
+		Tokens: cfg.Tokens, Version: buildinfo.Version, Tenants: tenants, Logger: slog.Default(),
 	})
 	if err != nil {
 		return err
 	}
 
-	// /readyz reports whether ClickHouse answers, at most once per cache
-	// period.
-	metricsMux, err := health.MetricsMux("flowsvc", "api",
-		health.Cached(func(ctx context.Context) error { return redact.Err(pool.Ping(ctx)) }),
-		srv.Metrics())
+	// /readyz reports whether ClickHouse answers every tenant, at most
+	// once per cache period.
+	metricsMux, err := health.MetricsMux("flowsvc", "api", health.Cached(health.All(pings...)), srv.Metrics())
 	if err != nil {
 		return fmt.Errorf("metrics: %w", err)
 	}
@@ -132,7 +138,7 @@ func run(ctx context.Context, cfg Config, onListen func(apiAddr, metricsAddr str
 	}()
 	apiErr := make(chan error, 1)
 	go func() { apiErr <- apiSrv.Serve(apiLn) }()
-	slog.Info("listening", "api", apiLn.Addr().String(), "metrics", metricsLn.Addr().String(), "database", db)
+	slog.Info("listening", "api", apiLn.Addr().String(), "metrics", metricsLn.Addr().String(), "tenants", len(tenants))
 	if onListen != nil {
 		onListen(apiLn.Addr().String(), metricsLn.Addr().String())
 	}

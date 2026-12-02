@@ -11,7 +11,6 @@ package api
 
 import (
 	_ "embed"
-	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -32,18 +31,20 @@ type Options struct {
 	Tokens []Token
 	// Version is the build version /v1/module reports.
 	Version string
-	// Query answers the query endpoints. Required.
-	Query Querier
+	// Tenants answer the query endpoints, each under its own ClickHouse
+	// user. Every token's tenant must be here.
+	Tenants map[string]Querier
 	// Logger records failures; nil means slog.Default().
 	Logger *slog.Logger
 }
 
 // Server is the HTTP API.
 type Server struct {
-	opts    Options
-	logger  *slog.Logger
-	handler http.Handler
-	metrics *httpMetrics
+	opts     Options
+	logger   *slog.Logger
+	tenantOf map[string]string // token name to tenant
+	handler  http.Handler
+	metrics  *httpMetrics
 }
 
 // route is one row of the routing table.
@@ -54,17 +55,21 @@ type route struct {
 	// public exempts the route from the token gate. It must agree with the
 	// contract's per-operation `security: []`, which
 	// TestAuthGateMatchesTheContractsSecurity checks. The zero value gates.
-	public  bool
+	public bool
+	// queries is true for a route that runs a tenant's queries, and so can
+	// answer every query error; TestQueryErrorsAreDocumented checks the
+	// contract says so.
+	queries bool
 	handler http.HandlerFunc
 }
 
 // routes is the routing table, in contract order.
 func (s *Server) routes() []route {
 	return []route{
-		{pattern: "POST /v1/query/timeseries", handler: s.handleTimeseries},
-		{pattern: "POST /v1/query/topn", handler: s.handleTopN},
-		{pattern: "POST /v1/query/sankey", handler: s.handleSankey},
-		{pattern: "GET /v1/flows", handler: s.handleFlows},
+		{pattern: "POST /v1/query/timeseries", queries: true, handler: s.handleTimeseries},
+		{pattern: "POST /v1/query/topn", queries: true, handler: s.handleTopN},
+		{pattern: "POST /v1/query/sankey", queries: true, handler: s.handleSankey},
+		{pattern: "GET /v1/flows", queries: true, handler: s.handleFlows},
 		{pattern: "GET /v1/dimensions", handler: s.handleDimensions},
 		{pattern: "GET /v1/module", handler: s.handleModule},
 		{pattern: "GET /v1/openapi.yaml", public: true, handler: s.serveOpenAPI},
@@ -78,10 +83,13 @@ func NewServer(opts Options) (*Server, error) {
 	if err != nil {
 		return nil, fmt.Errorf("api: %w", err)
 	}
-	if opts.Query == nil {
-		return nil, errors.New("api: no Querier")
+	s := &Server{opts: opts, logger: opts.Logger, tenantOf: map[string]string{}}
+	for _, t := range opts.Tokens {
+		if opts.Tenants[t.tenant()] == nil {
+			return nil, fmt.Errorf("api: token %q: no tenant %q", t.Name, t.tenant())
+		}
+		s.tenantOf[t.Name] = t.tenant()
 	}
-	s := &Server{opts: opts, logger: opts.Logger}
 	if s.logger == nil {
 		s.logger = slog.Default()
 	}
@@ -96,6 +104,12 @@ func NewServer(opts Options) (*Server, error) {
 	s.metrics = newHTTPMetrics(mux)
 	s.handler = s.metrics.wrap(securityHeaders(gate(public, auth, mux)))
 	return s, nil
+}
+
+// tenant returns the tenant and Querier of an authenticated request.
+func (s *Server) tenant(r *http.Request) (string, Querier) {
+	name := s.tenantOf[Caller(r.Context())]
+	return name, s.opts.Tenants[name]
 }
 
 // Handler returns the routed, authenticated handler to serve.

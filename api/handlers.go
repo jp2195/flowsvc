@@ -46,7 +46,8 @@ func (s *Server) handleTimeseries(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), queryTimeout)
 	defer cancel()
-	ts, err := s.opts.Query.Timeseries(ctx, req)
+	_, q := s.tenant(r)
+	ts, err := q.Timeseries(ctx, req)
 	if err != nil {
 		s.writeQueryError(w, r, err)
 		return
@@ -62,7 +63,8 @@ func (s *Server) handleTopN(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), queryTimeout)
 	defer cancel()
-	t, err := s.opts.Query.TopN(ctx, req)
+	_, q := s.tenant(r)
+	t, err := q.TopN(ctx, req)
 	if err != nil {
 		s.writeQueryError(w, r, err)
 		return
@@ -78,7 +80,8 @@ func (s *Server) handleSankey(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), queryTimeout)
 	defer cancel()
-	sk, err := s.opts.Query.Sankey(ctx, req)
+	_, q := s.tenant(r)
+	sk, err := q.Sankey(ctx, req)
 	if err != nil {
 		s.writeQueryError(w, r, err)
 		return
@@ -95,7 +98,8 @@ func (s *Server) handleFlows(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), queryTimeout)
 	defer cancel()
-	f, err := s.opts.Query.Flows(ctx, req)
+	_, q := s.tenant(r)
+	f, err := q.Flows(ctx, req)
 	if err != nil {
 		s.writeQueryError(w, r, err)
 		return
@@ -250,14 +254,26 @@ func checkDuplicateKeys(body []byte) error {
 // request was at fault, otherwise 500 with a reference to the log line
 // that holds the cause, so no driver or SQL text reaches the caller.
 func (s *Server) writeQueryError(w http.ResponseWriter, r *http.Request, err error) {
-	if query.IsInvalid(err) {
+	var limit *query.LimitError
+	var quota *query.QuotaError
+	switch {
+	case query.IsInvalid(err):
 		writeError(w, http.StatusBadRequest, ErrInvalidParam, err.Error())
+		return
+	case errors.As(err, &limit):
+		writeError(w, http.StatusUnprocessableEntity, ErrLimitExceeded,
+			"the query exceeded this tenant's "+limit.Limit+" limit; narrow its time range or filter, or use a coarser granularity")
+		return
+	case errors.As(err, &quota):
+		writeError(w, http.StatusTooManyRequests, ErrRateLimited,
+			"this tenant's query quota is used up, or it has too many queries running; try again later")
 		return
 	}
 	var b [8]byte
 	_, _ = rand.Read(b[:])
 	ref := hex.EncodeToString(b[:])
-	s.logger.Error("query failed", "ref", ref, "route", r.Pattern, "caller", Caller(r.Context()), "err", redact.Err(err))
+	tenant, _ := s.tenant(r)
+	s.logger.Error("query failed", "ref", ref, "route", r.Pattern, "caller", Caller(r.Context()), "tenant", tenant, "err", redact.Err(err))
 	writeError(w, http.StatusInternalServerError, ErrInternal,
 		"internal error; the server log records the cause under ref="+ref)
 }

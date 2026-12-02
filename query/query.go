@@ -17,6 +17,7 @@ import (
 
 	"github.com/ClickHouse/ch-go"
 	"github.com/ClickHouse/ch-go/chpool"
+	"github.com/ClickHouse/ch-go/proto"
 )
 
 // Source is the table a query reads.
@@ -182,6 +183,38 @@ type Q struct {
 // identifier; it is written into SQL.
 func New(pool *chpool.Pool, db string) *Q { return &Q{pool: pool, db: db} }
 
+// do runs query, turning ClickHouse's refusals under a tenant's settings
+// profile or quota into LimitError and QuotaError.
 func (q *Q) do(ctx context.Context, query ch.Query) error {
-	return q.pool.Do(ctx, query)
+	err := q.pool.Do(ctx, query)
+	switch {
+	case err == nil:
+		return nil
+	case ch.IsErr(err, proto.ErrTooManyRows, proto.ErrTooManyRowsOrBytes):
+		return &LimitError{Limit: "rows read", Err: err}
+	case ch.IsErr(err, proto.ErrTimeoutExceeded):
+		return &LimitError{Limit: "execution time", Err: err}
+	case ch.IsErr(err, proto.ErrMemoryLimitExceeded):
+		return &LimitError{Limit: "memory", Err: err}
+	case ch.IsErr(err, proto.ErrQuotaExceeded, proto.ErrTooManySimultaneousQueries):
+		return &QuotaError{Err: err}
+	}
+	return err
 }
+
+// LimitError is a query ClickHouse stopped at one of the caller's limits:
+// rows read, execution time or memory. Narrowing the query may help.
+type LimitError struct {
+	Limit string
+	Err   error
+}
+
+func (e *LimitError) Error() string { return "the query exceeded the " + e.Limit + " limit" }
+func (e *LimitError) Unwrap() error { return e.Err }
+
+// QuotaError is a query ClickHouse refused because the caller's quota is
+// used up or it already has too many queries running. Waiting may help.
+type QuotaError struct{ Err error }
+
+func (e *QuotaError) Error() string { return "the quota for queries is used up" }
+func (e *QuotaError) Unwrap() error { return e.Err }

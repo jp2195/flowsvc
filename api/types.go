@@ -18,9 +18,11 @@ type ErrorBody struct {
 
 // Error codes, as the contract's ErrorResponse enumerates them.
 const (
-	ErrInvalidParam = "invalid_param"
-	ErrUnauthorized = "unauthorized"
-	ErrInternal     = "internal"
+	ErrInvalidParam  = "invalid_param"
+	ErrUnauthorized  = "unauthorized"
+	ErrLimitExceeded = "limit_exceeded"
+	ErrRateLimited   = "rate_limited"
+	ErrInternal      = "internal"
 )
 
 // ModuleID is this module's identifier in a console's discovery.
