@@ -7,8 +7,11 @@ import (
 	"fmt"
 	"net/netip"
 	"net/url"
+	"slices"
+	"sync"
 	"time"
 
+	"github.com/jp2195/flowsvc/exports"
 	"github.com/jp2195/flowsvc/query"
 	"github.com/jp2195/flowsvc/refdata"
 )
@@ -327,4 +330,98 @@ func goldenInterfaces() query.Interfaces {
 				InBps: 71.2e9, OutBps: 33e9, InP95: 84e9, OutP95: 41e9},
 			{IfIndex: 517, InBps: 0.42e9, OutBps: 0.11e9, InP95: 0.5e9, OutP95: 0},
 		}}
+}
+
+// Exports.
+
+func (fakeQuerier) Export(_ context.Context, r query.ExportRequest) (*query.ExportResult, error) {
+	return &query.ExportResult{Rows: 1212, Bytes: 34567}, nil
+}
+
+// exampleExportID is the job fakeJobs holds for the default tenant from
+// the start, so GET /v1/exports/{id} has one to answer.
+const exampleExportID = "0123456789abcdef0123456789abcdef"
+
+// fakeJobs is an in-memory export_jobs: the newest put of each job wins.
+type fakeJobs struct {
+	mu   sync.Mutex
+	jobs map[string]exports.Job // by tenant and id
+	err  error
+	puts []exports.Job
+}
+
+func newFakeJobs() *fakeJobs {
+	j := goldenExport(exports.Done)
+	return &fakeJobs{jobs: map[string]exports.Job{DefaultTenant + "/" + j.ID: j}}
+}
+
+func (f *fakeJobs) Put(_ context.Context, j exports.Job) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.err != nil {
+		return f.err
+	}
+	f.puts = append(f.puts, j)
+	if old, ok := f.jobs[j.Tenant+"/"+j.ID]; !ok || j.UpdatedAt.After(old.UpdatedAt) {
+		f.jobs[j.Tenant+"/"+j.ID] = j
+	}
+	return nil
+}
+
+func (f *fakeJobs) Get(_ context.Context, tenant, id string) (*exports.Job, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.err != nil {
+		return nil, f.err
+	}
+	j, ok := f.jobs[tenant+"/"+id]
+	if !ok {
+		return nil, nil
+	}
+	return &j, nil
+}
+
+func (f *fakeJobs) List(_ context.Context, tenant string, limit int) ([]exports.Job, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.err != nil {
+		return nil, f.err
+	}
+	var out []exports.Job
+	for _, j := range f.jobs {
+		if j.Tenant == tenant {
+			out = append(out, j)
+		}
+	}
+	slices.SortFunc(out, func(a, b exports.Job) int { return b.CreatedAt.Compare(a.CreatedAt) })
+	return out[:min(limit, len(out))], nil
+}
+
+// get returns the newest state of tenant's job id.
+func (f *fakeJobs) get(tenant, id string) exports.Job {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.jobs[tenant+"/"+id]
+}
+
+// goldenExport is the example job in state st.
+func goldenExport(st exports.State) exports.Job {
+	t0 := goldenTime()
+	j := exports.Job{Tenant: DefaultTenant, ID: exampleExportID, CreatedBy: "ops", State: st, Format: query.ExportParquet,
+		From: t0.Add(-time.Hour), To: t0.Add(123456789), Filter: `{"dimension":"dst_port","op":"in","values":[443]}`,
+		ObjectKey: "default/2026-11-30/" + exampleExportID + ".parquet", CreatedAt: t0, Deadline: t0.Add(10 * time.Minute), UpdatedAt: t0}
+	switch st {
+	case exports.Running:
+		j.StartedAt = t0.Add(time.Second)
+	case exports.Done:
+		j.StartedAt, j.FinishedAt, j.Rows, j.Bytes = t0.Add(time.Second), t0.Add(time.Minute), 1212, 34567
+	case exports.Failed:
+		j.StartedAt, j.FinishedAt, j.Error = t0.Add(time.Second), t0.Add(time.Minute), "the export exceeded this tenant's memory limit; narrow its time range or filter"
+	}
+	return j
+}
+
+// testExports is an export setup over jobs.
+func testExports(jobs *fakeJobs) ExportOptions {
+	return ExportOptions{Jobs: jobs, Collection: "flowsvc_exports"}
 }

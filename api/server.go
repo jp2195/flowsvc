@@ -19,6 +19,8 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 	"golang.org/x/time/rate"
+
+	"github.com/jp2195/flowsvc/query"
 )
 
 // openapiYAML is the contract, compiled in and served at /v1/openapi.yaml,
@@ -46,6 +48,10 @@ type Options struct {
 	// CollectorTimeout bounds how long a request waits for every
 	// collector together; 0 is DefaultCollectorTimeout.
 	CollectorTimeout time.Duration
+
+	// Exports configures exports of raw flows to object storage; the zero
+	// value serves none.
+	Exports ExportOptions
 	// CacheTTL is how long a query answer is reused for the same tenant
 	// and request; 0 caches nothing.
 	CacheTTL time.Duration
@@ -63,6 +69,7 @@ type Server struct {
 	cache    *responseCache
 	handler  http.Handler
 	metrics  *httpMetrics
+	exports  *exporter
 }
 
 // route is one row of the routing table.
@@ -123,6 +130,11 @@ func (s *Server) routes() []route {
 		{pattern: "GET /v1/exporters", queries: true, handler: s.handleExporters},
 		{pattern: "GET /v1/exporters/{ip}", queries: true, handler: s.handleExporter},
 		{pattern: "GET /v1/exporters/{ip}/interfaces", queries: true, handler: s.handleExporterInterfaces},
+		// Exports: an export runs as its tenant, so starting one is a
+		// query; reading jobs reads ClickHouse, so it is limited too.
+		{pattern: "POST /v1/exports", queries: true, handler: s.handleStartExport},
+		{pattern: "GET /v1/exports", limited: true, handler: s.handleExports},
+		{pattern: "GET /v1/exports/{id}", limited: true, handler: s.handleExport},
 		{pattern: "GET /v1/module", handler: s.handleModule},
 		{pattern: "GET /v1/openapi.yaml", public: true, handler: s.serveOpenAPI},
 	}
@@ -159,6 +171,10 @@ func NewServer(opts Options) (*Server, error) {
 	if s.logger == nil {
 		s.logger = slog.Default()
 	}
+	if opts.Exports.Collection != "" && !query.ValidCollection(opts.Exports.Collection) {
+		return nil, fmt.Errorf("api: export named collection %q is not an identifier", opts.Exports.Collection)
+	}
+	s.exports = newExporter(opts.Exports, s.logger)
 	mux := http.NewServeMux()
 	public := map[string]bool{}
 	for _, rt := range s.routes() {
@@ -245,13 +261,17 @@ func securityHeaders(next http.Handler) http.Handler {
 
 // handleModule answers GET /v1/module.
 func (s *Server) handleModule(w http.ResponseWriter, _ *http.Request) {
+	caps := []string{}
+	if s.exports.enabled() {
+		caps = append(caps, CapabilityExports)
+	}
 	writeJSON(w, http.StatusOK, Module{
 		ID:           ModuleID,
 		Title:        "Flows",
 		Version:      s.opts.Version,
 		APIBase:      "/v1",
 		UIEntry:      nil,
-		Capabilities: []string{},
+		Capabilities: caps,
 	})
 }
 

@@ -22,3 +22,4 @@ need.
 | `002-prefix-constraints.sql` | 2 to 3 | ref_prefixes and rib_routes refuse malformed prefixes |
 | `003-rollups.sql` | 3 to 4 | rollup_1m and rollup_1h |
 | `004-changed-by.sql` | 4 to 5 | reference data records who changed each row and ran each import |
+| `005-export-jobs.sql` | 5 to 6 | export_jobs, the state of each export of raw flows |

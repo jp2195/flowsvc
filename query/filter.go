@@ -59,6 +59,13 @@ func (p *params) add(typ, value string) string {
 	return "{" + key + ":" + typ + "}"
 }
 
+// StringParam is a native-protocol parameter named key holding v, escaped
+// as quoteParam does, for a placeholder {key:String} in another package's
+// SQL.
+func StringParam(key, v string) proto.Parameter {
+	return proto.Parameter{Key: key, Value: quoteParam(v)}
+}
+
 // quoteParam escapes v for a native-protocol parameter: once for the
 // escaped text format the declared type is parsed from, then once more for
 // the quoted literal that text travels in.

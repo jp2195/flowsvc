@@ -1,0 +1,12 @@
+<!--
+  The dev stack's administrator, flowsvc, may manage named collections, as
+  a deployment's administrator must to set exports up (docs/exports.md), and
+  the export tests create one of their own. CI copies this file in too.
+-->
+<clickhouse>
+  <users>
+    <flowsvc>
+      <named_collection_control>1</named_collection_control>
+    </flowsvc>
+  </users>
+</clickhouse>

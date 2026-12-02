@@ -59,6 +59,9 @@ services:
       # A local directory as the cold volume tiered.sql moves old hourly
       # rollups to, where a deployment would use S3.
       - ./deploy/dev/clickhouse-storage.xml:/etc/clickhouse-server/config.d/flowsvc-storage.xml:ro
+      # flowsvc may manage named collections, which exports' storage is
+      # (docs/exports.md) and their tests create.
+      - ./deploy/dev/clickhouse-admin.xml:/etc/clickhouse-server/users.d/flowsvc-admin.xml:ro
     ports:
       - "127.0.0.1:${FLOWSVC_CH_HTTP_PORT:-8123}:8123"
       - "127.0.0.1:${FLOWSVC_CH_NATIVE_PORT:-9000}:9000"

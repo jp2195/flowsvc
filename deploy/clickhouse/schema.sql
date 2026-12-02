@@ -34,7 +34,7 @@ CREATE DATABASE IF NOT EXISTS flows;
 
 -- schema_version lets flow-writer refuse to start against a shape it does
 -- not expect, rather than insert into the wrong columns quietly. This file
--- is version 5; it must equal clickhouse.ExpectedSchemaVersion, and
+-- is version 6; it must equal clickhouse.ExpectedSchemaVersion, and
 -- TestSchemaVersionMatches fails if either moves alone.
 CREATE TABLE IF NOT EXISTS flows.schema_version
 (
@@ -44,7 +44,7 @@ CREATE TABLE IF NOT EXISTS flows.schema_version
 ENGINE = MergeTree ORDER BY version;
 
 INSERT INTO flows.schema_version (version)
-SELECT 5 WHERE (SELECT count() FROM flows.schema_version) = 0;
+SELECT 6 WHERE (SELECT count() FROM flows.schema_version) = 0;
 
 -- ingest is the one table flow-writer writes. Its columns are flow.v1's, one
 -- for one, plus the batch fields every record of a batch shares.
@@ -459,3 +459,41 @@ SELECT toStartOfHour(ts) AS ts, exporter_ip, in_if, out_if, src_as, dst_as, prot
        sum(bytes) AS bytes, sum(packets) AS packets, count() AS flows
 FROM flows.raw
 GROUP BY ts, exporter_ip, in_if, out_if, src_as, dst_as, proto, src_site, dst_site, etype;
+
+-- EXPORTS
+--
+-- export_jobs records each export of raw flows to object storage that
+-- flow-api runs: one row per state a job passes through (queued, running,
+-- then done or failed), each a whole copy of the job, so the newest
+-- updated_at is the job. flow-api writes it through its reference
+-- connection (flow_ref); a tenant's own user never reads it. The file
+-- itself is written by ClickHouse, as the tenant's user, to a named
+-- collection flow-api refers to by name (docs/exports.md).
+--
+-- deadline is when the job must be over. A job still queued or running a
+-- minute past it was left behind by a flow-api that stopped, and reads as
+-- failed. started_at and finished_at are 0 until the job gets there. Jobs
+-- are kept 30 days; the files are the bucket's to expire.
+CREATE TABLE IF NOT EXISTS flows.export_jobs
+(
+    tenant       LowCardinality(String),
+    id           String,
+    created_by   LowCardinality(String),
+    state        Enum8('queued' = 1, 'running' = 2, 'done' = 3, 'failed' = 4),
+    format       Enum8('parquet' = 1, 'csv' = 2),
+    range_from   DateTime64(9, 'UTC'),
+    range_to     DateTime64(9, 'UTC'),
+    filter       String,
+    object_key   String,
+    rows         UInt64,
+    bytes        UInt64,
+    error        String,
+    created_at   DateTime64(3, 'UTC'),
+    started_at   DateTime64(3, 'UTC'),
+    finished_at  DateTime64(3, 'UTC'),
+    deadline     DateTime64(3, 'UTC'),
+    updated_at   DateTime64(9, 'UTC')
+)
+ENGINE = ReplacingMergeTree(updated_at)
+ORDER BY (tenant, id)
+TTL toDateTime(created_at) + INTERVAL 30 DAY;

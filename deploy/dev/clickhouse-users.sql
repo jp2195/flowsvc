@@ -12,11 +12,13 @@ CREATE USER IF NOT EXISTS flowsvc_grafana IDENTIFIED BY 'flowsvc_grafana' SETTIN
 GRANT flow_read TO flowsvc_grafana;
 SET DEFAULT ROLE flow_read TO flowsvc_grafana;
 
--- flow-api: read-only, like Grafana. readonly = 1, since it sets no
--- settings of its own.
-CREATE USER IF NOT EXISTS flowsvc_api IDENTIFIED BY 'flowsvc_api' SETTINGS readonly = 1;
-GRANT flow_read TO flowsvc_api;
-SET DEFAULT ROLE flow_read TO flowsvc_api;
+-- flow-api's default tenant: it reads flows and writes no table. readonly = 2
+-- rather than 1 so that it can write an export's file (docs/tenants.md),
+-- which also takes the named collection docs/exports.md creates; this stack
+-- has none, so its exports fail until one is made.
+CREATE USER IF NOT EXISTS flowsvc_api IDENTIFIED BY 'flowsvc_api' SETTINGS readonly = 2;
+GRANT flow_read, flow_export TO flowsvc_api;
+SET DEFAULT ROLE flow_read, flow_export TO flowsvc_api;
 
 -- flow-api's reference-data connection, and flowctl ref's default user.
 CREATE USER IF NOT EXISTS flowsvc_ref IDENTIFIED BY 'flowsvc_ref';

@@ -15,6 +15,7 @@ import (
 
 	"github.com/jp2195/flowsvc/api"
 	"github.com/jp2195/flowsvc/internal/chdsn"
+	"github.com/jp2195/flowsvc/query"
 	"github.com/jp2195/netkit/logging"
 	"github.com/jp2195/netkit/secret"
 )
@@ -67,6 +68,18 @@ type Config struct {
 	// Tenants are the tenants besides "default", which is the connection
 	// above. See docs/tenants.md.
 	Tenants []TenantConfig `yaml:"tenants"`
+
+	// ExportNamedCollection is the ClickHouse named collection holding the
+	// object storage exports are written to (docs/exports.md). flow-api
+	// names it and never holds its credentials. Unset, no export starts.
+	ExportNamedCollection string `yaml:"export_named_collection"`
+	// ExportTimeout bounds one export, waiting for a slot included: unset
+	// is 10m.
+	ExportTimeout time.Duration `yaml:"export_timeout"`
+	// ExportsRunning is how many exports this process runs at once, unset
+	// 2; ExportsWaiting how many more may wait for a slot, unset 8.
+	ExportsRunning int `yaml:"exports_running"`
+	ExportsWaiting int `yaml:"exports_waiting"`
 
 	// Tokens are the callers the API admits, each a name and a bearer
 	// token. flow-api refuses to start without one.
@@ -177,6 +190,27 @@ func LoadConfig(path string) (Config, error) {
 			errs = append(errs, fmt.Errorf("collector_status_urls[%d]: listed twice", i))
 		}
 		seen[u] = true
+	}
+	if cfg.ExportNamedCollection != "" && !query.ValidCollection(cfg.ExportNamedCollection) {
+		errs = append(errs, errors.New("export_named_collection: a named collection's name: letters, digits and _, not starting with a digit"))
+	}
+	if cfg.ExportTimeout == 0 {
+		cfg.ExportTimeout = api.DefaultExportTimeout
+	}
+	if cfg.ExportsRunning == 0 {
+		cfg.ExportsRunning = api.DefaultExportsRunning
+	}
+	if cfg.ExportsWaiting == 0 {
+		cfg.ExportsWaiting = api.DefaultExportsWaiting
+	}
+	if cfg.ExportTimeout < time.Second || cfg.ExportTimeout > 24*time.Hour {
+		errs = append(errs, errors.New("export_timeout: 1s to 24h"))
+	}
+	if cfg.ExportsRunning < 1 || cfg.ExportsRunning > 64 {
+		errs = append(errs, errors.New("exports_running: 1 to 64"))
+	}
+	if cfg.ExportsWaiting < 1 || cfg.ExportsWaiting > 1024 {
+		errs = append(errs, errors.New("exports_waiting: 1 to 1024"))
 	}
 	names := map[string]bool{api.DefaultTenant: true}
 	for i := range cfg.Tenants {

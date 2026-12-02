@@ -19,13 +19,16 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/getkin/kin-openapi/openapi3"
 
+	"github.com/jp2195/flowsvc/exports"
 	"github.com/jp2195/flowsvc/query"
 	"github.com/jp2195/flowsvc/refdata"
 )
@@ -38,11 +41,21 @@ func newTestServer(t *testing.T) *Server {
 		Tokens:  []Token{{Name: "test", Token: apiToken(testToken), Role: RoleEditor}},
 		Version: "v0.0.0-test",
 		Tenants: map[string]Tenant{DefaultTenant: {Query: fakeQuerier{}}},
+		Exports: testExports(newFakeJobs()),
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	return s
+}
+
+// pathExamples fills each path parameter in a documented path with a
+// value the test server answers for; GET /v1/exports/{id} gets the job
+// newFakeJobs holds.
+var pathExamples = map[string]string{
+	"ip":  "192.0.2.1",
+	"dim": "src_as",
+	"id":  exampleExportID,
 }
 
 // loadContract parses the embedded contract with a real OpenAPI loader.
@@ -133,7 +146,8 @@ func TestEveryRouteIsDocumentedAndViceVersa(t *testing.T) {
 		}
 	}
 	// With a token, past the gate, 404 means the mux matched nothing. A
-	// path parameter takes its example, which the fakes answer.
+	// path parameter takes its example, which the handler finds, so a 404
+	// is never the handler's own.
 	for path, ops := range docs {
 		for method := range ops {
 			req := httptest.NewRequest(method, concrete(t, path), nil)
@@ -222,6 +236,9 @@ func goldens() map[string][]any {
 	emptySankey := query.Sankey{Source: query.SourceRollup1m, Metric: query.MetricBytes, Dimensions: []string{"src_as", "dst_as"},
 		Nodes: []query.Node{}, Links: []query.Link{}}
 	tr := query.TimeRange{From: goldenTime(), To: goldenTime().Add(time.Hour)}
+	queued, done, failed := newWireExport(goldenExport(exports.Queued)), newWireExport(goldenExport(exports.Done)), newWireExport(goldenExport(exports.Failed))
+	unfiltered := goldenExport(exports.Running)
+	unfiltered.Filter, unfiltered.Format = "", query.ExportCSV
 	condition := query.Filter{Dimension: "src_addr", Op: query.OpInCIDR, Values: rawValues("192.0.2.0/24", "2001:db8::/32")}
 	tree := query.Filter{And: []query.Filter{
 		{Or: []query.Filter{{Dimension: "src_as", Op: query.OpIn, Values: rawValues(64496)}, condition}},
@@ -286,6 +303,14 @@ func goldens() map[string][]any {
 		"ExporterInterface": {newInterfacesResponse(&ifs).Data[0], newInterfacesResponse(&ifs).Data[1]},
 		"ImportResponse": {ImportResponse{Data: WireImportResult{Source: "ipam", Generation: "1796170000123456789", Rows: 1}},
 			ImportResponse{Data: WireImportResult{Source: "ipam", Generation: "1", Rows: 0, Warning: &importWarn}}},
+		"ExportRequest": {
+			map[string]any{"time_range": tr, "format": "parquet", "filter": tree},
+			map[string]any{"time_range": tr, "format": "csv", "filter": nil},
+			map[string]any{"time_range": tr, "format": "csv"},
+		},
+		"Export":          {queued, done, failed, newWireExport(unfiltered)},
+		"ExportResponse":  {ExportResponse{Data: done}},
+		"ExportsResponse": {ExportsResponse{Data: []WireExport{done, failed}}, ExportsResponse{Data: []WireExport{}}},
 		"Module": {
 			Module{ID: ModuleID, Title: "Flows", Version: "v1.2.3", APIBase: "/v1", UIEntry: &ui, Capabilities: []string{"example"}},
 			Module{ID: ModuleID, Title: "Flows", Version: "dev", APIBase: "/v1", UIEntry: nil, Capabilities: []string{}},
@@ -296,6 +321,8 @@ func goldens() map[string][]any {
 			ErrorResponse{Error: ErrorBody{Code: ErrForbidden, Message: "this token may read but not change reference data"}},
 			ErrorResponse{Error: ErrorBody{Code: ErrNotFound, Message: "no flows from 198.51.100.77 in the last 1h; a longer window may find it"}},
 			ErrorResponse{Error: ErrorBody{Code: ErrInternal, Message: "internal error; the server log records the cause under ref=0123456789abcdef"}},
+			ErrorResponse{Error: ErrorBody{Code: ErrNotFound, Message: "this tenant has no export with that id"}},
+			ErrorResponse{Error: ErrorBody{Code: ErrUnavailable, Message: "this server has no export storage configured"}},
 		},
 	}
 }
@@ -368,8 +395,16 @@ func TestResponsesMatchTheirSchemas(t *testing.T) {
 			req.Header.Set("Authorization", "Bearer "+testToken)
 			rec := httptest.NewRecorder()
 			s.Handler().ServeHTTP(rec, req)
-			if rec.Code != http.StatusOK {
-				t.Errorf("%s %s answered %d to its example: %s", method, path, rec.Code, rec.Body)
+			// The one success status the operation documents: 200, or 202
+			// for one that starts work.
+			var success []int
+			for code := range op.Responses.Map() {
+				if n, err := strconv.Atoi(code); err == nil && n/100 == 2 {
+					success = append(success, n)
+				}
+			}
+			if len(success) != 1 || rec.Code != success[0] {
+				t.Errorf("%s %s answered %d to its example, documenting success as %v: %s", method, path, rec.Code, success, rec.Body)
 			}
 			resp := op.Responses.Status(rec.Code)
 			if resp == nil || resp.Value == nil {
@@ -490,6 +525,7 @@ var optionalByDesign = map[string]bool{
 	"RefInterfaceInput.name":        true,
 	"RefInterfaceInput.description": true,
 	"RefInterfaceInput.speed_bps":   true,
+	"ExportRequest.filter":          true,
 }
 
 // requestExamples is a valid body for each operation that takes one.
@@ -517,11 +553,9 @@ var requestExamples = map[string]string{
 	"GET /v1/exporters":                    "?window=24h",
 	"GET /v1/exporters/{ip}":               "?window=90m",
 	"GET /v1/exporters/{ip}/interfaces":    "?window=7d",
+	"POST /v1/exports": `{"time_range": {"from": "2026-11-30T00:00:00Z", "to": "2026-11-30T01:00:00.5Z"}, "format": "parquet",
+		"filter": {"dimension": "dst_port", "op": "in", "values": [443]}}`,
 }
-
-// pathExamples is a value for each path parameter that the fakes answer,
-// so a probe reaches its handler with a request a caller could send.
-var pathExamples = map[string]string{"ip": "192.0.2.1", "dim": "src_as"}
 
 // pathParams returns the {name} segments of a path or route pattern.
 func pathParams(path string) []string {
@@ -666,6 +700,8 @@ func TestParametersMatchTheContract(t *testing.T) {
 		"/v1/exporters/{ip}":            exportersParams,
 		"/v1/exporters/{ip}/interfaces": exportersParams,
 		"/v1/dimensions/{dim}/values":   valuesParams,
+		"/v1/exports":                   exportsParams,
+		"/v1/exports/{id}":              nil,
 	} {
 		var documented []string
 		for _, p := range doc.Paths.Find(path).Get.Parameters {
@@ -711,6 +747,8 @@ func TestParametersMatchTheContract(t *testing.T) {
 var pathParamCases = map[string]map[string]int{
 	"ip":  {"not-an-address": 400, "fe80::1%25eth0": 400, "198.51.100.77": 404, "::ffff:198.51.100.77": 404},
 	"dim": {"src_mac": 400, "SRC_AS": 400},
+	// An id that is not one answers as one that does not exist.
+	"id": {"not-an-id": 404, "0123456789ABCDEF0123456789ABCDEF": 404, "ffffffffffffffffffffffffffffffff": 404},
 }
 
 func TestPathParametersAreChecked(t *testing.T) {
@@ -759,6 +797,49 @@ func TestPathParametersAreChecked(t *testing.T) {
 	}
 }
 
+// TestPathParametersMatchTheContract: each {name} in a documented path is
+// a required path parameter of every operation on it and has an example,
+// and no operation documents a path parameter its path lacks. Route parity
+// compares paths as written, and ServeMux's {name} is the contract's, so
+// the routing table follows.
+func TestPathParametersMatchTheContract(t *testing.T) {
+	doc := loadContract(t)
+	wildcard := regexp.MustCompile(`\{([^}]+)\}`)
+	used := map[string]bool{}
+	for path, ops := range documented(t, doc) {
+		var inPath []string
+		for _, m := range wildcard.FindAllStringSubmatch(path, -1) {
+			inPath = append(inPath, m[1])
+			used[m[1]] = true
+			if _, ok := pathExamples[m[1]]; !ok {
+				t.Errorf("%s: pathExamples has no value for {%s}", path, m[1])
+			}
+		}
+		for method, op := range ops {
+			var params []string
+			for _, p := range op.Parameters {
+				if p.Value.In != "path" {
+					continue
+				}
+				params = append(params, p.Value.Name)
+				if !p.Value.Required {
+					t.Errorf("%s %s: path parameter %s is not required", method, path, p.Value.Name)
+				}
+			}
+			slices.Sort(params)
+			want := slices.Sorted(slices.Values(inPath))
+			if !slices.Equal(params, want) {
+				t.Errorf("%s %s documents path parameters %v; the path has %v", method, path, params, want)
+			}
+		}
+	}
+	for name := range pathExamples {
+		if !used[name] {
+			t.Errorf("pathExamples has {%s}, which no documented path takes", name)
+		}
+	}
+}
+
 // errQuerier fails every query with err.
 type errQuerier struct{ err error }
 
@@ -787,6 +868,9 @@ func (q errQuerier) Exporter(context.Context, query.ExporterRequest) (*query.Exp
 func (q errQuerier) ExporterInterfaces(context.Context, query.InterfacesRequest) (*query.Interfaces, error) {
 	return nil, q.err
 }
+func (q errQuerier) Export(context.Context, query.ExportRequest) (*query.ExportResult, error) {
+	return nil, q.err
+}
 
 // TestQueryErrorsAreDocumented drives every route that runs queries into
 // each kind of query failure, and checks the contract documents the status
@@ -802,7 +886,8 @@ func TestQueryErrorsAreDocumented(t *testing.T) {
 	checked := 0
 	for kind, ferr := range failures {
 		s, err := NewServer(Options{Reference: fakeRef{}, Tokens: []Token{{Name: "t", Token: apiToken(testToken)}},
-			Tenants: map[string]Tenant{DefaultTenant: {Query: errQuerier{ferr}}}, Logger: slog.New(slog.DiscardHandler)})
+			Tenants: map[string]Tenant{DefaultTenant: {Query: errQuerier{ferr}}}, Logger: slog.New(slog.DiscardHandler),
+			Exports: testExports(newFakeJobs())})
 		if err != nil {
 			t.Fatal(err)
 		}
