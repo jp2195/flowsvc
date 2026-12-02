@@ -16,10 +16,10 @@ import (
 type TopNRequest struct {
 	TimeRange  TimeRange `json:"time_range"`
 	Metric     Metric    `json:"metric"`
-	Dimensions []string  `json:"dimensions"`
-	Filter     *Filter   `json:"filter"`
+	Dimensions []string  `json:"dimensions,omitempty"`
+	Filter     *Filter   `json:"filter,omitempty"`
 	// Limit is how many keys to return. 0 means DefaultTopNLimit.
-	Limit int `json:"limit"`
+	Limit int `json:"limit,omitempty"`
 }
 
 // Top-N limits.

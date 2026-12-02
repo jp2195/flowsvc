@@ -13,10 +13,10 @@ import (
 type SankeyRequest struct {
 	TimeRange  TimeRange `json:"time_range"`
 	Metric     Metric    `json:"metric"`
-	Dimensions []string  `json:"dimensions"`
-	Filter     *Filter   `json:"filter"`
+	Dimensions []string  `json:"dimensions,omitempty"`
+	Filter     *Filter   `json:"filter,omitempty"`
 	// Limit is how many paths to draw. 0 means DefaultSankeyLimit.
-	Limit int `json:"limit"`
+	Limit int `json:"limit,omitempty"`
 }
 
 // Sankey limits.

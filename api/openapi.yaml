@@ -30,6 +30,27 @@ tags:
 
 paths:
   /v1/query/timeseries:
+    get:
+      operationId: queryTimeseriesLink
+      tags: [query]
+      summary: The same time series query, as a link.
+      description: >
+        Answers exactly as POST does, for the query carried in q, so that a
+        view can be shared as a URL. meta.q in any answer is its query's
+        canonical q.
+      parameters:
+        - $ref: "#/components/parameters/q"
+      responses:
+        "200":
+          description: The answer, as POST gives it.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TimeseriesResponse" }
+        "400": { $ref: "#/components/responses/InvalidParam" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "422": { $ref: "#/components/responses/LimitExceeded" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "500": { $ref: "#/components/responses/Internal" }
     post:
       operationId: queryTimeseries
       tags: [query]
@@ -62,6 +83,27 @@ paths:
         "500": { $ref: "#/components/responses/Internal" }
 
   /v1/query/topn:
+    get:
+      operationId: queryTopNLink
+      tags: [query]
+      summary: The same top-N query, as a link.
+      description: >
+        Answers exactly as POST does, for the query carried in q, so that a
+        view can be shared as a URL. meta.q in any answer is its query's
+        canonical q.
+      parameters:
+        - $ref: "#/components/parameters/q"
+      responses:
+        "200":
+          description: The answer, as POST gives it.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TopNResponse" }
+        "400": { $ref: "#/components/responses/InvalidParam" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "422": { $ref: "#/components/responses/LimitExceeded" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "500": { $ref: "#/components/responses/Internal" }
     post:
       operationId: queryTopN
       tags: [query]
@@ -91,6 +133,27 @@ paths:
         "500": { $ref: "#/components/responses/Internal" }
 
   /v1/query/sankey:
+    get:
+      operationId: querySankeyLink
+      tags: [query]
+      summary: The same Sankey query, as a link.
+      description: >
+        Answers exactly as POST does, for the query carried in q, so that a
+        view can be shared as a URL. meta.q in any answer is its query's
+        canonical q.
+      parameters:
+        - $ref: "#/components/parameters/q"
+      responses:
+        "200":
+          description: The answer, as POST gives it.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SankeyResponse" }
+        "400": { $ref: "#/components/responses/InvalidParam" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "422": { $ref: "#/components/responses/LimitExceeded" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "500": { $ref: "#/components/responses/Internal" }
     post:
       operationId: querySankey
       tags: [query]
@@ -751,6 +814,16 @@ components:
       in: query
       description: Rows to skip. Absent means 0.
       schema: { type: integer, minimum: 0 }
+    q:
+      name: q
+      in: query
+      required: true
+      description: >
+        The query's JSON request body, base64url-encoded (RFC 4648 section
+        5; padding optional), and the only parameter. An answer's meta.q is
+        the canonical form: the query re-encoded from what was understood,
+        so links to one query are one link.
+      schema: { type: string }
 
   responses:
     InvalidParam:
@@ -1175,8 +1248,13 @@ components:
 
     RangeMeta:
       type: object
-      required: [source, metric, dimensions, time_range]
+      required: [q, source, metric, dimensions, time_range]
       properties:
+        q:
+          type: string
+          description: >
+            The query's canonical q: GET this path with it to ask the same
+            query again.
         source:
           type: string
           enum: [raw, rollup_1m, rollup_1h]
@@ -1387,8 +1465,13 @@ components:
 
     QueryMeta:
       type: object
-      required: [source, granularity, metric, dimensions, time_range]
+      required: [q, source, granularity, metric, dimensions, time_range]
       properties:
+        q:
+          type: string
+          description: >
+            The query's canonical q: GET this path with it to ask the same
+            query again.
         source:
           type: string
           enum: [raw, rollup_1m, rollup_1h]

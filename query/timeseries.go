@@ -18,11 +18,11 @@ type TimeseriesRequest struct {
 	TimeRange   TimeRange `json:"time_range"`
 	Granularity string    `json:"granularity"`
 	Metric      Metric    `json:"metric"`
-	Dimensions  []string  `json:"dimensions"`
-	Filter      *Filter   `json:"filter"`
+	Dimensions  []string  `json:"dimensions,omitempty"`
+	Filter      *Filter   `json:"filter,omitempty"`
 	// Limit is how many series to return, ranked by the metric's total;
 	// the rest are summed into one "other" series. 0 means DefaultLimit.
-	Limit int `json:"limit"`
+	Limit int `json:"limit,omitempty"`
 }
 
 // Series limits for a timeseries.

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -42,53 +43,59 @@ const timeFormat = "2006-01-02T15:04:05Z"
 
 // handleTimeseries answers POST /v1/query/timeseries.
 func (s *Server) handleTimeseries(w http.ResponseWriter, r *http.Request) {
-	answer(s, w, r, func(ctx context.Context, q Querier, req query.TimeseriesRequest) (any, error) {
+	answer(s, w, r, func(ctx context.Context, q Querier, req query.TimeseriesRequest, link string) (any, error) {
 		ts, err := q.Timeseries(ctx, req)
 		if err != nil {
 			return nil, err
 		}
-		return newTimeseriesResponse(ts), nil
+		resp := newTimeseriesResponse(ts)
+		resp.Meta.Q = link
+		return resp, nil
 	})
 }
 
 // handleTopN answers POST /v1/query/topn.
 func (s *Server) handleTopN(w http.ResponseWriter, r *http.Request) {
-	answer(s, w, r, func(ctx context.Context, q Querier, req query.TopNRequest) (any, error) {
+	answer(s, w, r, func(ctx context.Context, q Querier, req query.TopNRequest, link string) (any, error) {
 		t, err := q.TopN(ctx, req)
 		if err != nil {
 			return nil, err
 		}
-		return newTopNResponse(t), nil
+		resp := newTopNResponse(t)
+		resp.Meta.Q = link
+		return resp, nil
 	})
 }
 
 // handleSankey answers POST /v1/query/sankey.
 func (s *Server) handleSankey(w http.ResponseWriter, r *http.Request) {
-	answer(s, w, r, func(ctx context.Context, q Querier, req query.SankeyRequest) (any, error) {
+	answer(s, w, r, func(ctx context.Context, q Querier, req query.SankeyRequest, link string) (any, error) {
 		sk, err := q.Sankey(ctx, req)
 		if err != nil {
 			return nil, err
 		}
-		return newSankeyResponse(sk), nil
+		resp := newSankeyResponse(sk)
+		resp.Meta.Q = link
+		return resp, nil
 	})
 }
 
-// answer serves a POST query: decode the body, answer from the cache if
-// the tenant asked the same within its TTL, and otherwise ask the
-// tenant's Querier and remember the answer. Only answers are cached, never
-// errors.
-func answer[Req any](s *Server, w http.ResponseWriter, r *http.Request, ask func(context.Context, Querier, Req) (any, error)) {
+// answer serves a query, POSTed or linked with GET: decode it, answer
+// from the cache if the tenant asked the same within its TTL, and
+// otherwise ask the tenant's Querier and remember the answer. Only answers
+// are cached, never errors. ask is given the query's canonical q, for its
+// answer's meta.
+func answer[Req any](s *Server, w http.ResponseWriter, r *http.Request, ask func(context.Context, Querier, Req, string) (any, error)) {
 	var req Req
 	if !s.decode(w, r, &req) {
 		return
 	}
 	tenant, q := s.tenant(r)
-	key := ""
+	link := Link(req)
+	// By path, not pattern: a GET with q and the POST it encodes are the
+	// same query.
+	key := tenant + "\x00" + r.URL.Path + "\x00" + link
 	if s.cache != nil {
-		// The decoded request, re-encoded, so spacing and key order in the
-		// body do not matter.
-		canonical, _ := json.Marshal(req)
-		key = tenant + "\x00" + r.Pattern + "\x00" + string(canonical)
 		if body, ok := s.cache.get(key); ok {
 			s.metrics.cache.WithLabelValues("hit").Inc()
 			writeBody(w, http.StatusOK, body)
@@ -98,7 +105,7 @@ func answer[Req any](s *Server, w http.ResponseWriter, r *http.Request, ask func
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), queryTimeout)
 	defer cancel()
-	resp, err := ask(ctx, q, req)
+	resp, err := ask(ctx, q, req, link)
 	if err != nil {
 		s.writeQueryError(w, r, err)
 		return
@@ -195,38 +202,88 @@ func (s *Server) handleDimensions(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, newCatalog())
 }
 
-// decode reads a JSON request body into v, refusing unknown fields,
-// duplicate keys, trailing data and bodies over maxBodyBytes. On failure it
-// has written the 400 and returns false.
+// decode reads a query into v: a POST's JSON body, or a GET's q
+// parameter, the same JSON as base64url. Either way unknown fields,
+// duplicate keys, trailing data and more than maxBodyBytes of JSON are
+// refused. On failure it has written the 400 and returns false.
 func (s *Server) decode(w http.ResponseWriter, r *http.Request, v any) bool {
 	return s.decodeLimited(w, r, v, maxBodyBytes)
 }
 
 // decodeLimited is decode with a body cap of its own.
 func (s *Server) decodeLimited(w http.ResponseWriter, r *http.Request, v any, limit int64) bool {
-	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
-	if err == nil {
-		err = checkDuplicateKeys(body)
-	}
-	if err == nil {
-		dec := json.NewDecoder(bytes.NewReader(body))
-		dec.DisallowUnknownFields()
-		err = dec.Decode(v)
-		if err == nil {
-			if _, terr := dec.Token(); !errors.Is(terr, io.EOF) {
-				err = errors.New("unexpected data after the JSON object")
-			}
-		}
-	}
-	if err != nil {
+	var body []byte
+	var err error
+	where := "body"
+	if r.Method == http.MethodGet {
+		where = "q"
+		body, err = queryParam(r)
+	} else {
+		body, err = io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
 		var tooBig *http.MaxBytesError
 		if errors.As(err, &tooBig) {
 			err = fmt.Errorf("larger than %d bytes", limit)
 		}
-		writeError(w, http.StatusBadRequest, ErrInvalidParam, "body: "+err.Error())
+	}
+	if err == nil {
+		err = decodeJSON(body, v)
+	}
+	if err != nil {
+		writeError(w, http.StatusBadRequest, ErrInvalidParam, where+": "+err.Error())
 		return false
 	}
 	return true
+}
+
+// queryParam returns a GET query's q parameter, decoded from base64url.
+// q must be the only parameter, given once.
+func queryParam(r *http.Request) ([]byte, error) {
+	params := r.URL.Query()
+	for name, vals := range params {
+		if name != "q" {
+			return nil, fmt.Errorf("unknown parameter %q; a query travels whole in q", name)
+		}
+		if len(vals) != 1 {
+			return nil, fmt.Errorf("given %d times", len(vals))
+		}
+	}
+	q := params.Get("q")
+	if q == "" {
+		return nil, errors.New("required: the query as base64url-encoded JSON")
+	}
+	if len(q) > base64.RawURLEncoding.EncodedLen(maxBodyBytes) {
+		return nil, fmt.Errorf("longer than %d bytes of JSON", maxBodyBytes)
+	}
+	b, err := base64.RawURLEncoding.DecodeString(strings.TrimRight(q, "="))
+	if err != nil {
+		return nil, errors.New("not base64url")
+	}
+	return b, nil
+}
+
+// decodeJSON decodes body into v, refusing unknown fields, duplicate keys
+// and trailing data.
+func decodeJSON(body []byte, v any) error {
+	if err := checkDuplicateKeys(body); err != nil {
+		return err
+	}
+	dec := json.NewDecoder(bytes.NewReader(body))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(v); err != nil {
+		return err
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return errors.New("unexpected data after the JSON object")
+	}
+	return nil
+}
+
+// Link returns a query's canonical q: its JSON, re-encoded from the
+// decoded request so that spacing, key order and omitted defaults do not
+// matter, as base64url.
+func Link(req any) string {
+	b, _ := json.Marshal(req)
+	return base64.RawURLEncoding.EncodeToString(b)
 }
 
 // checkDuplicateKeys refuses an object that names a key twice. Go keeps the
@@ -339,6 +396,8 @@ type WireSeries struct {
 
 // QueryMeta says how a query was answered.
 type QueryMeta struct {
+	// Q is the query's canonical q, for GET links to it.
+	Q           string        `json:"q"`
 	Source      string        `json:"source"`
 	Granularity string        `json:"granularity"`
 	Metric      string        `json:"metric"`
@@ -376,6 +435,8 @@ func newTimeseriesResponse(ts *query.Timeseries) TimeseriesResponse {
 
 // RangeMeta says how a query over a whole time range was answered.
 type RangeMeta struct {
+	// Q is the query's canonical q, for GET links to it.
+	Q          string        `json:"q"`
 	Source     string        `json:"source"`
 	Metric     string        `json:"metric"`
 	Dimensions []string      `json:"dimensions"`

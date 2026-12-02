@@ -11,6 +11,7 @@ package api
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -491,6 +492,14 @@ var requestExamples = map[string]string{
 	"PUT /v1/reference/interfaces":         `{"rows": [{"exporter_ip": "192.0.2.1", "if_index": 512, "name": "et-0/0/2", "speed_bps": 100000000000}]}`,
 	"POST /v1/reference/interfaces/delete": `{"keys": [{"exporter_ip": "192.0.2.1", "if_index": 512}]}`,
 	"POST /v1/reference/interfaces/import": "?source=snmp&allow_empty=true\nexporter_ip,if_index,name\n",
+}
+
+// Each query's GET link example is its POST example, as q.
+func init() {
+	for _, path := range []string{"/v1/query/timeseries", "/v1/query/topn", "/v1/query/sankey"} {
+		body := requestExamples["POST "+path]
+		requestExamples["GET "+path] = "?q=" + base64.RawURLEncoding.EncodeToString([]byte(body))
+	}
 }
 
 // validateRequest checks a request body against the operation's schema.
