@@ -747,6 +747,43 @@ paths:
         "429": { $ref: "#/components/responses/RateLimited" }
         "500": { $ref: "#/components/responses/Internal" }
 
+  /v1/dimensions/{dim}/values:
+    get:
+      operationId: getDimensionValues
+      tags: [query]
+      summary: A dimension's values that saw traffic, for autocomplete.
+      description: >
+        The busiest values of a dimension that match what was typed: from
+        the last day of the hourly rollup for a dimension the rollups carry,
+        from the last hour of raw flows otherwise. An integer or an address
+        matches by prefix, any other string by any part, ignoring case; an
+        exporter also matches by its name. Runs as the caller's tenant,
+        under its limits, like a query.
+      parameters:
+        - name: dim
+          in: path
+          required: true
+          schema: { $ref: "#/components/schemas/DimensionName" }
+        - name: q
+          in: query
+          description: What was typed. Absent matches every value.
+          schema: { type: string, maxLength: 100 }
+        - name: limit
+          in: query
+          description: How many values. Absent means 10.
+          schema: { type: integer, minimum: 1, maximum: 50 }
+      responses:
+        "200":
+          description: The values, busiest first.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ValuesResponse" }
+        "400": { $ref: "#/components/responses/InvalidParam" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "422": { $ref: "#/components/responses/LimitExceeded" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "500": { $ref: "#/components/responses/Internal" }
+
   /v1/module:
     get:
       operationId: getModule
@@ -1076,6 +1113,36 @@ components:
       properties:
         seen: { type: integer, description: "Seen in traffic in the window." }
         named: { type: integer, description: "Of those, how many reference data names." }
+
+    ValuesResponse:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          type: array
+          description: Busiest first. Empty when nothing matched.
+          items:
+            type: object
+            required: [value, label, bytes]
+            properties:
+              value:
+                type: [integer, string]
+                description: As a key of the same dimension elsewhere; addresses in plain form.
+              label:
+                type: [string, "null"]
+                description: What reference data calls it; exporters only, null when unnamed.
+              bytes: { type: number, description: "In the window." }
+        meta:
+          type: object
+          required: [source, time_range]
+          properties:
+            source: { type: string, enum: [raw, rollup_1h] }
+            time_range:
+              type: object
+              required: [from, to]
+              properties:
+                from: { type: string, format: date-time }
+                to: { type: string, format: date-time }
 
     RefImport:
       type: object

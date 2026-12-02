@@ -151,3 +151,21 @@ func TestCoverageWire(t *testing.T) {
 		t.Errorf("a database failure: %d", code)
 	}
 }
+
+func TestValuesEndpoint(t *testing.T) {
+	s := newTestServer(t)
+	rec := send(s, testToken, "GET", "/v1/dimensions/exporter_ip/values?q=edge&limit=5", "")
+	for _, want := range []string{`{"value":"192.0.2.1","label":"edge1-ams1","bytes":3510}`, `{"value":64496,"label":null,"bytes":3000}`, `"source":"rollup_1h"`} {
+		if !strings.Contains(rec.Body.String(), want) {
+			t.Errorf("values lack %s:\n%s", want, rec.Body)
+		}
+	}
+	for _, q := range []string{"?limit=0", "?limit=51", "?dim=src_as", "?q=a&q=b"} {
+		if r := send(s, testToken, "GET", "/v1/dimensions/src_as/values"+q, ""); r.Code != 400 {
+			t.Errorf("%s: %d, want 400", q, r.Code)
+		}
+	}
+	if r := send(s, testToken, "GET", "/v1/dimensions/src_as/values?q=fail", ""); r.Code != 500 {
+		t.Errorf("a database failure: %d", r.Code)
+	}
+}

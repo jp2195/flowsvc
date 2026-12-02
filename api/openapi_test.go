@@ -198,6 +198,7 @@ func goldens() map[string][]any {
 	topn, sankey := goldenTopN(), goldenSankey()
 	flows := goldenFlows()
 	cov := goldenCoverage()
+	vals := goldenValues()
 	prefixRows, _ := fakeRef{}.List(context.Background(), refdata.KindPrefixes)
 	deviceRows, _ := fakeRef{}.List(context.Background(), refdata.KindDevices)
 	ifRows, _ := fakeRef{}.List(context.Background(), refdata.KindInterfaces)
@@ -259,6 +260,7 @@ func goldens() map[string][]any {
 		"WriteResponse":     {WriteResponse{Data: WriteResult{Rows: 2}}},
 		"CoverageResponse":  {newCoverageResponse(&cov), newCoverageResponse(&query.Coverage{Blocks: []query.Block{}})},
 		"NamedCount":        {NamedCount{Seen: 3, Named: 1}},
+		"ValuesResponse":    {newValuesResponse(&vals), newValuesResponse(&query.Values{Source: query.SourceRaw, Values: []query.Value{}})},
 		"ImportResponse": {ImportResponse{Data: WireImportResult{Source: "ipam", Generation: "1796170000123456789", Rows: 1}},
 			ImportResponse{Data: WireImportResult{Source: "ipam", Generation: "1", Rows: 0, Warning: &importWarn}}},
 		"Module": {
@@ -333,14 +335,24 @@ func TestResponsesMatchTheirSchemas(t *testing.T) {
 				validateRequest(t, op, method+" "+path, payload)
 				body = strings.NewReader(payload)
 			}
+			needsQuery := false
 			for _, p := range op.Parameters {
-				if p.Value.Required {
-					if query == "" {
-						t.Errorf("%s %s has required parameters but requestExamples has no query string", method, path)
+				switch {
+				case p.Value.In == "path":
+					v, ok := pathExamples[p.Value.Name]
+					if !ok {
+						t.Errorf("%s %s: no pathExamples entry for {%s}", method, path, p.Value.Name)
 					}
-					target = path + query
-					break
+					target = strings.Replace(target, "{"+p.Value.Name+"}", v, 1)
+				case p.Value.Required:
+					needsQuery = true
 				}
+			}
+			if needsQuery {
+				if query == "" {
+					t.Errorf("%s %s has required parameters but requestExamples has no query string", method, path)
+				}
+				target += query
 			}
 			req := httptest.NewRequest(method, target, body)
 			req.Header.Set("Authorization", "Bearer "+testToken)
@@ -469,6 +481,9 @@ var optionalByDesign = map[string]bool{
 	"RefInterfaceInput.description": true,
 	"RefInterfaceInput.speed_bps":   true,
 }
+
+// pathExamples fills each path parameter for the operations that have one.
+var pathExamples = map[string]string{"dim": "src_as"}
 
 // requestExamples is a valid body for each operation that takes one.
 var requestExamples = map[string]string{
@@ -602,12 +617,13 @@ func TestRequestBoundsMatchTheContract(t *testing.T) {
 func TestParametersMatchTheContract(t *testing.T) {
 	doc := loadContract(t)
 	for path, takes := range map[string][]string{
-		"/v1/flows":                flowsParams,
-		"/v1/reference/prefixes":   refParams,
-		"/v1/reference/devices":    refParams,
-		"/v1/reference/interfaces": refParams,
-		"/v1/reference/imports":    importsParams,
-		"/v1/reference/coverage":   coverageParams,
+		"/v1/flows":                   flowsParams,
+		"/v1/reference/prefixes":      refParams,
+		"/v1/reference/devices":       refParams,
+		"/v1/reference/interfaces":    refParams,
+		"/v1/reference/imports":       importsParams,
+		"/v1/reference/coverage":      coverageParams,
+		"/v1/dimensions/{dim}/values": valuesParams,
 	} {
 		var documented []string
 		for _, p := range doc.Paths.Find(path).Get.Parameters {
@@ -635,6 +651,9 @@ func (q errQuerier) Flows(context.Context, query.FlowsRequest) (*query.Flows, er
 	return nil, q.err
 }
 func (q errQuerier) Coverage(context.Context, query.CoverageRequest) (*query.Coverage, error) {
+	return nil, q.err
+}
+func (q errQuerier) Values(context.Context, query.ValuesRequest) (*query.Values, error) {
 	return nil, q.err
 }
 
