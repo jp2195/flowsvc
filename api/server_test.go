@@ -41,7 +41,7 @@ func TestNewServerRefusesBadTokens(t *testing.T) {
 		"duplicate name": {{Name: "a", Token: apiToken("s3cr3t-1")}, {Name: "a", Token: apiToken("s3cr3t-2")}},
 		"shared token":   {{Name: "a", Token: apiToken("s3cr3t-1")}, {Name: "b", Token: apiToken("s3cr3t-1")}},
 	} {
-		_, err := NewServer(Options{Tokens: tokens})
+		_, err := NewServer(Options{Reference: fakeRef{}, Tokens: tokens})
 		if err == nil {
 			t.Errorf("%s: accepted", name)
 		} else if strings.Contains(err.Error(), "s3cr3t") {
@@ -77,7 +77,7 @@ func (q recordingQuerier) Timeseries(ctx context.Context, r query.TimeseriesRequ
 // TestTokensQueryAsTheirTenant: each token's queries go to its tenant.
 func TestTokensQueryAsTheirTenant(t *testing.T) {
 	var asked string
-	s, err := NewServer(Options{
+	s, err := NewServer(Options{Reference: fakeRef{},
 		Tokens: []Token{
 			{Name: "ops", Token: apiToken("ops-token")},
 			{Name: "grafana", Token: apiToken("grafana-token"), Tenant: "noc"},
@@ -103,7 +103,7 @@ func TestTokensQueryAsTheirTenant(t *testing.T) {
 }
 
 func TestGate(t *testing.T) {
-	s, err := NewServer(Options{Tenants: map[string]Tenant{DefaultTenant: {Query: fakeQuerier{}}}, Tokens: []Token{
+	s, err := NewServer(Options{Reference: fakeRef{}, Tenants: map[string]Tenant{DefaultTenant: {Query: fakeQuerier{}}}, Tokens: []Token{
 		{Name: "alpha", Token: apiToken("alpha-token")},
 		{Name: "beta", Token: apiToken("beta-token")},
 	}})

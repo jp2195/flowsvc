@@ -44,7 +44,7 @@ func send(s *Server, token, method, path, body string) *httptest.ResponseRecorde
 }
 
 func TestRateLimit(t *testing.T) {
-	s, err := NewServer(Options{
+	s, err := NewServer(Options{Reference: fakeRef{},
 		Tokens: []Token{
 			{Name: "a", Token: apiToken("a-token"), Tenant: "slow"},
 			{Name: "b", Token: apiToken("b-token"), Tenant: "slow"},
@@ -95,7 +95,7 @@ func TestBadLimitsAreRefused(t *testing.T) {
 		"negative rate": {Query: fakeQuerier{}, RequestsPerSecond: -1, Burst: 1},
 		"no burst":      {Query: fakeQuerier{}, RequestsPerSecond: 1},
 	} {
-		_, err := NewServer(Options{Tokens: []Token{{Name: "a", Token: apiToken("t")}},
+		_, err := NewServer(Options{Reference: fakeRef{}, Tokens: []Token{{Name: "a", Token: apiToken("t")}},
 			Tenants: map[string]Tenant{DefaultTenant: tn}})
 		if err == nil {
 			t.Errorf("%s: accepted", name)
@@ -105,7 +105,7 @@ func TestBadLimitsAreRefused(t *testing.T) {
 
 func TestCache(t *testing.T) {
 	var n atomic.Int64
-	s, err := NewServer(Options{
+	s, err := NewServer(Options{Reference: fakeRef{},
 		Tokens: []Token{
 			{Name: "a", Token: apiToken("a-token")},
 			{Name: "b", Token: apiToken("b-token")},

@@ -99,7 +99,7 @@ func TestLimitsAndQuotas(t *testing.T) {
 // reference, and only the log, under that reference, holds the cause.
 func TestInternalErrorsGoToTheLog(t *testing.T) {
 	var log bytes.Buffer
-	s, err := NewServer(Options{
+	s, err := NewServer(Options{Reference: fakeRef{},
 		Tokens:  []Token{{Name: "ops", Token: apiToken(testToken)}},
 		Tenants: map[string]Tenant{DefaultTenant: {Query: fakeQuerier{}}}, Logger: slog.New(slog.NewTextHandler(&log, nil)),
 	})

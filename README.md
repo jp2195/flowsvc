@@ -15,7 +15,9 @@ and raw flows where they must, and pages through raw flows
 (`GET /v1/flows`); `GET /v1/dimensions` lists what a query may ask for, and
 `/v1/openapi.yaml` is the contract. Each token belongs to a tenant whose
 queries run as its own ClickHouse user, under that user's settings profile
-and quota: see [docs/tenants.md](docs/tenants.md).
+and quota: see [docs/tenants.md](docs/tenants.md). `/v1/reference/*` lists
+reference data and its import history, through a connection of its own as
+a `flow_ref` user (`reference_clickhouse_dsn`).
 
 | Command | Role |
 |---|---|

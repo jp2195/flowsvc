@@ -34,6 +34,7 @@ import (
 	"github.com/jp2195/flowsvc/api"
 	"github.com/jp2195/flowsvc/deploy/clickhouse"
 	"github.com/jp2195/flowsvc/query"
+	"github.com/jp2195/flowsvc/refdata"
 )
 
 // Listener timeouts. WriteTimeout covers handler time as well as the write,
@@ -102,9 +103,25 @@ func run(ctx context.Context, cfg Config, onListen func(apiAddr, metricsAddr str
 		tenants[tc.name] = api.Tenant{Query: query.New(pool, tc.db), RequestsPerSecond: tc.rps, Burst: tc.burst}
 		pings = append(pings, func(ctx context.Context) error { return redact.Err(pool.Ping(ctx)) })
 	}
+	// Reference data has a connection of its own, as a flow_ref user:
+	// tenants' users read flows and nothing else.
+	refOpts, refDB, err := cfg.reference()
+	if err != nil {
+		return err
+	}
+	refPool, err := chpool.New(ctx, chpool.Options{ClientOptions: refOpts, MaxConns: 4})
+	if err != nil {
+		return fmt.Errorf("reference: connect clickhouse: %w", redact.Err(err))
+	}
+	defer refPool.Close()
+	if err := checkSchema(ctx, refPool, refDB); err != nil {
+		return fmt.Errorf("reference: %w", err)
+	}
+	pings = append(pings, func(ctx context.Context) error { return redact.Err(refPool.Ping(ctx)) })
+
 	srv, err := api.NewServer(api.Options{
 		Tokens: cfg.Tokens, Version: buildinfo.Version, Tenants: tenants, CacheTTL: cfg.cacheTTL(),
-		Logger: slog.Default(),
+		Reference: refdata.NewStore(refPool, refDB), Logger: slog.Default(),
 	})
 	if err != nil {
 		return err

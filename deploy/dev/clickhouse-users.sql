@@ -17,3 +17,8 @@ SET DEFAULT ROLE flow_read TO flowsvc_grafana;
 CREATE USER IF NOT EXISTS flowsvc_api IDENTIFIED BY 'flowsvc_api' SETTINGS readonly = 1;
 GRANT flow_read TO flowsvc_api;
 SET DEFAULT ROLE flow_read TO flowsvc_api;
+
+-- flow-api's reference-data connection, and flowctl ref's default user.
+CREATE USER IF NOT EXISTS flowsvc_ref IDENTIFIED BY 'flowsvc_ref';
+GRANT flow_ref TO flowsvc_ref;
+SET DEFAULT ROLE flow_ref TO flowsvc_ref;

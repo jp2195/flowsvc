@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -22,6 +23,7 @@ import (
 	"github.com/jp2195/flowsvc/api"
 	"github.com/jp2195/flowsvc/chtest"
 	"github.com/jp2195/flowsvc/deploy/clickhouse"
+	"github.com/jp2195/flowsvc/refdata"
 )
 
 func writeFile(t *testing.T, name, body string) string {
@@ -100,12 +102,24 @@ func liveConfig(t *testing.T) (Config, *ch.Client, string) {
 	})
 	chtest.Exec(t, c, "GRANT flow_read TO "+user)
 	chtest.Exec(t, c, "SET DEFAULT ROLE flow_read TO "+user)
+	// And a flow_ref user, for reference data.
+	refUser := "fr_" + hex.EncodeToString(b[:])
+	chtest.Exec(t, c, "CREATE USER "+refUser+" IDENTIFIED WITH sha256_password BY '"+pass+"'")
+	t.Cleanup(func() {
+		if c2, err := ch.Dial(context.Background(), chtest.Options()); err == nil {
+			_ = c2.Do(context.Background(), ch.Query{Body: "DROP USER IF EXISTS " + refUser})
+			c2.Close()
+		}
+	})
+	chtest.Exec(t, c, "GRANT flow_ref TO "+refUser)
+	chtest.Exec(t, c, "SET DEFAULT ROLE flow_ref TO "+refUser)
 	o := chtest.Options()
 	return Config{
-		Listen:        "127.0.0.1:0",
-		MetricsListen: "127.0.0.1:0",
-		ClickHouseDSN: secret.NewClickHouseDSN("clickhouse://" + user + ":" + pass + "@" + o.Address + "/" + db),
-		Tokens:        []api.Token{{Name: "ops", Token: secret.NewAPIToken("ops-token")}},
+		Listen:                 "127.0.0.1:0",
+		MetricsListen:          "127.0.0.1:0",
+		ClickHouseDSN:          secret.NewClickHouseDSN("clickhouse://" + user + ":" + pass + "@" + o.Address + "/" + db),
+		ReferenceClickHouseDSN: secret.NewClickHouseDSN("clickhouse://" + refUser + ":" + pass + "@" + o.Address + "/" + db),
+		Tokens:                 []api.Token{{Name: "ops", Token: secret.NewAPIToken("ops-token")}},
 	}, c, db
 }
 
@@ -190,6 +204,28 @@ func TestRun(t *testing.T) {
 		"&filter=" + url.QueryEscape(`{"dimension": "dst_port", "op": "in", "values": [443]}`)
 	if code, body := get(t, flowsURL, "ops-token"); code != 200 || !strings.Contains(body, `"data":[]`) {
 		t.Errorf("/v1/flows = %d %s", code, body)
+	}
+	// Reference data through the flow_ref connection: a row an operator set
+	// with flowctl's store, and the empty import history.
+	refOpts, refDB, err := cfg.reference()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rc, err := ch.Dial(context.Background(), refOpts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rc.Close()
+	if err := refdata.NewStore(rc, refDB).As("someone").Set(context.Background(), refdata.Set{Kind: refdata.KindPrefixes,
+		Prefixes: []refdata.Prefix{{Prefix: netip.MustParsePrefix("192.0.2.0/24"), Site: "ams1"}}}); err != nil {
+		t.Fatal(err)
+	}
+	if code, body := get(t, base+"/v1/reference/prefixes?q=192.0.2.9", "ops-token"); code != 200 ||
+		!strings.Contains(body, `"prefix":"192.0.2.0/24","site":"ams1"`) || !strings.Contains(body, `"changed_by":"someone"`) {
+		t.Errorf("/v1/reference/prefixes = %d %s", code, body)
+	}
+	if code, body := get(t, base+"/v1/reference/imports", "ops-token"); code != 200 || body != "{\"data\":[]}\n" {
+		t.Errorf("/v1/reference/imports = %d %q", code, body)
 	}
 	if code, body := get(t, base+"/v1/dimensions", "ops-token"); code != 200 || !strings.Contains(body, `"name":"src_as"`) {
 		t.Errorf("/v1/dimensions = %d %s", code, body)
@@ -369,5 +405,20 @@ func TestRunRefusesABrokenTenant(t *testing.T) {
 	defer cancel()
 	if err := run(ctx, cfg, nil); err == nil || !strings.Contains(err.Error(), "tenant noc") {
 		t.Errorf("run = %v, want the noc tenant's failure", err)
+	}
+}
+
+// TestRunRefusesABrokenReference: a reference connection that cannot read
+// ClickHouse, here a user that does not exist,
+// stops flow-api at startup, naming the connection.
+func TestRunRefusesABrokenReference(t *testing.T) {
+	cfg, _, _ := liveConfig(t)
+	o := chtest.Options()
+	_, db, _ := cfg.clickHouse()
+	cfg.ReferenceClickHouseDSN = secret.NewClickHouseDSN("clickhouse://nobody:wrong@" + o.Address + "/" + db)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	if err := run(ctx, cfg, nil); err == nil || !strings.Contains(err.Error(), "reference") {
+		t.Errorf("run = %v, want the reference connection's failure", err)
 	}
 }

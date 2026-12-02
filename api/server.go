@@ -11,6 +11,7 @@ package api
 
 import (
 	_ "embed"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -36,6 +37,8 @@ type Options struct {
 	// Tenants answer the query endpoints, each under its own ClickHouse
 	// user and request limit. Every token's tenant must be here.
 	Tenants map[string]Tenant
+	// Reference reads reference data. Required.
+	Reference Reference
 	// CacheTTL is how long a query answer is reused for the same tenant
 	// and request; 0 caches nothing.
 	CacheTTL time.Duration
@@ -81,6 +84,10 @@ func (s *Server) routes() []route {
 		{pattern: "POST /v1/query/sankey", queries: true, handler: s.handleSankey},
 		{pattern: "GET /v1/flows", queries: true, handler: s.handleFlows},
 		{pattern: "GET /v1/dimensions", handler: s.handleDimensions},
+		{pattern: "GET /v1/reference/prefixes", handler: s.handlePrefixes},
+		{pattern: "GET /v1/reference/devices", handler: s.handleDevices},
+		{pattern: "GET /v1/reference/interfaces", handler: s.handleInterfaces},
+		{pattern: "GET /v1/reference/imports", handler: s.handleImports},
 		{pattern: "GET /v1/module", handler: s.handleModule},
 		{pattern: "GET /v1/openapi.yaml", public: true, handler: s.serveOpenAPI},
 	}
@@ -92,6 +99,9 @@ func NewServer(opts Options) (*Server, error) {
 	auth, err := newAuth(opts.Tokens)
 	if err != nil {
 		return nil, fmt.Errorf("api: %w", err)
+	}
+	if opts.Reference == nil {
+		return nil, errors.New("api: no Reference")
 	}
 	s := &Server{opts: opts, logger: opts.Logger, tenantOf: map[string]string{}, limiters: map[string]*rate.Limiter{}}
 	for _, t := range opts.Tokens {

@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -125,6 +126,21 @@ func (s *Server) handleFlows(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, newFlowsResponse(f))
 }
 
+// params returns r's query parameters, refusing any not in allowed and
+// any given more than once.
+func params(r *http.Request, allowed []string) (url.Values, error) {
+	q := r.URL.Query()
+	for name, vals := range q {
+		if !slices.Contains(allowed, name) {
+			return nil, fmt.Errorf("unknown parameter %q", name)
+		}
+		if len(vals) != 1 {
+			return nil, fmt.Errorf("%s: given %d times", name, len(vals))
+		}
+	}
+	return q, nil
+}
+
 // flowsParams are the parameters GET /v1/flows takes.
 var flowsParams = []string{"from", "to", "limit", "cursor", "filter"}
 
@@ -132,14 +148,9 @@ var flowsParams = []string{"from", "to", "limit", "cursor", "filter"}
 // filter is a JSON filter tree, held to the same rules as a POST body.
 func parseFlowsRequest(r *http.Request) (query.FlowsRequest, error) {
 	var req query.FlowsRequest
-	q := r.URL.Query()
-	for name, vals := range q {
-		if !slices.Contains(flowsParams, name) {
-			return req, fmt.Errorf("unknown parameter %q", name)
-		}
-		if len(vals) != 1 {
-			return req, fmt.Errorf("%s: given %d times", name, len(vals))
-		}
+	q, err := params(r, flowsParams)
+	if err != nil {
+		return req, err
 	}
 	for _, name := range []string{"from", "to"} {
 		t, err := time.Parse(time.RFC3339Nano, q.Get(name))

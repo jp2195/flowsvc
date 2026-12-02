@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/netip"
 	"net/url"
 	"time"
 
 	"github.com/jp2195/flowsvc/query"
+	"github.com/jp2195/flowsvc/refdata"
 )
 
 // fakeQuerier answers from goldens, or fails as its request asks: limit 49
@@ -136,4 +138,46 @@ func goldenFlows() query.Flows {
 				SrcAddr: "2001:db8::2", DstAddr: "2001:db8::3", NextHop: "::"},
 		},
 	}
+}
+
+// fakeRef answers reference listings from goldens.
+type fakeRef struct{ err error }
+
+func (f fakeRef) List(_ context.Context, k refdata.Kind) ([]refdata.Row, error) {
+	if f.err != nil {
+		return nil, f.err
+	}
+	at := goldenTime()
+	p := func(prefix, site, role, source, by string) refdata.Row {
+		return refdata.Row{Source: source, ChangedBy: by, ChangedAt: at,
+			Prefix: refdata.Prefix{Prefix: netip.MustParsePrefix(prefix), Site: site, Role: role}}
+	}
+	switch k {
+	case refdata.KindPrefixes:
+		// As the store lists them: by key, the winning row first.
+		return []refdata.Row{
+			p("192.0.2.0/25", "ams1", "infrastructure", "manual", "ops-token"),
+			p("192.0.2.0/25", "lon2", "infrastructure", "netbox", "flowctl"),
+			p("198.51.100.0/24", "fra1", "customer", "netbox", "flowctl"),
+			p("2001:db8:10::/48", "ams1", "customer", "netbox", "flowctl"),
+			p("2001:db8:40::/48", "nyc3", "customer", "manual", ""),
+		}, nil
+	case refdata.KindDevices:
+		return []refdata.Row{{Source: "netbox", ChangedBy: "flowctl", ChangedAt: at,
+			Device: refdata.Device{Exporter: netip.MustParseAddr("192.0.2.1"), Name: "edge1-ams1", Site: "ams1", Role: "edge"}}}, nil
+	}
+	return []refdata.Row{{Source: "manual", ChangedBy: "ops-token", ChangedAt: at,
+		Interface: refdata.Interface{Exporter: netip.MustParseAddr("192.0.2.1"), IfIndex: 512, Name: "et-0/0/2",
+			Description: "transit AS64511", SpeedBps: 100_000_000_000}}}, nil
+}
+
+func (f fakeRef) Imports(_ context.Context, limit int) ([]refdata.Import, error) {
+	if f.err != nil {
+		return nil, f.err
+	}
+	out := []refdata.Import{
+		{Kind: refdata.KindPrefixes, Source: "netbox", Generation: 1796170000123456789, Rows: 1194, FinishedAt: goldenTime(), ChangedBy: "flowctl", Current: true},
+		{Kind: refdata.KindPrefixes, Source: "netbox", Generation: 1796168200123456789, Rows: 1190, FinishedAt: goldenTime().Add(-30 * time.Minute), ChangedBy: "flowctl"},
+	}
+	return out[:min(limit, len(out))], nil
 }
