@@ -21,6 +21,7 @@ const (
 	ErrInvalidParam  = "invalid_param"
 	ErrUnauthorized  = "unauthorized"
 	ErrForbidden     = "forbidden"
+	ErrNotFound      = "not_found"
 	ErrLimitExceeded = "limit_exceeded"
 	ErrRateLimited   = "rate_limited"
 	ErrInternal      = "internal"

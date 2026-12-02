@@ -215,6 +215,22 @@ func TestRegistry(t *testing.T) {
 		!got.FirstSeen.Equal(t0) || !got.LastSeen.Equal(t0.Add(2*time.Second)) {
 		t.Errorf("exporter = %+v", got)
 	}
+	// The miss was the first datagram's; later ones, with their templates,
+	// leave its time alone.
+	if got.LastTemplateMiss == nil || !got.LastTemplateMiss.Equal(t0) {
+		t.Errorf("last template miss %v, want %s", got.LastTemplateMiss, t0)
+	}
+	late := e.Data(t0.Add(3*time.Second), genFlows(1), 25)[0]
+	other := &flowgen.Exporter{Protocol: flowgen.IPFIX, Domain: 9}
+	p.Handle(Datagram{Data: late, Src: from, Received: t0.Add(3 * time.Second)})
+	p.Handle(Datagram{Data: other.Data(t0.Add(4*time.Second), genFlows(1), 25)[0], Src: from, Received: t0.Add(4 * time.Second)})
+	if got := c.cfg.Registry.Snapshot(nil)[0]; got.TemplatesMissing != 2 || got.LastTemplateMiss == nil ||
+		!got.LastTemplateMiss.Equal(t0.Add(4*time.Second)) {
+		t.Errorf("after a second miss: %d missing, last %v", got.TemplatesMissing, got.LastTemplateMiss)
+	}
+	if never := NewRegistry(0).Snapshot(nil); len(never) != 0 {
+		t.Errorf("empty registry: %+v", never)
+	}
 }
 
 func TestRegistryIsBounded(t *testing.T) {

@@ -35,6 +35,7 @@ type entry struct {
 	samplingRate                atomic.Uint32 // of the latest record mapped
 	packets, flows, bytes       atomic.Uint64
 	decodeErrors, templatesMiss atomic.Uint64
+	lastTemplateMiss            atomic.Int64 // UnixNano; 0 means never
 }
 
 // NewRegistry returns a registry holding at most max exporters (0 means
@@ -81,6 +82,10 @@ type Exporter struct {
 	TemplatesMissing uint64     `json:"templates_missing"`
 	Templates        int        `json:"templates"`
 	SamplingRate     uint32     `json:"sampling_rate"`
+	// LastTemplateMiss is when a datagram last held records whose template
+	// had not arrived, nil if none has. It says whether TemplatesMissing is
+	// still rising without comparing two snapshots.
+	LastTemplateMiss *time.Time `json:"last_template_miss"`
 }
 
 // Snapshot returns every tracked exporter, sorted by address, with the
@@ -89,12 +94,17 @@ func (r *Registry) Snapshot(t *decode.Templates) []Exporter {
 	r.mu.RLock()
 	out := make([]Exporter, 0, len(r.m))
 	for a, e := range r.m {
+		var miss *time.Time
+		if ns := e.lastTemplateMiss.Load(); ns != 0 {
+			t := time.Unix(0, ns)
+			miss = &t
+		}
 		out = append(out, Exporter{
 			Addr: a, Protocol: decode.Protocol(e.protocol.Load()).String(),
 			FirstSeen: e.first, LastSeen: time.Unix(0, e.lastSeen.Load()),
 			Packets: e.packets.Load(), Flows: e.flows.Load(), Bytes: e.bytes.Load(),
 			DecodeErrors: e.decodeErrors.Load(), TemplatesMissing: e.templatesMiss.Load(),
-			SamplingRate: e.samplingRate.Load(),
+			SamplingRate: e.samplingRate.Load(), LastTemplateMiss: miss,
 		})
 	}
 	r.mu.RUnlock()

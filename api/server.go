@@ -39,6 +39,13 @@ type Options struct {
 	Tenants map[string]Tenant
 	// Reference reads reference data. Required.
 	Reference Reference
+	// Collectors are flow-collector /status URLs, asked for their view of
+	// each exporter (templates, decode errors, template misses) on every
+	// exporter request; none leaves those fields null.
+	Collectors []string
+	// CollectorTimeout bounds how long a request waits for every
+	// collector together; 0 is DefaultCollectorTimeout.
+	CollectorTimeout time.Duration
 	// CacheTTL is how long a query answer is reused for the same tenant
 	// and request; 0 caches nothing.
 	CacheTTL time.Duration
@@ -111,6 +118,11 @@ func (s *Server) routes() []route {
 		{pattern: "POST /v1/reference/interfaces/import", edits: true, handler: s.handleImportInterfaces},
 		{pattern: "GET /v1/reference/imports", limited: true, handler: s.handleImports},
 		{pattern: "GET /v1/reference/coverage", queries: true, handler: s.handleCoverage},
+		// Exporters: traffic from ClickHouse as the tenant, health from
+		// the collectors.
+		{pattern: "GET /v1/exporters", queries: true, handler: s.handleExporters},
+		{pattern: "GET /v1/exporters/{ip}", queries: true, handler: s.handleExporter},
+		{pattern: "GET /v1/exporters/{ip}/interfaces", queries: true, handler: s.handleExporterInterfaces},
 		{pattern: "GET /v1/module", handler: s.handleModule},
 		{pattern: "GET /v1/openapi.yaml", public: true, handler: s.serveOpenAPI},
 	}

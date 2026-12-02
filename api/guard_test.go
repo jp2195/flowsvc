@@ -213,8 +213,8 @@ func TestLimitedRoutesDocument429(t *testing.T) {
 		// Spend the tenant's whole bucket, then ask again.
 		s, _ = NewServer(Options{Reference: fakeRef{}, Tokens: []Token{{Name: "a", Token: apiToken(testToken)}},
 			Tenants: map[string]Tenant{DefaultTenant: {Query: fakeQuerier{}, RequestsPerSecond: 0.001, Burst: 1}}})
-		send(s, testToken, method, path, "")
-		if rec := send(s, testToken, method, path, ""); rec.Code != 429 || rec.Header().Get("Retry-After") == "" {
+		send(s, testToken, method, concrete(t, path), "")
+		if rec := send(s, testToken, method, concrete(t, path), ""); rec.Code != 429 || rec.Header().Get("Retry-After") == "" {
 			t.Errorf("%s over the limit: %d, Retry-After %q", rt.pattern, rec.Code, rec.Header().Get("Retry-After"))
 		}
 	}

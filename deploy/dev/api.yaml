@@ -5,6 +5,8 @@ listen: 0.0.0.0:9482
 metrics_listen: 0.0.0.0:9483
 clickhouse_dsn: clickhouse://flowsvc_api:flowsvc_api@clickhouse:9000/flows
 reference_clickhouse_dsn: clickhouse://flowsvc_ref:flowsvc_ref@clickhouse:9000/flows
+# The exporter endpoints ask the collector for templates and decode errors.
+collector_status_urls: [http://collector:9480/status]
 tokens:
   - name: dev
     token: flowsvc-dev-token

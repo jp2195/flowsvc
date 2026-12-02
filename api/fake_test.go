@@ -249,3 +249,82 @@ func goldenValues() query.Values {
 	return query.Values{Source: query.SourceRollup1h, From: goldenTime().Add(-23 * time.Hour), To: goldenTime().Add(time.Hour),
 		Values: []query.Value{{Value: "192.0.2.1", Label: "edge1-ams1", Bytes: 3510}, {Value: uint64(64496), Bytes: 3000}}}
 }
+
+// The exporter fakes answer from goldens; 198.51.100.77 has sent nothing.
+var unseenExporter = netip.MustParseAddr("198.51.100.77")
+
+func (fakeQuerier) Exporters(_ context.Context, r query.ExportersRequest) (*query.Exporters, error) {
+	ex := goldenExporters()
+	return &ex, nil
+}
+
+func (fakeQuerier) Exporter(_ context.Context, r query.ExporterRequest) (*query.ExporterDetail, error) {
+	if r.Exporter == unseenExporter {
+		return nil, query.ErrNotFound
+	}
+	d := goldenExporterDetail()
+	return &d, nil
+}
+
+func (fakeQuerier) ExporterInterfaces(_ context.Context, r query.InterfacesRequest) (*query.Interfaces, error) {
+	if r.Exporter == unseenExporter {
+		return nil, query.ErrNotFound
+	}
+	ifs := goldenInterfaces()
+	return &ifs, nil
+}
+
+// goldenExporters has one exporter in each state, given the collector
+// view goldenCollectorView: missing templates, silent, no sampling rate
+// and sending.
+func goldenExporters() query.Exporters {
+	now := goldenTime()
+	from, to := now.Add(-time.Hour+30*time.Second), now.Add(30*time.Second)
+	return query.Exporters{From: from, To: to, Now: now, RecentFrom: now.Add(-query.RecentWindow),
+		Exporters: []query.ExporterTraffic{
+			{IP: netip.MustParseAddr("192.0.2.1"), Name: "edge1-ams1", Site: "ams1", FlowTypes: []string{"ipfix"},
+				SamplingRates: []uint64{1000}, FlowsPerSecond: 18200.5, BytesPerSecond: 2.5e9, LastSeen: now.Add(-time.Second + 123), Recent: true},
+			{IP: netip.MustParseAddr("192.0.2.34"), Name: "edge2-lon2", Site: "lon2", FlowTypes: []string{}, SamplingRates: []uint64{},
+				FlowsPerSecond: 3.2, BytesPerSecond: 4000, LastSeen: now.Add(-14 * time.Minute).Truncate(time.Minute)},
+			{IP: netip.MustParseAddr("192.0.2.97"), FlowTypes: []string{"ipfix", "netflow_v9"}, SamplingRates: []uint64{0, 512},
+				FlowsPerSecond: 3100, BytesPerSecond: 1e6, LastSeen: now.Add(-2 * time.Second), Recent: true},
+			{IP: netip.MustParseAddr("2001:db8:3::1"), Name: "tor-a12-ams1", Site: "ams1", FlowTypes: []string{"sflow_v5"},
+				SamplingRates: []uint64{4096}, FlowsPerSecond: 6300, BytesPerSecond: 9e8, LastSeen: now.Add(-time.Second), Recent: true},
+		}}
+}
+
+// goldenCollectorView is one collector's report: 192.0.2.1 missing a
+// template a minute ago, the sFlow exporter with none to miss, and nothing
+// of the others.
+func goldenCollectorView() collectorView {
+	now := goldenTime()
+	miss := now.Add(-time.Minute)
+	return collectorView{configured: 2, answered: 1, exporters: map[netip.Addr]collectorExporter{
+		netip.MustParseAddr("192.0.2.1"): {CollectorID: "edge-1", LastDatagram: now.Add(-time.Second), Templates: 6,
+			DecodeErrors: 2, TemplateMisses: 1203, LastTemplateMiss: &miss},
+		netip.MustParseAddr("2001:db8:3::1"): {CollectorID: "edge-1", LastDatagram: now, Templates: 0},
+	}}
+}
+
+func goldenExporterDetail() query.ExporterDetail {
+	ex := goldenExporters()
+	t0 := ex.From.Truncate(time.Minute)
+	d := query.ExporterDetail{Exporters: ex, Exporter: ex.Exporters[0], Granularity: "1m"}
+	d.Exporters.Exporters = nil
+	for i := range 3 {
+		d.Timestamps = append(d.Timestamps, t0.Add(time.Duration(i)*time.Minute))
+		d.FlowsPerSecond = append(d.FlowsPerSecond, 18000+float64(i))
+	}
+	return d
+}
+
+func goldenInterfaces() query.Interfaces {
+	now := goldenTime()
+	return query.Interfaces{Exporter: netip.MustParseAddr("192.0.2.1"), From: now.Add(-time.Hour + 30*time.Second),
+		To: now.Add(30 * time.Second), Now: now,
+		Interfaces: []query.Interface{
+			{IfIndex: 512, Name: "et-0/0/2", Description: "transit AS64511", SpeedBps: 100_000_000_000,
+				InBps: 71.2e9, OutBps: 33e9, InP95: 84e9, OutP95: 41e9},
+			{IfIndex: 517, InBps: 0.42e9, OutBps: 0.11e9, InP95: 0.5e9, OutP95: 0},
+		}}
+}

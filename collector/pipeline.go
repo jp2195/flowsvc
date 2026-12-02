@@ -206,7 +206,10 @@ func (p *Pipeline) Handle(d Datagram) {
 	}
 	if e != nil {
 		e.protocol.Store(uint32(pkt.Protocol))
-		e.templatesMiss.Add(uint64(pkt.TemplatesMissing))
+		if pkt.TemplatesMissing > 0 {
+			e.templatesMiss.Add(uint64(pkt.TemplatesMissing))
+			e.lastTemplateMiss.Store(d.Received.UnixNano())
+		}
 	}
 	if len(pkt.Options) > 0 {
 		c.cfg.Sampling.Learn(src, pkt.ObservationDomain, pkt.Options)
