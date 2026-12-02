@@ -15,6 +15,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"slices"
 	"strings"
 	"testing"
@@ -191,6 +192,7 @@ func goldens() map[string][]any {
 	ui := "/ui/flows/"
 	full, total := goldenTimeseries(), goldenTotal()
 	topn, sankey := goldenTopN(), goldenSankey()
+	flows := goldenFlows()
 	emptyTopN := query.TopN{Source: query.SourceRaw, Metric: query.MetricBPS, Dimensions: []string{"dst_port"}, Rows: []query.Row{}}
 	emptySankey := query.Sankey{Source: query.SourceRollup1m, Metric: query.MetricBytes, Dimensions: []string{"src_as", "dst_as"},
 		Nodes: []query.Node{}, Links: []query.Link{}}
@@ -230,6 +232,8 @@ func goldens() map[string][]any {
 		"TopNResponse":   {newTopNResponse(&topn), newTopNResponse(&emptyTopN)},
 		"SankeyResponse": {newSankeyResponse(&sankey), newSankeyResponse(&emptySankey)},
 		"RangeMeta":      {newTopNResponse(&topn).Meta},
+		"FlowsResponse":  {newFlowsResponse(&flows), newFlowsResponse(&query.Flows{Flows: []query.Flow{}})},
+		"Flow":           {newFlowsResponse(&flows).Data[0], newFlowsResponse(&flows).Data[1]},
 		"Module": {
 			Module{ID: ModuleID, Title: "Flows", Version: "v1.2.3", APIBase: "/v1", UIEntry: &ui, Capabilities: []string{"example"}},
 			Module{ID: ModuleID, Title: "Flows", Version: "dev", APIBase: "/v1", UIEntry: nil, Capabilities: []string{}},
@@ -285,6 +289,7 @@ func TestResponsesMatchTheirSchemas(t *testing.T) {
 	for path, ops := range documented(t, doc) {
 		for method, op := range ops {
 			var body io.Reader
+			target := path
 			if op.RequestBody != nil {
 				example, ok := requestExamples[method+" "+path]
 				if !ok {
@@ -294,7 +299,17 @@ func TestResponsesMatchTheirSchemas(t *testing.T) {
 				validateRequest(t, op, method+" "+path, example)
 				body = strings.NewReader(example)
 			}
-			req := httptest.NewRequest(method, path, body)
+			for _, p := range op.Parameters {
+				if p.Value.Required {
+					example, ok := requestExamples[method+" "+path]
+					if !ok || !strings.HasPrefix(example, "?") {
+						t.Errorf("%s %s has required parameters but requestExamples has no query string", method, path)
+					}
+					target = path + example
+					break
+				}
+			}
+			req := httptest.NewRequest(method, target, body)
 			req.Header.Set("Authorization", "Bearer "+testToken)
 			rec := httptest.NewRecorder()
 			s.Handler().ServeHTTP(rec, req)
@@ -423,6 +438,8 @@ var requestExamples = map[string]string{
 	"POST /v1/query/topn": `{"time_range": {"from": "2026-11-30T00:00:00Z", "to": "2026-12-01T00:00:00Z"},
 		"metric": "bytes", "dimensions": ["src_as", "dst_as"], "limit": 20,
 		"filter": {"dimension": "dst_site", "op": "not_in", "values": ["ams1"]}}`,
+	"GET /v1/flows": "?from=2026-11-30T00:00:00Z&to=2026-11-30T01:00:00.5Z&limit=50&filter=" +
+		url.QueryEscape(`{"and": [{"dimension": "dst_port", "op": "in", "values": [443]}, {"dimension": "src_addr", "op": "not_in_cidr", "values": ["10.0.0.0/8"]}]}`),
 	"POST /v1/query/sankey": `{"time_range": {"from": "2026-11-30T00:00:00Z", "to": "2026-12-01T00:00:00Z"},
 		"metric": "flows", "dimensions": ["src_site", "dst_site", "dst_as"]}`,
 }
@@ -516,6 +533,21 @@ func TestRequestBoundsMatchTheContract(t *testing.T) {
 			t.Errorf("%s: contract dimensions %d..%d, limit ..%d (%q); code %+v",
 				name, dims.MinItems, maxDims, maxLimit, limit.Description, b)
 		}
+	}
+}
+
+// TestFlowsParametersMatchTheContract: GET /v1/flows takes exactly the
+// query parameters the contract documents.
+func TestFlowsParametersMatchTheContract(t *testing.T) {
+	op := loadContract(t).Paths.Find("/v1/flows").Get
+	var documented []string
+	for _, p := range op.Parameters {
+		if p.Value.In == "query" {
+			documented = append(documented, p.Value.Name)
+		}
+	}
+	if !slices.Equal(documented, flowsParams) {
+		t.Errorf("the contract documents %v, the handler takes %v", documented, flowsParams)
 	}
 }
 

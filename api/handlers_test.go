@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"log/slog"
 	"net/http/httptest"
+	"net/url"
 	"regexp"
 	"strings"
 	"testing"
@@ -182,5 +183,63 @@ func TestTopNAndSankeyErrors(t *testing.T) {
 		if rec.Code != c.code {
 			t.Errorf("%s: %d, want %d: %s", path, rec.Code, c.code, rec.Body)
 		}
+	}
+}
+
+func getFlows(s *Server, query string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest("GET", "/v1/flows"+query, nil)
+	req.Header.Set("Authorization", "Bearer "+testToken)
+	rec := httptest.NewRecorder()
+	s.Handler().ServeHTTP(rec, req)
+	return rec
+}
+
+func TestFlowsParameters(t *testing.T) {
+	s := newTestServer(t)
+	const r = "from=2026-11-30T00:00:00Z&to=2026-11-30T01:00:00Z"
+	if rec := getFlows(s, "?"+r); rec.Code != 200 {
+		t.Fatalf("valid: %d %s", rec.Code, rec.Body)
+	}
+	for name, c := range map[string]struct{ query, msg string }{
+		"no from":           {"?to=2026-11-30T01:00:00Z", "from:"},
+		"bad time":          {"?from=yesterday&to=2026-11-30T01:00:00Z", "from:"},
+		"unknown parameter": {"?" + r + "&granularity=1m", "granularity"},
+		"repeated":          {"?" + r + "&limit=5&limit=6", "2 times"},
+		"bad limit":         {"?" + r + "&limit=0", "limit"},
+		"filter not JSON":   {"?" + r + "&filter=" + url.QueryEscape("{"), "filter:"},
+		"filter field":      {"?" + r + "&filter=" + url.QueryEscape(`{"dim": "src_as"}`), "filter:"},
+		"filter duplicate":  {"?" + r + "&filter=" + url.QueryEscape(`{"dimension": "src_as", "dimension": "dst_as", "op": "in", "values": [1]}`), "twice"},
+		"filter trailing":   {"?" + r + "&filter=" + url.QueryEscape(`{"and": []} 1`), "after"},
+	} {
+		rec := getFlows(s, c.query)
+		if rec.Code != 400 {
+			t.Errorf("%s: %d, want 400", name, rec.Code)
+			continue
+		}
+		if e := errorOf(t, rec); e.Code != ErrInvalidParam || !strings.Contains(e.Message, c.msg) {
+			t.Errorf("%s: %+v, want a message mentioning %q", name, e, c.msg)
+		}
+	}
+	if rec := getFlows(s, "?"+r+"&limit=999"); rec.Code != 500 {
+		t.Errorf("database failure: %d", rec.Code)
+	}
+}
+
+func TestFlowsWireShape(t *testing.T) {
+	f := goldenFlows()
+	b, _ := json.Marshal(newFlowsResponse(&f))
+	for _, want := range []string{
+		`"ts":"2026-11-30T12:00:00.123456789Z"`,
+		`"src_addr":"198.51.100.7","dst_addr":"2001:db8::9","src_port":51515`,
+		`"next_cursor":"eyJ0IjoxfQ"`,
+	} {
+		if !strings.Contains(string(b), want) {
+			t.Errorf("flows lack %s:\n%s", want, b)
+		}
+	}
+	last := query.Flows{Flows: []query.Flow{}}
+	b, _ = json.Marshal(newFlowsResponse(&last))
+	if !strings.Contains(string(b), `"data":[],"meta":{"next_cursor":null`) {
+		t.Errorf("last page: %s", b)
 	}
 }

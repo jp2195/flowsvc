@@ -64,6 +64,7 @@ func (s *Server) routes() []route {
 		{pattern: "POST /v1/query/timeseries", handler: s.handleTimeseries},
 		{pattern: "POST /v1/query/topn", handler: s.handleTopN},
 		{pattern: "POST /v1/query/sankey", handler: s.handleSankey},
+		{pattern: "GET /v1/flows", handler: s.handleFlows},
 		{pattern: "GET /v1/dimensions", handler: s.handleDimensions},
 		{pattern: "GET /v1/module", handler: s.handleModule},
 		{pattern: "GET /v1/openapi.yaml", public: true, handler: s.serveOpenAPI},

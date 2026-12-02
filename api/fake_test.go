@@ -109,3 +109,27 @@ func goldenSankey() query.Sankey {
 		Total:      7,
 	}
 }
+
+func (fakeQuerier) Flows(_ context.Context, r query.FlowsRequest) (*query.Flows, error) {
+	if r.Limit == 999 {
+		return nil, errDatabase
+	}
+	f := goldenFlows()
+	return &f, nil
+}
+
+func goldenFlows() query.Flows {
+	t0 := goldenTime().Add(123456789)
+	return query.Flows{
+		From: goldenTime(), To: goldenTime().Add(time.Hour), NextCursor: "eyJ0IjoxfQ",
+		Flows: []query.Flow{
+			{Time: t0, FlowStart: t0.Add(-time.Second), FlowEnd: t0, ExporterIP: "192.0.2.1", ExporterName: "edge1",
+				ExporterSite: "ams1", FlowType: "ipfix", SrcAddr: "198.51.100.7", DstAddr: "2001:db8::9",
+				SrcPort: 51515, DstPort: 443, Proto: 6, TCPFlags: 27, Bytes: 4500000, Packets: 3000, SamplingRate: 1000,
+				InIf: 10, OutIf: 20, SrcAS: 64496, DstAS: 64511, SrcSite: "ams1", DstSite: "", NextHop: "192.0.2.254",
+				SrcVLAN: 100, DstVLAN: 200},
+			{Time: t0, FlowStart: t0, FlowEnd: t0, ExporterIP: "2001:db8::1", FlowType: "sflow_v5",
+				SrcAddr: "2001:db8::2", DstAddr: "2001:db8::3", NextHop: "::"},
+		},
+	}
+}

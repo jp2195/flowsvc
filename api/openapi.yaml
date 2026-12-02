@@ -111,6 +111,49 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "500": { $ref: "#/components/responses/Internal" }
 
+  /v1/flows:
+    get:
+      operationId: getFlows
+      tags: [query]
+      summary: Raw flow records, newest first, a page at a time.
+      description: >
+        Flows in [from, to), at most a week, matching the filter, newest
+        first. Pass meta.next_cursor back as cursor, with the same from, to
+        and filter, for the next page; a cursor is refused with any other.
+        Flows arriving after the first page do not shift later pages.
+      parameters:
+        - name: from
+          in: query
+          required: true
+          schema: { type: string, format: date-time }
+        - name: to
+          in: query
+          required: true
+          schema: { type: string, format: date-time }
+        - name: limit
+          in: query
+          description: Flows per page. Absent means 100.
+          schema: { type: integer, minimum: 1, maximum: 1000 }
+        - name: cursor
+          in: query
+          description: The previous page's meta.next_cursor.
+          schema: { type: string }
+        - name: filter
+          in: query
+          description: A filter tree, as JSON.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Filter" }
+      responses:
+        "200":
+          description: One page.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FlowsResponse" }
+        "400": { $ref: "#/components/responses/InvalidParam" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { $ref: "#/components/responses/Internal" }
+
   /v1/dimensions:
     get:
       operationId: getDimensions
@@ -369,6 +412,74 @@ components:
           properties:
             from: { type: string, format: date-time }
             to: { type: string, format: date-time }
+
+    FlowsResponse:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          type: array
+          items: { $ref: "#/components/schemas/Flow" }
+          description: Newest first. Empty when no flow matched.
+        meta:
+          type: object
+          required: [next_cursor, time_range]
+          properties:
+            next_cursor:
+              type: [string, "null"]
+              description: Null on the last page.
+            time_range:
+              type: object
+              required: [from, to]
+              properties:
+                from: { type: string, format: date-time }
+                to: { type: string, format: date-time }
+
+    Flow:
+      type: object
+      description: >
+        One flow record as stored: counters already scaled by the sampling
+        rate, enrichment as it was at insert time. Addresses are in plain
+        form; "" is unknown for strings, 0 for numbers, "::" for next_hop.
+      required: [ts, flow_start, flow_end, exporter_ip, exporter_name, exporter_site, flow_type,
+                 src_addr, dst_addr, src_port, dst_port, proto, tcp_flags, bytes, packets,
+                 sampling_rate, in_if, out_if, src_as, dst_as, src_site, dst_site, src_role,
+                 dst_role, next_hop, src_vlan, dst_vlan]
+      properties:
+        ts:
+          type: string
+          format: date-time
+          description: When the collector received the flow, to the nanosecond.
+        flow_start: { type: string, format: date-time, description: "The exporter's clock." }
+        flow_end: { type: string, format: date-time, description: "The exporter's clock." }
+        exporter_ip: { type: string }
+        exporter_name: { type: string }
+        exporter_site: { type: string }
+        flow_type:
+          type: string
+          enum: [unspecified, netflow_v5, netflow_v9, ipfix, sflow_v5]
+        src_addr: { type: string }
+        dst_addr: { type: string }
+        src_port: { type: integer }
+        dst_port: { type: integer }
+        proto: { type: integer }
+        tcp_flags: { type: integer }
+        bytes: { type: integer }
+        packets: { type: integer }
+        sampling_rate:
+          type: integer
+          description: 0 when the exporter sent none and none is configured.
+        in_if: { type: integer }
+        out_if: { type: integer }
+        src_as: { type: integer }
+        dst_as: { type: integer }
+        src_site: { type: string }
+        dst_site: { type: string }
+        src_role: { type: string }
+        dst_role: { type: string }
+        next_hop: { type: string }
+        src_vlan: { type: integer }
+        dst_vlan: { type: integer }
 
     TimeRange:
       type: object

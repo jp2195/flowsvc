@@ -11,9 +11,9 @@ deployed on its own.
 `flow-writer` and `flowctl` take flows from UDP to ClickHouse. `flow-api`
 answers time-series, top-N and Sankey queries (`POST /v1/query/timeseries`,
 `/topn`, `/sankey`) behind bearer tokens, from the rollups where they can
-and raw flows where they must; `GET /v1/dimensions` lists what a query may
-ask for, and `/v1/openapi.yaml` is the contract. Raw-flow search comes
-next.
+and raw flows where they must, and pages through raw flows
+(`GET /v1/flows`); `GET /v1/dimensions` lists what a query may ask for, and
+`/v1/openapi.yaml` is the contract.
 
 | Command | Role |
 |---|---|

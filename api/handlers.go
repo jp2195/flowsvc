@@ -10,6 +10,9 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/jp2195/netkit/redact"
@@ -22,6 +25,7 @@ type Querier interface {
 	Timeseries(ctx context.Context, r query.TimeseriesRequest) (*query.Timeseries, error)
 	TopN(ctx context.Context, r query.TopNRequest) (*query.TopN, error)
 	Sankey(ctx context.Context, r query.SankeyRequest) (*query.Sankey, error)
+	Flows(ctx context.Context, r query.FlowsRequest) (*query.Flows, error)
 }
 
 // Request limits.
@@ -80,6 +84,76 @@ func (s *Server) handleSankey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, newSankeyResponse(sk))
+}
+
+// handleFlows answers GET /v1/flows.
+func (s *Server) handleFlows(w http.ResponseWriter, r *http.Request) {
+	req, err := parseFlowsRequest(r)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, ErrInvalidParam, err.Error())
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), queryTimeout)
+	defer cancel()
+	f, err := s.opts.Query.Flows(ctx, req)
+	if err != nil {
+		s.writeQueryError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, newFlowsResponse(f))
+}
+
+// flowsParams are the parameters GET /v1/flows takes.
+var flowsParams = []string{"from", "to", "limit", "cursor", "filter"}
+
+// parseFlowsRequest reads GET /v1/flows' parameters. Each may appear once;
+// filter is a JSON filter tree, held to the same rules as a POST body.
+func parseFlowsRequest(r *http.Request) (query.FlowsRequest, error) {
+	var req query.FlowsRequest
+	q := r.URL.Query()
+	for name, vals := range q {
+		if !slices.Contains(flowsParams, name) {
+			return req, fmt.Errorf("unknown parameter %q", name)
+		}
+		if len(vals) != 1 {
+			return req, fmt.Errorf("%s: given %d times", name, len(vals))
+		}
+	}
+	for _, name := range []string{"from", "to"} {
+		t, err := time.Parse(time.RFC3339Nano, q.Get(name))
+		if err != nil {
+			return req, fmt.Errorf("%s: want an RFC 3339 time, such as 2026-11-30T12:00:00Z", name)
+		}
+		if name == "from" {
+			req.TimeRange.From = t
+		} else {
+			req.TimeRange.To = t
+		}
+	}
+	if v := q.Get("limit"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 {
+			return req, errors.New("limit: want a positive integer")
+		}
+		req.Limit = n
+	}
+	req.Cursor = q.Get("cursor")
+	if v := q.Get("filter"); v != "" {
+		if err := checkDuplicateKeys([]byte(v)); err != nil {
+			return req, fmt.Errorf("filter: %w", err)
+		}
+		dec := json.NewDecoder(strings.NewReader(v))
+		dec.DisallowUnknownFields()
+		var f query.Filter
+		if err := dec.Decode(&f); err != nil {
+			return req, fmt.Errorf("filter: %w", err)
+		}
+		if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+			return req, errors.New("filter: unexpected data after the JSON object")
+		}
+		req.Filter = &f
+	}
+	return req, nil
 }
 
 // handleDimensions answers GET /v1/dimensions.
@@ -338,6 +412,74 @@ func newSankeyResponse(s *query.Sankey) SankeyResponse {
 	}
 	for i, l := range s.Links {
 		out.Data.Links[i] = WireLink{Source: l.Source, Target: l.Target, Value: l.Value}
+	}
+	return out
+}
+
+// FlowsResponse is GET /v1/flows' answer: one page, newest first.
+type FlowsResponse struct {
+	Data []WireFlow `json:"data"`
+	Meta FlowsMeta  `json:"meta"`
+}
+
+// FlowsMeta carries the cursor for the next page.
+type FlowsMeta struct {
+	NextCursor *string       `json:"next_cursor"`
+	TimeRange  WireTimeRange `json:"time_range"`
+}
+
+// WireFlow is one raw flow record.
+type WireFlow struct {
+	TS           string `json:"ts"`
+	FlowStart    string `json:"flow_start"`
+	FlowEnd      string `json:"flow_end"`
+	ExporterIP   string `json:"exporter_ip"`
+	ExporterName string `json:"exporter_name"`
+	ExporterSite string `json:"exporter_site"`
+	FlowType     string `json:"flow_type"`
+	SrcAddr      string `json:"src_addr"`
+	DstAddr      string `json:"dst_addr"`
+	SrcPort      uint64 `json:"src_port"`
+	DstPort      uint64 `json:"dst_port"`
+	Proto        uint64 `json:"proto"`
+	TCPFlags     uint64 `json:"tcp_flags"`
+	Bytes        uint64 `json:"bytes"`
+	Packets      uint64 `json:"packets"`
+	SamplingRate uint64 `json:"sampling_rate"`
+	InIf         uint64 `json:"in_if"`
+	OutIf        uint64 `json:"out_if"`
+	SrcAS        uint64 `json:"src_as"`
+	DstAS        uint64 `json:"dst_as"`
+	SrcSite      string `json:"src_site"`
+	DstSite      string `json:"dst_site"`
+	SrcRole      string `json:"src_role"`
+	DstRole      string `json:"dst_role"`
+	NextHop      string `json:"next_hop"`
+	SrcVLAN      uint64 `json:"src_vlan"`
+	DstVLAN      uint64 `json:"dst_vlan"`
+}
+
+// nanoFormat writes a flow's times to the nanosecond, as stored.
+const nanoFormat = "2006-01-02T15:04:05.000000000Z"
+
+func newFlowsResponse(f *query.Flows) FlowsResponse {
+	out := FlowsResponse{
+		Data: make([]WireFlow, len(f.Flows)),
+		Meta: FlowsMeta{TimeRange: WireTimeRange{From: f.From.UTC().Format(time.RFC3339Nano), To: f.To.UTC().Format(time.RFC3339Nano)}},
+	}
+	if f.NextCursor != "" {
+		c := f.NextCursor
+		out.Meta.NextCursor = &c
+	}
+	for i, x := range f.Flows {
+		out.Data[i] = WireFlow{
+			TS: x.Time.UTC().Format(nanoFormat), FlowStart: x.FlowStart.UTC().Format(nanoFormat), FlowEnd: x.FlowEnd.UTC().Format(nanoFormat),
+			ExporterIP: x.ExporterIP, ExporterName: x.ExporterName, ExporterSite: x.ExporterSite, FlowType: x.FlowType,
+			SrcAddr: x.SrcAddr, DstAddr: x.DstAddr, SrcPort: x.SrcPort, DstPort: x.DstPort, Proto: x.Proto, TCPFlags: x.TCPFlags,
+			Bytes: x.Bytes, Packets: x.Packets, SamplingRate: x.SamplingRate, InIf: x.InIf, OutIf: x.OutIf,
+			SrcAS: x.SrcAS, DstAS: x.DstAS, SrcSite: x.SrcSite, DstSite: x.DstSite, SrcRole: x.SrcRole, DstRole: x.DstRole,
+			NextHop: x.NextHop, SrcVLAN: x.SrcVLAN, DstVLAN: x.DstVLAN,
+		}
 	}
 	return out
 }
