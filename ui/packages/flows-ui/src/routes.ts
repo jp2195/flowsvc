@@ -7,6 +7,7 @@ export const routes: RouteRecordRaw[] = [
   { path: '/flows', redirect: '/flows/explore' },
   { path: '/flows/explore', name: 'flows-explore', component: () => import('./views/explorer/ExplorerView.vue') },
   { path: '/flows/exporters', name: 'flows-exporters', component: () => import('./views/ExportersView.vue') },
+  { path: '/flows/exporters/:ip', name: 'flows-exporter', component: () => import('./views/InterfacesView.vue') },
   { path: '/flows/about', name: 'flows-about', component: () => import('./views/AboutView.vue') },
 ]
 

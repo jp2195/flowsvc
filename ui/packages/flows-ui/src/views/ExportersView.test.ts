@@ -5,7 +5,6 @@ import { createMemoryHistory, createRouter } from 'vue-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { configureClient } from '../api/client'
 import { routes } from '../routes'
-import { decode } from '../lib/explorer'
 import ExportersView from './ExportersView.vue'
 
 const now = Date.now()
@@ -107,10 +106,8 @@ describe('ExportersView', () => {
     expect(w.find('[data-filtered-empty]').text()).toContain('hiding 4 rows')
   })
 
-  it("opens an exporter in the Explorer, split by its input interfaces", async () => {
+  it('opens an exporter on its own page, over the same window', async () => {
     const { w } = await screen({ window: '6h' })
-    const href = w.find('tbody tr a').attributes('href')!
-    const q = decode(new URL(href, 'http://x').searchParams.get('q')).query
-    expect(q).toMatchObject({ window: '6h', dimensions: ['in_if'], filter: { dimension: 'exporter_ip', op: 'in', values: ['192.0.2.34'] } })
+    expect(w.find('tbody tr a').attributes('href')).toBe('/flows/exporters/192.0.2.34?window=6h')
   })
 })

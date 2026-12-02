@@ -26,7 +26,7 @@ describe('StackedAreaChart', () => {
   it('draws a band per series and labels the chart for a screen reader', () => {
     const w = chart()
     expect(w.findAll('path.band')).toHaveLength(2)
-    expect(w.find('svg').attributes('aria-label')).toBe('bits per second')
+    expect(w.find('[data-plot]').attributes('aria-label')).toContain('bits per second')
   })
 
   it('scales to the tallest stack, on round ticks', () => {
@@ -53,5 +53,25 @@ describe('StackedAreaChart', () => {
     const w = chart()
     await pointAt(w, 1)
     expect(w.find('[data-readout]').attributes('style')).toContain('right:')
+  })
+
+  it('reads each point from the keyboard, and says it aloud', async () => {
+    const w = chart()
+    const plot = w.find('[data-plot]')
+    await plot.trigger('focus')
+    expect(w.find('[data-readout] .when').text()).toBe('t4')
+    await plot.trigger('keydown', { key: 'ArrowLeft' })
+    expect(w.find('[data-readout] .when').text()).toBe('t3')
+    expect(w.find('[data-spoken]').text()).toBe('t3: Other 5, AS64496 20; total 25')
+    await plot.trigger('keydown', { key: 'Home' })
+    await plot.trigger('keydown', { key: 'ArrowLeft' })
+    expect(w.find('[data-readout] .when').text()).toBe('t0')
+    await plot.trigger('keydown', { key: 'End' })
+    expect(w.find('[data-readout] .when').text()).toBe('t4')
+    await plot.trigger('keydown', { key: 'Escape' })
+    expect(w.find('[data-readout]').exists()).toBe(false)
+    await plot.trigger('keydown', { key: 'ArrowLeft' })
+    await plot.trigger('blur')
+    expect(w.find('[data-readout]').exists()).toBe(false)
   })
 })

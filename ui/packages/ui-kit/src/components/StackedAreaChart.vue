@@ -69,12 +69,47 @@ function hover(e: PointerEvent) {
   at.value = Math.round(f * (n - 1))
 }
 
+/**
+ * The same readout from the keyboard: focus the plot, then the arrows step
+ * a point (with Shift, a tenth of the range), Home and End jump to the
+ * ends, and Escape puts it away.
+ */
+function focusIn() {
+  if (at.value === null && props.times.length) at.value = props.times.length - 1
+}
+function key(e: KeyboardEvent) {
+  const n = props.times.length
+  if (n === 0) return
+  const step = e.shiftKey ? Math.max(1, Math.round(n / 10)) : 1
+  const from = at.value ?? n - 1
+  const next =
+    e.key === 'ArrowLeft' ? from - step
+    : e.key === 'ArrowRight' ? from + step
+    : e.key === 'Home' ? 0
+    : e.key === 'End' ? n - 1
+    : undefined
+  if (e.key === 'Escape') {
+    at.value = null
+    return
+  }
+  if (next === undefined) return
+  e.preventDefault()
+  at.value = Math.min(n - 1, Math.max(0, next))
+}
+
 /** The readout at the pointer: top of the stack first, as the eye reads it. */
 const readout = computed(() => {
   const i = at.value
   if (i === null) return null
   const rows = props.series.map((s) => ({ label: s.label, color: s.color, value: s.values[i] ?? 0 })).reverse()
   return { time: props.formatTime(props.times[i]), rows, total: totals.value[i], left: (100 * x(i)) / W }
+})
+
+/** The readout as one sentence, for a screen reader following the keys. */
+const spoken = computed(() => {
+  const r = readout.value
+  if (!r) return ''
+  return `${r.time}: ${r.rows.map((x) => `${x.label} ${props.formatValue(x.value)}`).join(', ')}; total ${props.formatValue(r.total)}`
 })
 </script>
 
@@ -88,10 +123,16 @@ const readout = computed(() => {
         class="plot"
         :style="{ height: `${height}px` }"
         data-plot
+        tabindex="0"
+        role="group"
+        :aria-label="`${label}. Arrow keys read each point.`"
         @pointermove="hover"
         @pointerleave="at = null"
+        @keydown="key"
+        @focus="focusIn"
+        @blur="at = null"
       >
-        <svg :viewBox="`0 0 ${W} ${height}`" preserveAspectRatio="none" role="img" :aria-label="label">
+        <svg :viewBox="`0 0 ${W} ${height}`" preserveAspectRatio="none" aria-hidden="true">
           <line
             v-for="t in scale"
             :key="t"
@@ -128,6 +169,7 @@ const readout = computed(() => {
           </span>
           <span class="row total"><span class="name">Total</span><span class="mono">{{ formatValue(readout.total) }}</span></span>
         </div>
+        <span class="sr" aria-live="polite" data-spoken>{{ spoken }}</span>
       </div>
       <div class="x mono" aria-hidden="true">
         <span v-for="(t, i) in timeLabels" :key="i">{{ t }}</span>
@@ -140,11 +182,13 @@ const readout = computed(() => {
 .chart { display: flex; gap: var(--space-2); min-width: 0; }
 .mono { font-family: var(--font-data); font-variant-numeric: tabular-nums; }
 .y {
-  width: 64px; flex: none; display: flex; flex-direction: column; justify-content: space-between; align-items: flex-end;
-  font-size: var(--text-sm); color: var(--muted); line-height: 1;
+  width: 76px; flex: none; display: flex; flex-direction: column; justify-content: space-between; align-items: flex-end;
+  font-size: var(--text-sm); color: var(--muted); line-height: 1; white-space: nowrap;
 }
 .plot-col { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
-.plot { position: relative; touch-action: pan-y; }
+.plot { position: relative; touch-action: pan-y; border-radius: var(--radius-sm); }
+.plot:focus-visible { outline: 2px solid var(--link); outline-offset: 4px; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
 .grid { stroke: var(--divider); stroke-width: 1; }
 .band { stroke: var(--surface); stroke-width: .6; }
