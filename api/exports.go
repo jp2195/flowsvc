@@ -149,6 +149,10 @@ func (e *exporter) run(j exports.Job, q Querier, req query.ExportRequest) {
 	case e.slots <- struct{}{}:
 		defer func() { <-e.slots }()
 	case <-ctx.Done():
+	}
+	// A slot freed as the deadline passed may still be taken: the job
+	// spent its time waiting all the same.
+	if ctx.Err() != nil {
 		e.fail(ctx, &j, ctx.Err(), "waiting for a free export slot")
 		return
 	}

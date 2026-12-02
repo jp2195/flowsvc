@@ -340,15 +340,37 @@ func TestExportTimeout(t *testing.T) {
 	s := exportServer(t, q, o, nil)
 	running := startExport(t, s, testToken, exportBody)
 	<-q.started
-	waiting := startExport(t, s, testToken, exportBody)
 	j := waitState(t, s, testToken, running.ID, exports.Failed)
 	if !strings.Contains(*j.Error, "did not finish within 100ms") {
 		t.Errorf("running: %s", *j.Error)
 	}
+
+	// The slot is held past the deadline by an export that does not stop
+	// when told, so the second never gets it.
+	held := newBlockQuerier()
+	o.Timeout = time.Hour
+	s = exportServer(t, stubbornQuerier{held}, o, nil)
+	startExport(t, s, testToken, exportBody)
+	<-held.started
+	s.exports.Timeout = 100 * time.Millisecond
+	waiting := startExport(t, s, testToken, exportBody)
 	j = waitState(t, s, testToken, waiting.ID, exports.Failed)
 	if !strings.Contains(*j.Error, "waiting for a free export slot and did not start") || j.StartedAt != nil {
 		t.Errorf("waiting: %+v %s", j, *j.Error)
 	}
+	held.release <- nil
+}
+
+// stubbornQuerier's exports wait for the test's release whatever their
+// context says.
+type stubbornQuerier struct{ blockQuerier }
+
+func (b stubbornQuerier) Export(_ context.Context, r query.ExportRequest) (*query.ExportResult, error) {
+	b.started <- r
+	if err := <-b.release; err != nil {
+		return nil, err
+	}
+	return &query.ExportResult{}, nil
 }
 
 // TestCloseFailsRunningExports: closing the server ends its exports, each
