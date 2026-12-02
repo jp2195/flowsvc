@@ -16,8 +16,10 @@ and raw flows where they must, and pages through raw flows
 `/v1/openapi.yaml` is the contract. Each token belongs to a tenant whose
 queries run as its own ClickHouse user, under that user's settings profile
 and quota: see [docs/tenants.md](docs/tenants.md). `/v1/reference/*` lists
-reference data and its import history, through a connection of its own as
-a `flow_ref` user (`reference_clickhouse_dsn`).
+reference data and its import history, and lets a token with `role:
+editor` add, change, remove and import it, each change recorded under the
+token's name; it uses a connection of its own as a `flow_ref` user
+(`reference_clickhouse_dsn`).
 
 | Command | Role |
 |---|---|

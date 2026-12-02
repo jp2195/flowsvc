@@ -162,6 +162,7 @@ func post(t *testing.T, url, token, body string) (int, string) {
 // and cancel stops it cleanly.
 func TestRun(t *testing.T) {
 	cfg, _, _ := liveConfig(t)
+	cfg.Tokens = append(cfg.Tokens, api.Token{Name: "editor", Token: secret.NewAPIToken("edit-token"), Role: api.RoleEditor})
 	ctx, cancel := context.WithCancel(context.Background())
 	type addrs struct{ api, metrics string }
 	ready := make(chan addrs, 1)
@@ -226,6 +227,40 @@ func TestRun(t *testing.T) {
 	}
 	if code, body := get(t, base+"/v1/reference/imports", "ops-token"); code != 200 || body != "{\"data\":[]}\n" {
 		t.Errorf("/v1/reference/imports = %d %q", code, body)
+	}
+	// Writes: a reader is refused; an editor's change is recorded as its.
+	send := func(method, path, token, body string) (int, string) {
+		t.Helper()
+		req, _ := http.NewRequest(method, base+path, strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+token)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, string(b)
+	}
+	if code, body := send("PUT", "/v1/reference/prefixes", "ops-token", `{"rows": [{"prefix": "198.51.100.0/24", "site": "fra1"}]}`); code != 403 {
+		t.Errorf("a reader's write = %d %s", code, body)
+	}
+	if code, body := send("PUT", "/v1/reference/prefixes", "edit-token", `{"rows": [{"prefix": "198.51.100.0/24", "site": "fra1"}]}`); code != 200 {
+		t.Errorf("an editor's write = %d %s", code, body)
+	}
+	if code, body := get(t, base+"/v1/reference/prefixes?q=198.51.100.1", "ops-token"); !strings.Contains(body, `"site":"fra1","role":"","source":"manual","changed_by":"editor"`) {
+		t.Errorf("after the write = %d %s", code, body)
+	}
+	if code, body := send("POST", "/v1/reference/devices/import?source=ipam", "edit-token", "exporter_ip,name\n192.0.2.1,edge1\n"); code != 200 {
+		t.Errorf("import = %d %s", code, body)
+	}
+	if code, body := get(t, base+"/v1/reference/imports", "ops-token"); !strings.Contains(body, `"kind":"devices","source":"ipam"`) || !strings.Contains(body, `"changed_by":"editor","current":true`) {
+		t.Errorf("imports after one = %d %s", code, body)
+	}
+	if code, body := send("POST", "/v1/reference/prefixes/delete", "edit-token", `{"keys": [{"prefix": "198.51.100.0/24"}]}`); code != 200 {
+		t.Errorf("delete = %d %s", code, body)
+	}
+	if _, body := get(t, base+"/v1/reference/prefixes?q=198.51.100.1", "ops-token"); strings.Contains(body, "198.51.100.0/24") {
+		t.Errorf("after the delete: %s", body)
 	}
 	if code, body := get(t, base+"/v1/dimensions", "ops-token"); code != 200 || !strings.Contains(body, `"name":"src_as"`) {
 		t.Errorf("/v1/dimensions = %d %s", code, body)

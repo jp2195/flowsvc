@@ -140,8 +140,44 @@ func goldenFlows() query.Flows {
 	}
 }
 
-// fakeRef answers reference listings from goldens.
-type fakeRef struct{ err error }
+// fakeRef answers reference listings from goldens, and records writes in
+// rec when it is set.
+type fakeRef struct {
+	err error
+	rec *recWriter
+}
+
+// recWriter records what was written and by whom.
+type recWriter struct {
+	by, op string
+	set    refdata.Set
+	source string
+	err    error
+	warn   error
+}
+
+func (f fakeRef) Write(by string) ReferenceWriter {
+	if f.rec == nil {
+		return &recWriter{by: by}
+	}
+	f.rec.by = by
+	return f.rec
+}
+
+func (w *recWriter) Set(_ context.Context, s refdata.Set) error {
+	w.op, w.set = "set", s
+	return w.err
+}
+
+func (w *recWriter) Delete(_ context.Context, s refdata.Set) error {
+	w.op, w.set = "delete", s
+	return w.err
+}
+
+func (w *recWriter) Import(_ context.Context, source string, s refdata.Set) (refdata.ImportResult, error) {
+	w.op, w.set, w.source = "import", s, source
+	return refdata.ImportResult{Generation: 1796170000123456789, Rows: s.Len(), CleanupErr: w.warn}, w.err
+}
 
 func (f fakeRef) List(_ context.Context, k refdata.Kind) ([]refdata.Row, error) {
 	if f.err != nil {

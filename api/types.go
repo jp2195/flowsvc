@@ -20,6 +20,7 @@ type ErrorBody struct {
 const (
 	ErrInvalidParam  = "invalid_param"
 	ErrUnauthorized  = "unauthorized"
+	ErrForbidden     = "forbidden"
 	ErrLimitExceeded = "limit_exceeded"
 	ErrRateLimited   = "rate_limited"
 	ErrInternal      = "internal"

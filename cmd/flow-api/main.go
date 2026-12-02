@@ -121,7 +121,7 @@ func run(ctx context.Context, cfg Config, onListen func(apiAddr, metricsAddr str
 
 	srv, err := api.NewServer(api.Options{
 		Tokens: cfg.Tokens, Version: buildinfo.Version, Tenants: tenants, CacheTTL: cfg.cacheTTL(),
-		Reference: refdata.NewStore(refPool, refDB), Logger: slog.Default(),
+		Reference: api.StoreReference(refdata.NewStore(refPool, refDB)), Logger: slog.Default(),
 	})
 	if err != nil {
 		return err

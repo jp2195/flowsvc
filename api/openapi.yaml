@@ -214,6 +214,41 @@ paths:
         "429": { $ref: "#/components/responses/RateLimited" }
         "500": { $ref: "#/components/responses/Internal" }
 
+    put:
+      operationId: setPrefixes
+      tags: [reference]
+      summary: Add or change your own rows for the prefixes.
+      description: >
+        Each row becomes yours (source manual), replacing your earlier row
+        for its key if any, and wins over every import of that key. A field
+        left out is "" or 0, unknown. Rows are checked as a whole: one bad
+        row and none are written. Recorded as changed by this token.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [rows]
+              properties:
+                rows:
+                  type: array
+                  minItems: 1
+                  maxItems: 1000
+                  items: { $ref: "#/components/schemas/RefPrefixInput" }
+      responses:
+        "200":
+          description: Written.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WriteResponse" }
+        "400": { $ref: "#/components/responses/InvalidParam" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "500": { $ref: "#/components/responses/Internal" }
+
   /v1/reference/devices:
     get:
       operationId: getReferenceDevices
@@ -247,6 +282,41 @@ paths:
         "429": { $ref: "#/components/responses/RateLimited" }
         "500": { $ref: "#/components/responses/Internal" }
 
+    put:
+      operationId: setDevices
+      tags: [reference]
+      summary: Add or change your own rows for the exporters.
+      description: >
+        Each row becomes yours (source manual), replacing your earlier row
+        for its key if any, and wins over every import of that key. A field
+        left out is "" or 0, unknown. Rows are checked as a whole: one bad
+        row and none are written. Recorded as changed by this token.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [rows]
+              properties:
+                rows:
+                  type: array
+                  minItems: 1
+                  maxItems: 1000
+                  items: { $ref: "#/components/schemas/RefDeviceInput" }
+      responses:
+        "200":
+          description: Written.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WriteResponse" }
+        "400": { $ref: "#/components/responses/InvalidParam" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "500": { $ref: "#/components/responses/Internal" }
+
   /v1/reference/interfaces:
     get:
       operationId: getReferenceInterfaces
@@ -277,6 +347,275 @@ paths:
                   meta: { $ref: "#/components/schemas/ListMeta" }
         "400": { $ref: "#/components/responses/InvalidParam" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "500": { $ref: "#/components/responses/Internal" }
+
+    put:
+      operationId: setInterfaces
+      tags: [reference]
+      summary: Add or change your own rows for the interfaces.
+      description: >
+        Each row becomes yours (source manual), replacing your earlier row
+        for its key if any, and wins over every import of that key. A field
+        left out is "" or 0, unknown. Rows are checked as a whole: one bad
+        row and none are written. Recorded as changed by this token.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [rows]
+              properties:
+                rows:
+                  type: array
+                  minItems: 1
+                  maxItems: 1000
+                  items: { $ref: "#/components/schemas/RefInterfaceInput" }
+      responses:
+        "200":
+          description: Written.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WriteResponse" }
+        "400": { $ref: "#/components/responses/InvalidParam" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "500": { $ref: "#/components/responses/Internal" }
+
+  /v1/reference/prefixes/delete:
+    post:
+      operationId: deletePrefixes
+      tags: [reference]
+      summary: Remove your own rows for the prefixes.
+      description: >
+        Removes your row for each key. An import's row for the same key, if
+        any, is the one flows use again. A key you have no row for is
+        accepted and changes nothing. Recorded as removed by this token.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [keys]
+              properties:
+                keys:
+                  type: array
+                  minItems: 1
+                  maxItems: 1000
+                  items: { $ref: "#/components/schemas/PrefixKey" }
+      responses:
+        "200":
+          description: Removed.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WriteResponse" }
+        "400": { $ref: "#/components/responses/InvalidParam" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "500": { $ref: "#/components/responses/Internal" }
+
+  /v1/reference/prefixes/import:
+    post:
+      operationId: importPrefixes
+      tags: [reference]
+      summary: Replace one source's prefixes with a file.
+      description: >
+        The body, a CSV file with a header row or JSON Lines with one object
+        a line, using the columns of prefixes as flowctl ref import reads them,
+        becomes the whole of the source's prefixes: rows it sent before and the
+        file no longer holds drop out. Until the import is recorded none of
+        it counts. Recorded as run by this token. Scheduled imports (NetBox)
+        run from flowctl, not here.
+      parameters:
+        - name: source
+          in: query
+          required: true
+          description: The importer's name; lower case letters, digits, - and _. Not manual.
+          schema: { type: string }
+        - name: allow_empty
+          in: query
+          description: >
+            true to import a file with no rows, which removes every row the
+            source sent before. Absent means false.
+          schema: { type: boolean }
+      requestBody:
+        required: true
+        content:
+          text/csv:
+            schema: { type: string }
+          application/jsonl:
+            schema: { type: string }
+      responses:
+        "200":
+          description: Imported.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ImportResponse" }
+        "400": { $ref: "#/components/responses/InvalidParam" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "500": { $ref: "#/components/responses/Internal" }
+
+  /v1/reference/devices/delete:
+    post:
+      operationId: deleteDevices
+      tags: [reference]
+      summary: Remove your own rows for the exporters.
+      description: >
+        Removes your row for each key. An import's row for the same key, if
+        any, is the one flows use again. A key you have no row for is
+        accepted and changes nothing. Recorded as removed by this token.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [keys]
+              properties:
+                keys:
+                  type: array
+                  minItems: 1
+                  maxItems: 1000
+                  items: { $ref: "#/components/schemas/DeviceKey" }
+      responses:
+        "200":
+          description: Removed.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WriteResponse" }
+        "400": { $ref: "#/components/responses/InvalidParam" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "500": { $ref: "#/components/responses/Internal" }
+
+  /v1/reference/devices/import:
+    post:
+      operationId: importDevices
+      tags: [reference]
+      summary: Replace one source's devices with a file.
+      description: >
+        The body, a CSV file with a header row or JSON Lines with one object
+        a line, using the columns of devices as flowctl ref import reads them,
+        becomes the whole of the source's devices: rows it sent before and the
+        file no longer holds drop out. Until the import is recorded none of
+        it counts. Recorded as run by this token. Scheduled imports (NetBox)
+        run from flowctl, not here.
+      parameters:
+        - name: source
+          in: query
+          required: true
+          description: The importer's name; lower case letters, digits, - and _. Not manual.
+          schema: { type: string }
+        - name: allow_empty
+          in: query
+          description: >
+            true to import a file with no rows, which removes every row the
+            source sent before. Absent means false.
+          schema: { type: boolean }
+      requestBody:
+        required: true
+        content:
+          text/csv:
+            schema: { type: string }
+          application/jsonl:
+            schema: { type: string }
+      responses:
+        "200":
+          description: Imported.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ImportResponse" }
+        "400": { $ref: "#/components/responses/InvalidParam" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "500": { $ref: "#/components/responses/Internal" }
+
+  /v1/reference/interfaces/delete:
+    post:
+      operationId: deleteInterfaces
+      tags: [reference]
+      summary: Remove your own rows for the interfaces.
+      description: >
+        Removes your row for each key. An import's row for the same key, if
+        any, is the one flows use again. A key you have no row for is
+        accepted and changes nothing. Recorded as removed by this token.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [keys]
+              properties:
+                keys:
+                  type: array
+                  minItems: 1
+                  maxItems: 1000
+                  items: { $ref: "#/components/schemas/InterfaceKey" }
+      responses:
+        "200":
+          description: Removed.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WriteResponse" }
+        "400": { $ref: "#/components/responses/InvalidParam" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "500": { $ref: "#/components/responses/Internal" }
+
+  /v1/reference/interfaces/import:
+    post:
+      operationId: importInterfaces
+      tags: [reference]
+      summary: Replace one source's interfaces with a file.
+      description: >
+        The body, a CSV file with a header row or JSON Lines with one object
+        a line, using the columns of interfaces as flowctl ref import reads them,
+        becomes the whole of the source's interfaces: rows it sent before and the
+        file no longer holds drop out. Until the import is recorded none of
+        it counts. Recorded as run by this token. Scheduled imports (NetBox)
+        run from flowctl, not here.
+      parameters:
+        - name: source
+          in: query
+          required: true
+          description: The importer's name; lower case letters, digits, - and _. Not manual.
+          schema: { type: string }
+        - name: allow_empty
+          in: query
+          description: >
+            true to import a file with no rows, which removes every row the
+            source sent before. Absent means false.
+          schema: { type: boolean }
+      requestBody:
+        required: true
+        content:
+          text/csv:
+            schema: { type: string }
+          application/jsonl:
+            schema: { type: string }
+      responses:
+        "200":
+          description: Imported.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ImportResponse" }
+        "400": { $ref: "#/components/responses/InvalidParam" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
         "429": { $ref: "#/components/responses/RateLimited" }
         "500": { $ref: "#/components/responses/Internal" }
 
@@ -396,6 +735,13 @@ components:
       content:
         application/json:
           schema: { $ref: "#/components/schemas/ErrorResponse" }
+    Forbidden:
+      description: >
+        This token may read but not change reference data. Changing it takes
+        a token with role editor.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorResponse" }
     RateLimited:
       description: >
         The tenant may not run this query now: it is sending query requests
@@ -492,6 +838,85 @@ components:
             description: { type: string }
             speed_bps: { type: integer, description: "0 when unknown." }
         - $ref: "#/components/schemas/RefProvenance"
+
+    RefPrefixInput:
+      type: object
+      additionalProperties: false
+      required: [prefix]
+      properties:
+        prefix: { type: string, description: "Any prefix; stored canonical, host bits zero." }
+        site: { type: string, maxLength: 255 }
+        role: { type: string, maxLength: 255 }
+
+    RefDeviceInput:
+      type: object
+      additionalProperties: false
+      required: [exporter_ip]
+      properties:
+        exporter_ip: { type: string }
+        name: { type: string, maxLength: 255 }
+        site: { type: string, maxLength: 255 }
+        role: { type: string, maxLength: 255 }
+
+    RefInterfaceInput:
+      type: object
+      additionalProperties: false
+      required: [exporter_ip, if_index]
+      properties:
+        exporter_ip: { type: string }
+        if_index: { type: integer, minimum: 0 }
+        name: { type: string, maxLength: 255 }
+        description: { type: string, maxLength: 255 }
+        speed_bps: { type: integer, minimum: 0 }
+
+    PrefixKey:
+      type: object
+      additionalProperties: false
+      required: [prefix]
+      properties:
+        prefix: { type: string }
+
+    DeviceKey:
+      type: object
+      additionalProperties: false
+      required: [exporter_ip]
+      properties:
+        exporter_ip: { type: string }
+
+    InterfaceKey:
+      type: object
+      additionalProperties: false
+      required: [exporter_ip, if_index]
+      properties:
+        exporter_ip: { type: string }
+        if_index: { type: integer, minimum: 0 }
+
+    WriteResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: object
+          required: [rows]
+          properties:
+            rows: { type: integer, description: "Rows written, or keys removed." }
+
+    ImportResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: object
+          required: [source, generation, rows, warning]
+          properties:
+            source: { type: string }
+            generation: { type: string, description: "As RefImport's." }
+            rows: { type: integer }
+            warning:
+              type: [string, "null"]
+              description: >
+                Set when the import counts but the source's older rows were not
+                cleared yet; the next import clears them.
 
     RefImport:
       type: object
@@ -975,7 +1400,7 @@ components:
           properties:
             code:
               type: string
-              enum: [invalid_param, unauthorized, limit_exceeded, rate_limited, internal]
+              enum: [invalid_param, unauthorized, forbidden, limit_exceeded, rate_limited, internal]
             message:
               type: string
               description: >

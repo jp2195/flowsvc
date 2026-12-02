@@ -8,3 +8,4 @@ reference_clickhouse_dsn: clickhouse://flowsvc_ref:flowsvc_ref@clickhouse:9000/f
 tokens:
   - name: dev
     token: flowsvc-dev-token
+    role: editor

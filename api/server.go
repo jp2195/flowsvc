@@ -51,6 +51,7 @@ type Server struct {
 	opts     Options
 	logger   *slog.Logger
 	tenantOf map[string]string // token name to tenant
+	roleOf   map[string]string // token name to role
 	limiters map[string]*rate.Limiter
 	cache    *responseCache
 	handler  http.Handler
@@ -74,6 +75,10 @@ type route struct {
 	// every route that reads ClickHouse. TestLimitedRoutesDocument429
 	// checks the contract documents the 429 it can answer.
 	limited bool
+	// edits is true for a route that changes data: only an editor token
+	// may call it. TestEditRoutesAreEditorsOnly checks the contract
+	// documents the 403 a reader gets.
+	edits   bool
 	handler http.HandlerFunc
 }
 
@@ -91,6 +96,15 @@ func (s *Server) routes() []route {
 		{pattern: "GET /v1/reference/prefixes", limited: true, handler: s.handlePrefixes},
 		{pattern: "GET /v1/reference/devices", limited: true, handler: s.handleDevices},
 		{pattern: "GET /v1/reference/interfaces", limited: true, handler: s.handleInterfaces},
+		{pattern: "PUT /v1/reference/prefixes", edits: true, handler: s.handleSetPrefixes},
+		{pattern: "POST /v1/reference/prefixes/delete", edits: true, handler: s.handleDeletePrefixes},
+		{pattern: "POST /v1/reference/prefixes/import", edits: true, handler: s.handleImportPrefixes},
+		{pattern: "PUT /v1/reference/devices", edits: true, handler: s.handleSetDevices},
+		{pattern: "POST /v1/reference/devices/delete", edits: true, handler: s.handleDeleteDevices},
+		{pattern: "POST /v1/reference/devices/import", edits: true, handler: s.handleImportDevices},
+		{pattern: "PUT /v1/reference/interfaces", edits: true, handler: s.handleSetInterfaces},
+		{pattern: "POST /v1/reference/interfaces/delete", edits: true, handler: s.handleDeleteInterfaces},
+		{pattern: "POST /v1/reference/interfaces/import", edits: true, handler: s.handleImportInterfaces},
 		{pattern: "GET /v1/reference/imports", limited: true, handler: s.handleImports},
 		{pattern: "GET /v1/module", handler: s.handleModule},
 		{pattern: "GET /v1/openapi.yaml", public: true, handler: s.serveOpenAPI},
@@ -107,12 +121,13 @@ func NewServer(opts Options) (*Server, error) {
 	if opts.Reference == nil {
 		return nil, errors.New("api: no Reference")
 	}
-	s := &Server{opts: opts, logger: opts.Logger, tenantOf: map[string]string{}, limiters: map[string]*rate.Limiter{}}
+	s := &Server{opts: opts, logger: opts.Logger, tenantOf: map[string]string{}, roleOf: map[string]string{}, limiters: map[string]*rate.Limiter{}}
 	for _, t := range opts.Tokens {
 		if opts.Tenants[t.tenant()].Query == nil {
 			return nil, fmt.Errorf("api: token %q: no tenant %q", t.Name, t.tenant())
 		}
 		s.tenantOf[t.Name] = t.tenant()
+		s.roleOf[t.Name] = t.role()
 	}
 	for name, t := range opts.Tenants {
 		lim, err := t.newLimiter()
@@ -131,7 +146,10 @@ func NewServer(opts Options) (*Server, error) {
 	public := map[string]bool{}
 	for _, rt := range s.routes() {
 		h := rt.handler
-		if rt.queries || rt.limited {
+		if rt.edits {
+			h = s.requireEditor(h)
+		}
+		if rt.queries || rt.limited || rt.edits {
 			h = s.limit(h)
 		}
 		mux.Handle(rt.pattern, h)
@@ -148,6 +166,18 @@ func NewServer(opts Options) (*Server, error) {
 func (s *Server) tenant(r *http.Request) (string, Querier) {
 	name := s.tenantOf[Caller(r.Context())]
 	return name, s.opts.Tenants[name].Query
+}
+
+// requireEditor answers 403 to a token whose role is not editor.
+func (s *Server) requireEditor(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if s.roleOf[Caller(r.Context())] != RoleEditor {
+			writeError(w, http.StatusForbidden, ErrForbidden,
+				"this token may read but not change reference data; changing it takes a token with role editor")
+			return
+		}
+		next(w, r)
+	}
 }
 
 // Handler returns the routed, authenticated handler to serve.
