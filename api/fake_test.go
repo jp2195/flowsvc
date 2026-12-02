@@ -217,3 +217,22 @@ func (f fakeRef) Imports(_ context.Context, limit int) ([]refdata.Import, error)
 	}
 	return out[:min(limit, len(out))], nil
 }
+
+func (fakeQuerier) Coverage(_ context.Context, r query.CoverageRequest) (*query.Coverage, error) {
+	if r.Hours == 13 {
+		return nil, errDatabase
+	}
+	c := goldenCoverage()
+	return &c, nil
+}
+
+func goldenCoverage() query.Coverage {
+	t0 := goldenTime()
+	return query.Coverage{
+		From: t0.Add(-23 * time.Hour), To: t0.Add(time.Hour), Bytes: 1700, SrcSiteKnown: 1400, DstSiteKnown: 300,
+		ExportersSeen: 2, ExportersNamed: 1, InterfacesSeen: 3, InterfacesNamed: 1,
+		UnmatchedFrom: t0.Add(-time.Hour), UnmatchedTo: t0,
+		Blocks: []query.Block{{Prefix: netip.MustParsePrefix("203.0.113.0/24"), Bytes: 1400},
+			{Prefix: netip.MustParsePrefix("2001:db8:77::/48"), Bytes: 300}},
+	}
+}

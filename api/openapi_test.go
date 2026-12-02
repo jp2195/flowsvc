@@ -196,6 +196,7 @@ func goldens() map[string][]any {
 	full, total := goldenTimeseries(), goldenTotal()
 	topn, sankey := goldenTopN(), goldenSankey()
 	flows := goldenFlows()
+	cov := goldenCoverage()
 	prefixRows, _ := fakeRef{}.List(context.Background(), refdata.KindPrefixes)
 	deviceRows, _ := fakeRef{}.List(context.Background(), refdata.KindDevices)
 	ifRows, _ := fakeRef{}.List(context.Background(), refdata.KindInterfaces)
@@ -255,6 +256,8 @@ func goldens() map[string][]any {
 		"DeviceKey":         {map[string]any{"exporter_ip": "2001:db8::1"}},
 		"InterfaceKey":      {map[string]any{"exporter_ip": "192.0.2.1", "if_index": 512}},
 		"WriteResponse":     {WriteResponse{Data: WriteResult{Rows: 2}}},
+		"CoverageResponse":  {newCoverageResponse(&cov), newCoverageResponse(&query.Coverage{Blocks: []query.Block{}})},
+		"NamedCount":        {NamedCount{Seen: 3, Named: 1}},
 		"ImportResponse": {ImportResponse{Data: WireImportResult{Source: "ipam", Generation: "1796170000123456789", Rows: 1}},
 			ImportResponse{Data: WireImportResult{Source: "ipam", Generation: "1", Rows: 0, Warning: &importWarn}}},
 		"Module": {
@@ -595,6 +598,7 @@ func TestParametersMatchTheContract(t *testing.T) {
 		"/v1/reference/devices":    refParams,
 		"/v1/reference/interfaces": refParams,
 		"/v1/reference/imports":    importsParams,
+		"/v1/reference/coverage":   coverageParams,
 	} {
 		var documented []string
 		for _, p := range doc.Paths.Find(path).Get.Parameters {
@@ -619,6 +623,9 @@ func (q errQuerier) Sankey(context.Context, query.SankeyRequest) (*query.Sankey,
 	return nil, q.err
 }
 func (q errQuerier) Flows(context.Context, query.FlowsRequest) (*query.Flows, error) {
+	return nil, q.err
+}
+func (q errQuerier) Coverage(context.Context, query.CoverageRequest) (*query.Coverage, error) {
 	return nil, q.err
 }
 

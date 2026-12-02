@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/jp2195/flowsvc/query"
 	"github.com/jp2195/flowsvc/refdata"
 )
 
@@ -269,4 +270,93 @@ type WireImport struct {
 	FinishedAt string `json:"finished_at"`
 	ChangedBy  string `json:"changed_by"`
 	Current    bool   `json:"current"`
+}
+
+// coverageParams are the parameters GET /v1/reference/coverage takes.
+var coverageParams = []string{"hours", "unmatched"}
+
+// handleCoverage answers GET /v1/reference/coverage: how much of the
+// tenant's traffic reference data describes. It runs as the caller's
+// tenant, like any query.
+func (s *Server) handleCoverage(w http.ResponseWriter, r *http.Request) {
+	q, err := params(r, coverageParams)
+	var req query.CoverageRequest
+	if err == nil {
+		req.Hours, err = intParam(q.Get("hours"), "hours", 0, 1, query.MaxCoverageHours)
+	}
+	if err == nil {
+		req.Unmatched, err = intParam(q.Get("unmatched"), "unmatched", 0, 1, query.MaxUnmatched)
+	}
+	if err != nil {
+		writeError(w, http.StatusBadRequest, ErrInvalidParam, err.Error())
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), queryTimeout)
+	defer cancel()
+	_, qr := s.tenant(r)
+	c, err := qr.Coverage(ctx, req)
+	if err != nil {
+		s.writeQueryError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, newCoverageResponse(c))
+}
+
+// CoverageResponse is GET /v1/reference/coverage's answer.
+type CoverageResponse struct {
+	Data WireCoverage `json:"data"`
+}
+
+// WireCoverage is how much traffic reference data describes.
+type WireCoverage struct {
+	TimeRange    WireTimeRange `json:"time_range"`
+	Bytes        float64       `json:"bytes"`
+	SrcSiteKnown *float64      `json:"src_site_known"`
+	DstSiteKnown *float64      `json:"dst_site_known"`
+	Exporters    NamedCount    `json:"exporters"`
+	Interfaces   NamedCount    `json:"interfaces"`
+	Unmatched    WireUnmatched `json:"unmatched"`
+}
+
+// NamedCount is how many were seen in traffic and how many of them have a
+// name.
+type NamedCount struct {
+	Seen  uint64 `json:"seen"`
+	Named uint64 `json:"named"`
+}
+
+// WireUnmatched is the busiest address blocks with no site.
+type WireUnmatched struct {
+	TimeRange WireTimeRange `json:"time_range"`
+	Blocks    []WireBlock   `json:"blocks"`
+}
+
+// WireBlock is an address block and its bytes.
+type WireBlock struct {
+	Prefix string  `json:"prefix"`
+	Bytes  float64 `json:"bytes"`
+}
+
+func newCoverageResponse(c *query.Coverage) CoverageResponse {
+	frac := func(n uint64) *float64 {
+		if c.Bytes == 0 {
+			return nil
+		}
+		f := float64(n) / float64(c.Bytes)
+		return &f
+	}
+	out := WireCoverage{
+		TimeRange: WireTimeRange{From: c.From.UTC().Format(timeFormat), To: c.To.UTC().Format(timeFormat)},
+		Bytes:     float64(c.Bytes), SrcSiteKnown: frac(c.SrcSiteKnown), DstSiteKnown: frac(c.DstSiteKnown),
+		Exporters:  NamedCount{Seen: c.ExportersSeen, Named: c.ExportersNamed},
+		Interfaces: NamedCount{Seen: c.InterfacesSeen, Named: c.InterfacesNamed},
+		Unmatched: WireUnmatched{
+			TimeRange: WireTimeRange{From: c.UnmatchedFrom.UTC().Format(timeFormat), To: c.UnmatchedTo.UTC().Format(timeFormat)},
+			Blocks:    make([]WireBlock, len(c.Blocks)),
+		},
+	}
+	for i, b := range c.Blocks {
+		out.Unmatched.Blocks[i] = WireBlock{Prefix: b.Prefix.String(), Bytes: float64(b.Bytes)}
+	}
+	return CoverageResponse{Data: out}
 }
