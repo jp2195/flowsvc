@@ -46,6 +46,25 @@ function topn(body: Record<string, unknown>) {
   }
 }
 
+function sankey(body: Record<string, unknown>) {
+  return {
+    data: {
+      nodes: [
+        { dimension: 'src_as', value: 64496 },
+        { dimension: 'dst_site', value: 'ams1' },
+        { dimension: 'dst_site', value: 'fra1' },
+      ],
+      links: [
+        { source: 0, target: 1, value: 3e9 },
+        { source: 0, target: 2, value: 1e9 },
+      ],
+      other: 2e9,
+      total: 6e9,
+    },
+    meta: { q: 'x', source: 'rollup_1m', metric: body.metric, dimensions: body.dimensions, time_range: body.time_range },
+  }
+}
+
 let asked: { path: string; body?: Record<string, unknown> }[]
 let failWith: { status: number; message: string } | undefined
 
@@ -65,6 +84,7 @@ beforeEach(() => {
       if (url.pathname === '/v1/dimensions') return json(200, catalog)
       if (url.pathname === '/v1/query/timeseries') return json(200, timeseries(body!))
       if (url.pathname === '/v1/query/topn') return json(200, topn(body!))
+      if (url.pathname === '/v1/query/sankey') return json(200, sankey(body!))
       if (url.pathname === '/v1/dimensions/dst_port/values')
         return json(200, { data: [{ value: 443, label: null, bytes: 9e9 }], meta: { source: 'raw', time_range: { from: '', to: '' } } })
       return json(404, { error: { code: 'not_found', message: 'no' } })
@@ -183,5 +203,24 @@ describe('ExplorerView', () => {
     expect(w.find('[data-custom]').text()).toBe('Pinned range')
     expect(w.findAll('[data-range] button.on')).toHaveLength(0)
     expect(w.find('[data-eyebrow]').text()).toContain('Tue 1 Dec, 13:00–14:00 UTC')
+  })
+
+  it('asks for a second split before drawing a Sankey, and asks flow-api nothing meanwhile', async () => {
+    const { w } = await explorer(undefined, 'sankey')
+    expect(w.find('[data-needs-second]').text()).toContain('Add a second split')
+    expect(asked.some((a) => a.path === '/v1/query/sankey')).toBe(false)
+  })
+
+  it('draws where traffic goes between the two splits, five paths per series', async () => {
+    const { w } = await explorer({ ...DEFAULT_QUERY, dimensions: ['src_as', 'dst_site'] }, 'sankey')
+    expect(lastBody('/v1/query/sankey')).toMatchObject({ dimensions: ['src_as', 'dst_site'], limit: 30 })
+    expect(w.findAll('[data-band]')).toHaveLength(2)
+    expect(w.findAll('tbody tr').map((tr) => tr.findAll('td').map((td) => td.text()))).toEqual([
+      ['AS64496', 'ams1', '3.00 Gb/s', '50.0%'],
+      ['AS64496', 'fra1', '1.00 Gb/s', '16.7%'],
+    ])
+    expect(w.find('.footer').text()).toContain('the rest carry 2.00 Gb/s (33.3%)')
+    // The chart's shares are of the same total as the table's.
+    expect(w.find('[data-band] title').text()).toBe('AS64496 → ams1: 3.00 Gb/s (50.0%)')
   })
 })

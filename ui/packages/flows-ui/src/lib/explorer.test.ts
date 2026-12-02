@@ -8,6 +8,7 @@ import {
   granularitiesFor,
   granularityFor,
   pin,
+  sankeyRequest,
   rangeOf,
   timeseriesRequest,
   topNRequest,
@@ -84,6 +85,12 @@ describe('requests', () => {
   it('asks the time series for the chosen bucket, or the one that fits', () => {
     expect(timeseriesRequest(DEFAULT_QUERY, now).granularity).toBe('1m')
     expect(timeseriesRequest({ ...DEFAULT_QUERY, granularity: '5m' }, now).granularity).toBe('5m')
+  })
+
+  it('asks for a Sankey only with two columns, drawing five paths per series', () => {
+    expect(sankeyRequest(DEFAULT_QUERY, now)).toBeUndefined()
+    expect(sankeyRequest({ ...DEFAULT_QUERY, dimensions: ['src_as', 'dst_site'] }, now)).toMatchObject({ dimensions: ['src_as', 'dst_site'], limit: 30 })
+    expect(sankeyRequest({ ...DEFAULT_QUERY, dimensions: ['src_as', 'dst_site'], limit: 50 }, now)!.limit).toBe(250)
   })
 
   it('ranks by exporter when the query splits by nothing', () => {

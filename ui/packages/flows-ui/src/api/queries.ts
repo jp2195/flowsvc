@@ -3,8 +3,8 @@
 // where a query key or an error shape is decided.
 import { useQuery } from '@pinia/colada'
 import type { Ref } from 'vue'
-import { getDimensionValues, getDimensions, getModule, queryTimeseries, queryTopN } from './generated'
-import type { DimensionName, TimeseriesRequest, TopNRequest } from './generated'
+import { getDimensionValues, getDimensions, getModule, querySankey, queryTimeseries, queryTopN } from './generated'
+import type { DimensionName, SankeyRequest, TimeseriesRequest, TopNRequest } from './generated'
 
 /**
  * A generated operation's result as data, or a thrown Error carrying
@@ -54,6 +54,15 @@ export function useTopN(req: Ref<TopNRequest | undefined>) {
   return useQuery({
     key: () => ['flows', 'topn', JSON.stringify(req.value)],
     query: async () => unwrap(await queryTopN({ body: req.value! })),
+    enabled: () => req.value !== undefined,
+  })
+}
+
+/** POST /v1/query/sankey for the request, while there is one. */
+export function useSankey(req: Ref<SankeyRequest | undefined>) {
+  return useQuery({
+    key: () => ['flows', 'sankey', JSON.stringify(req.value)],
+    query: async () => unwrap(await querySankey({ body: req.value! })),
     enabled: () => req.value !== undefined,
   })
 }
