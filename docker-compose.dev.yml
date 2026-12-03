@@ -38,9 +38,9 @@ services:
       nats: { condition: service_healthy }
 
   clickhouse:
-    # clickhouse/clickhouse-server:26.8.7.19-alpine, the same image CI tests
+    # clickhouse/clickhouse-server:26.8.48.11-alpine, the same image CI tests
     # against.
-    image: clickhouse/clickhouse-server:26.8.7.19-alpine@sha256:2bece7c646f08865eadc2000a60427e2964adf2b46908a6d476dfa7cc5408720
+    image: clickhouse/clickhouse-server:26.8.48.11-alpine@sha256:8dd8148666f8a94c7f0f74ff690fef4c56bf62f6a6bc3e524a50b767ef2c0e22
     environment:
       # flowsvc is the admin user: it applies the schema below, and `make
       # test` can use it (it creates a database per test).
@@ -141,7 +141,7 @@ services:
     ports: ["127.0.0.1:${FLOWSVC_PROMETHEUS_PORT:-9090}:9090"]
 
   grafana:
-    image: grafana/grafana:13.3.1
+    image: grafana/grafana:13.3.2
     environment:
       GF_SECURITY_ADMIN_PASSWORD: flowsvc
       # Pinned: the plugin decides how a query's columns become series, so
