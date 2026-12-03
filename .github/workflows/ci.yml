@@ -133,7 +133,7 @@ jobs:
 
       - name: install pinned buf/protoc-gen-go/protoc-gen-go-vtproto
         run: |
-          go install github.com/bufbuild/buf/cmd/buf@v1.73.0
+          go install github.com/bufbuild/buf/cmd/buf@v1.75.0
           go install google.golang.org/protobuf/cmd/protoc-gen-go@v1.36.12
           go install github.com/planetscale/vtprotobuf/cmd/protoc-gen-go-vtproto@v0.6.0
           echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
