@@ -2,7 +2,7 @@ module github.com/jp2195/flowsvc
 
 go 1.27.0
 
-toolchain go1.27.4
+toolchain go1.27.5
 
 require (
 	github.com/ClickHouse/ch-go v0.76.0
