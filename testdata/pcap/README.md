@@ -67,11 +67,14 @@ headers outside these ranges.
      -rewrite <prefix>=192.0.2.0/24,<prefix>=198.51.100.0/24,...
    ```
 
-   It rewrites the addresses the capture really holds, wherever they
-   appear in the payload, then replays both versions and refuses the
-   result unless they decode and map to the same records apart from the
-   moved addresses. It refuses one that still holds an address outside
-   documentation ranges, and names it, so a missing rewrite shows.
+   It rewrites the addresses the capture really holds (datagram ends,
+   sFlow agents, flows' addresses, and options records' address elements
+   and NetFlow v9 System scopes) wherever they appear in the payload, then
+   replays both versions and refuses the result unless they decode and map
+   to the same records apart from the moved addresses. It refuses one that
+   still holds an address outside documentation ranges, and names it, so
+   a missing rewrite shows. It does not read enterprise-specific fields:
+   for a new vendor, check its options records by hand.
 
 3. Write the golden file, read it, and commit both:
 

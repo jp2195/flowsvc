@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jp2195/flowsvc/decode"
 	"github.com/jp2195/flowsvc/mapping"
 )
 
@@ -169,6 +170,25 @@ func TestSameButAddressesCatchesOtherChanges(t *testing.T) {
 	// Cut mid-way through the last datagram: one fewer replays.
 	if err := sameButAddresses(in, in[:len(in)-200], nil, nil); err == nil {
 		t.Error("a truncated capture passed")
+	}
+}
+
+// TestAddresses: addresses in options records and sFlow agents count, as
+// well as flows' and datagrams', so neither the rewrite nor the check for
+// undocumented addresses misses them.
+func TestAddresses(t *testing.T) {
+	exp := netip.MustParseAddr("192.0.2.31")
+	res := &Result{
+		Endpoints: []netip.Addr{exp, netip.MustParseAddr("10.9.9.9")},
+		Options: []Options{{Exporter: exp, Record: decode.OptionsRecord{
+			Scopes:  []decode.Field{{ID: 1, Value: []byte{10, 1, 2, 31}}},
+			Options: []decode.Field{{ID: 130, Value: []byte{10, 1, 2, 32}}, {ID: 82, Value: []byte("Gi1")}, {ID: 41, Value: []byte{10, 1, 2, 33}}},
+		}}},
+	}
+	got := Undocumented(res)
+	want := []netip.Addr{netip.MustParseAddr("10.1.2.31"), netip.MustParseAddr("10.1.2.32"), netip.MustParseAddr("10.9.9.9")}
+	if !slices.Equal(got, want) {
+		t.Errorf("Undocumented = %v, want %v (a counter, element 41, is not an address)", got, want)
 	}
 }
 

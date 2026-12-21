@@ -162,18 +162,13 @@ func Anonymize(in []byte, out io.Writer, rs Rewrites, f Filter) (n int, err erro
 		known[d.Src.Addr().Unmap()], known[d.Dst.Addr().Unmap()] = true, true
 		keep = append(keep, kept{d.Time, d.Src, d.Dst, bytes.Clone(d.Payload)})
 	}
-	// The addresses the capture holds: its datagrams' ends, and every
-	// address its flows carry.
+	// The addresses the capture holds, wherever Addresses finds them.
 	res, err := Replay(bytes.NewReader(orig.Bytes()))
 	if err != nil {
 		return 0, err
 	}
-	for _, f := range res.Flows {
-		for _, b := range [][]byte{f.Record.SrcAddr, f.Record.DstAddr, f.Record.NextHop, f.Record.BgpNextHop} {
-			if a, ok := netip.AddrFromSlice(b); ok {
-				known[a.Unmap()] = true
-			}
-		}
+	for _, a := range Addresses(res) {
+		known[a] = true
 	}
 	var anon bytes.Buffer
 	aw, err := pcap.NewWriter(&anon)
@@ -291,20 +286,51 @@ func Documented(a netip.Addr) bool {
 	return false
 }
 
-// Undocumented lists the addresses in res, of datagrams' ends and in
-// flows, that may not appear in a published capture.
-func Undocumented(res *Result) []netip.Addr {
+// addressElements are the IANA information elements whose value is an
+// address, as an options record may carry them: source, destination and
+// next-hop addresses (8, 12, 15, 18, 27, 28, 62, 63), the exporter's own
+// (130, 131), NAT-translated ones (225, 226, 281, 282), and the observation
+// point's (403 to 405 are not addresses and are left out).
+var addressElements = map[uint16]bool{
+	8: true, 12: true, 15: true, 18: true, 27: true, 28: true, 62: true, 63: true,
+	130: true, 131: true, 225: true, 226: true, 281: true, 282: true,
+}
+
+// Addresses returns every address res holds: its datagrams' ends and sFlow
+// agents, its flows' addresses, and the address fields of its options
+// records, including a NetFlow v9 System scope, which IOS XE fills with the
+// exporter's address. Enterprise-specific fields are not inspected.
+func Addresses(res *Result) []netip.Addr {
 	seen := map[netip.Addr]bool{}
-	var bad []netip.Addr
+	var out []netip.Addr
 	note := func(a netip.Addr) {
 		a = a.Unmap()
-		if a.IsValid() && !Documented(a) && !seen[a] {
+		if a.IsValid() && !seen[a] {
 			seen[a] = true
-			bad = append(bad, a)
+			out = append(out, a)
 		}
 	}
 	for _, a := range res.Endpoints {
 		note(a)
+	}
+	for _, o := range res.Options {
+		note(o.Exporter)
+		for _, f := range o.Record.Scopes {
+			// NetFlow v9 scope type 1, System, holds the exporter's address
+			// when it is 4 or 16 bytes long. IPFIX scopes are elements.
+			if f.Enterprise == 0 && (f.ID == 1 || addressElements[f.ID]) {
+				if a, ok := netip.AddrFromSlice(f.Value); ok {
+					note(a)
+				}
+			}
+		}
+		for _, f := range o.Record.Options {
+			if f.Enterprise == 0 && addressElements[f.ID] {
+				if a, ok := netip.AddrFromSlice(f.Value); ok {
+					note(a)
+				}
+			}
+		}
 	}
 	for _, f := range res.Flows {
 		note(f.Exporter)
@@ -312,6 +338,18 @@ func Undocumented(res *Result) []netip.Addr {
 			if a, ok := netip.AddrFromSlice(b); ok {
 				note(a)
 			}
+		}
+	}
+	return out
+}
+
+// Undocumented lists the addresses Addresses finds in res that may not
+// appear in a published capture.
+func Undocumented(res *Result) []netip.Addr {
+	var bad []netip.Addr
+	for _, a := range Addresses(res) {
+		if !Documented(a) {
+			bad = append(bad, a)
 		}
 	}
 	slices.SortFunc(bad, func(x, y netip.Addr) int { return x.Compare(y) })

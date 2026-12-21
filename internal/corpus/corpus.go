@@ -38,8 +38,8 @@ type Options struct {
 
 // Result is what a capture decodes and maps to.
 type Result struct {
-	// Endpoints are the datagrams' source and destination addresses, each
-	// once, in the order first seen.
+	// Endpoints are the datagrams' source and destination addresses, and
+	// sFlow agent addresses, each once, in the order first seen.
 	Endpoints        []netip.Addr
 	Datagrams        int
 	DecodeErrors     int
@@ -87,6 +87,10 @@ func Replay(r io.Reader) (*Result, error) {
 		if err != nil {
 			res.DecodeErrors++
 			continue
+		}
+		if a := pkt.Agent.Unmap(); a.IsValid() && !seen[a] {
+			seen[a] = true
+			res.Endpoints = append(res.Endpoints, a)
 		}
 		res.TemplatesMissing += pkt.TemplatesMissing
 		for _, o := range pkt.Options {
