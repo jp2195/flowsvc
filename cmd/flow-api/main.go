@@ -129,7 +129,7 @@ func run(ctx context.Context, cfg Config, onListen func(apiAddr, metricsAddr str
 		Tokens: cfg.Tokens, Version: buildinfo.Version, Tenants: tenants, CacheTTL: cfg.cacheTTL(),
 		Collectors: cfg.CollectorStatusURLs, CollectorTimeout: cfg.collectorTimeout(),
 		Reference: api.StoreReference(refdata.NewStore(refPool, refDB)), Logger: slog.Default(),
-		SavedQueries: savedqueries.NewStore(refPool, refDB),
+		SavedQueries: savedqueries.NewStore(refPool, refDB), LinkedModules: cfg.LinkedModules,
 		Exports: api.ExportOptions{Jobs: exports.NewStore(refPool, refDB), Collection: cfg.ExportNamedCollection,
 			Timeout: cfg.ExportTimeout, Running: cfg.ExportsRunning, Waiting: cfg.ExportsWaiting},
 	})
@@ -139,6 +139,9 @@ func run(ctx context.Context, cfg Config, onListen func(apiAddr, metricsAddr str
 	if cfg.ExportNamedCollection == "" {
 		slog.Info("exports off: no export_named_collection")
 	}
+	// Which linked modules answer, checked now and every few minutes, so
+	// a link to one that is off is never drawn.
+	go srv.RunLinks(ctx)
 
 	// /readyz reports whether ClickHouse answers every tenant, at most
 	// once per cache period.

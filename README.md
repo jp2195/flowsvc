@@ -37,6 +37,14 @@ and the view's link, in `flows.saved_queries` through the same reference
 connection; any token may save one, and its creator or an editor change or
 delete it.
 
+`linked_modules` names the other modules the flow UI links to by the
+cross-module URL contract: with Vantage's routing module listed as
+`{id: routing, url: https://vantage.example.com}`, an AS reads as a link to
+`/routing/as/<asn>` and a filtered prefix to `/routing/prefix/<prefix>`.
+flow-api asks each module's own `GET /v1/module` at startup and every five
+minutes, sending its `token` if one is set, and `/v1/module` lists only those
+that answered with their id, so no link points at a module that is off.
+
 | Command | Role |
 |---|---|
 | `flow-collector` | UDP ingest: decode, map to `flow.v1`, batch, publish to JetStream |

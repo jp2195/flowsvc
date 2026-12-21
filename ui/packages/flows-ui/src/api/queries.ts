@@ -2,10 +2,11 @@
 // a composable, never an SDK operation and never fetch, so there is one place
 // where a query key or an error shape is decided.
 import { useInfiniteQuery, useQuery } from '@pinia/colada'
-import type { Ref } from 'vue'
+import { computed, type Ref } from 'vue'
 import { deleteSavedQuery, getDimensionValues, getDimensions, getExport, getExporter, getExporterInterfaces, getExporters, getExports, getFlows, getModule, getSavedQueries, querySankey, queryTimeseries, queryTopN, saveQuery, startExport, updateSavedQuery } from './generated'
 import type { DimensionName, ExportRequest, FlowsResponse, SankeyRequest, SavedQueryRequest, TimeseriesRequest, TopNRequest } from './generated'
 import { FLOWS_PAGE, type FlowsRequest } from '../lib/flows'
+import { routingLinks } from '../lib/links'
 
 /**
  * A generated operation's result as data, or a thrown Error carrying
@@ -30,6 +31,12 @@ export function unwrap<T>(res: { data?: T; error?: unknown }): T {
 /** GET /v1/module: what this flow-api is and can do. */
 export function useModule() {
   return useQuery({ key: ['flows', 'module'], query: async () => unwrap(await getModule()) })
+}
+
+/** The links to the routing module, while /v1/module lists it; see lib/links. */
+export function useRoutingLinks() {
+  const module = useModule()
+  return computed(() => routingLinks(module.data.value))
 }
 
 /** GET /v1/dimensions: the dimensions, metrics and granularities queries take. */

@@ -95,6 +95,8 @@ beforeEach(() => {
         })
       if (url.pathname === '/v1/query/timeseries') return json(200, timeseries(body!))
       if (url.pathname === '/v1/query/topn') return json(200, topn(body!))
+      if (url.pathname === '/v1/module')
+        return json(200, { id: 'flows', title: 'Flows', version: 'dev', api_base: '/v1', ui_entry: null, capabilities: [], links: [{ id: 'routing', url: 'https://vantage.example.com' }] })
       if (url.pathname === '/v1/query/sankey') return json(200, sankey(body!))
       if (url.pathname === '/v1/dimensions/dst_port/values')
         return json(200, { data: [{ value: 443, label: null, bytes: 9e9 }], meta: { source: 'raw', time_range: { from: '', to: '' } } })
@@ -140,6 +142,12 @@ describe('ExplorerView', () => {
     expect(lastBody('/v1/query/topn')).toMatchObject({ dimensions: ['src_as'], metric: 'bps', limit: 6 })
     expect(w.findAll('tbody tr').map((tr) => tr.find('td').text())).toEqual(['AS64496', 'AS64511', 'Other'])
     expect(w.findAll('th button')).toHaveLength(0)
+    // Each AS is a link to the routing module, which discovery lists; Other is no AS.
+    expect(w.findAll('tbody tr').map((tr) => tr.find('[data-out-link]').exists() && tr.find('[data-out-link]').attributes('href'))).toEqual([
+      'https://vantage.example.com/routing/as/64496',
+      'https://vantage.example.com/routing/as/64511',
+      false,
+    ])
   })
 
   it('puts every change in the URL, so the view is a link', async () => {
