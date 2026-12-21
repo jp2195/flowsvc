@@ -187,6 +187,7 @@ jobs:
           docker build -f Dockerfile.collector -t flow-collector:ci .
           docker build -f Dockerfile.writer -t flow-writer:ci .
           docker build -f Dockerfile.api -t flow-api:ci .
+          docker build -f Dockerfile.events -t flow-events:ci .
 
   # The UI: ui/ is an npm workspace of the shared kit, the flows module and
   # the standalone shell flow-api embeds. The ci job builds Go with no Node,

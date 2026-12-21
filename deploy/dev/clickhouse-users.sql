@@ -24,3 +24,9 @@ SET DEFAULT ROLE flow_read, flow_export TO flowsvc_api;
 CREATE USER IF NOT EXISTS flowsvc_ref IDENTIFIED BY 'flowsvc_ref';
 GRANT flow_ref TO flowsvc_ref;
 SET DEFAULT ROLE flow_ref TO flowsvc_ref;
+
+-- flow-events: reads every tenant's flows to derive events, and writes no
+-- table. readonly = 2 so that a query may set its own limits.
+CREATE USER IF NOT EXISTS flowsvc_events IDENTIFIED BY 'flowsvc_events' SETTINGS readonly = 2;
+GRANT flow_read TO flowsvc_events;
+SET DEFAULT ROLE flow_read TO flowsvc_events;
