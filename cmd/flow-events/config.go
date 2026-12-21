@@ -36,7 +36,7 @@ type Config struct {
 	MetricsListen string `yaml:"metrics_listen"`
 
 	// Events is what to look for: the event source, and each detector's
-	// thresholds (README, "Derived events").
+	// thresholds (docs/events.md).
 	Events events.Config `yaml:",inline"`
 }
 

@@ -13,6 +13,9 @@
 // Each event's id is derived from what it reports, never from when or where
 // it was detected, and is published as the message's Nats-Msg-Id: a retry,
 // or a second flow-events replica detecting the same thing, is stored once.
+//
+// docs/events.md is the contract, and schema/events.v1.json (SchemaJSON) the
+// JSON Schema every event is valid against.
 package events
 
 import (

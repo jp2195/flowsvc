@@ -45,7 +45,7 @@ func StreamConfig(o StreamOpts) jetstream.StreamConfig {
 	}
 	return jetstream.StreamConfig{
 		Name:        StreamName,
-		Description: "flowsvc derived events, CloudEvents 1.0 in structured JSON",
+		Description: "flowsvc derived events, CloudEvents 1.0 in structured JSON (docs/events.md)",
 		Subjects:    []string{SubjectPrefix + ".*"},
 		Storage:     jetstream.FileStorage,
 		Retention:   jetstream.LimitsPolicy,

@@ -220,6 +220,9 @@ event's `id` is derived from what it reports and is its message's
 flow-events reads back the exporter events `FLOW_EVENTS` holds (7 days by
 default), so a restart neither repeats a silent event nor loses a resumed
 one. It reads as a `flow_read` user and writes no table.
+[docs/events.md](docs/events.md) is the contract: the envelope, each type's
+data, delivery and versioning, with the JSON Schema every event is valid
+against in `events/schema/events.v1.json`.
 
 `flow-events -config events.yaml`, where every key is optional:
 
