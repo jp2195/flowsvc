@@ -32,7 +32,7 @@ type found struct {
 // take the defaults.
 type SilenceConfig struct {
 	// After is how long an exporter sends nothing before it is silent.
-	// Default 10m, the plan's alert.
+	// Default 10m.
 	After time.Duration `yaml:"after"`
 	// SeenWithin is how far back an exporter must have sent flows to be
 	// watched at all. Default 24h; at most query.MaxWindow.

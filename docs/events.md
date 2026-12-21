@@ -1,7 +1,7 @@
 # Derived events
 
 `flow-events` watches the flows ClickHouse holds and publishes what changes
-as events, for Golden Thread consumers to act on. flowsvc decides nothing
+as events, for other systems to act on. flowsvc decides nothing
 about them: an alerting engine, a ticketing bridge or a dashboard consumes
 them and decides what to do.
 
@@ -23,7 +23,7 @@ CloudEvents.
 | Duplicates | JetStream drops a second publish of an id within 30 minutes |
 
 Consume with a durable consumer of your own on `FLOW_EVENTS`, filtered to
-the subjects you want, as Golden Thread consumers do on `FLOWS`:
+the subjects you want, as consumers of raw flows do on `FLOWS`:
 
 ```
 nats consumer add FLOW_EVENTS my-alerts --filter 'events.flow.v1.exporter_*' \

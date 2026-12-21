@@ -1,5 +1,5 @@
 // Command flow-events derives events from the flows ClickHouse holds and
-// publishes them as CloudEvents on JetStream, for Golden Thread consumers.
+// publishes them as CloudEvents on JetStream, for other systems to act on.
 //
 //	flow-events -config events.yaml
 //

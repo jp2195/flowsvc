@@ -50,7 +50,7 @@ that answered with their id, so no link points at a module that is off.
 | `flow-collector` | UDP ingest: decode, map to `flow.v1`, batch, publish to JetStream |
 | `flow-writer` | JetStream to ClickHouse, columnar inserts, ack after commit |
 | `flow-api` | versioned query API (OpenAPI 3.1), and the flow UI embedded at `/` |
-| `flow-events` | derived events, as CloudEvents on JetStream, for Golden Thread consumers |
+| `flow-events` | derived events, as CloudEvents on JetStream, for other systems to act on |
 | `flowctl` | stream provisioning, synthetic traffic, pcap replay, debugging |
 
 ## Dev stack
