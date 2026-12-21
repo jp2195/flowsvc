@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ClickHouse/ch-go"
 	"github.com/ClickHouse/ch-go/proto"
@@ -86,7 +87,11 @@ func TestSchemaVersionInsertIsConditional(t *testing.T) {
 	}
 }
 
-const insertRow = `INSERT INTO %s.ingest
+// day is when the test row was received: yesterday, inside raw's 14-day
+// TTL. A fixed date aged past it, and ClickHouse dropped the row on insert.
+var day = time.Now().UTC().AddDate(0, 0, -1).Format("2006-01-02")
+
+var insertRow = strings.ReplaceAll(`INSERT INTO %s.ingest
 SELECT
     toDateTime64('2026-11-30 12:00:00.123456789', 9, 'UTC') AS ts,
     toDateTime64('2026-11-30 11:59:50', 9, 'UTC'), toDateTime64('2026-11-30 11:59:59', 9, 'UTC'),
@@ -95,7 +100,7 @@ SELECT
     toIPv6('198.51.100.7'), toIPv6('2001:db8::9'), 51515, 443, 6,
     27, 40, 0, 0, 10, 20, 64496, 64511,
     toIPv6('192.0.2.254'), toIPv6('::'), 100, 200, 2048, 1, 64,
-    ['sampling_unknown']`
+    ['sampling_unknown']`, "2026-11-30", day)
 
 // TestIngestReachesRaw: a row inserted into the Null ingest table arrives in
 // raw, every column intact.
@@ -116,7 +121,7 @@ func TestIngestReachesRaw(t *testing.T) {
 		toString(src_vlan), toString(dst_vlan), toString(etype), toString(flow_direction),
 		toString(forwarding_status), arrayStringConcat(parse_flags, ','))
 		FROM `+db+".raw")
-	want := "2026-11-30 12:00:00.123456789|2026-11-30 11:59:50.000000000|2026-11-30 11:59:59.000000000|edge-1|" +
+	want := day + " 12:00:00.123456789|" + day + " 11:59:50.000000000|" + day + " 11:59:59.000000000|edge-1|" +
 		"::ffff:192.0.2.1|5|ipfix|4500000|3000|1000|::ffff:198.51.100.7|2001:db8::9|51515|443|6|27|40|10|20|" +
 		"64496|64511|::ffff:192.0.2.254|::|100|200|2048|1|64|sampling_unknown"
 	if len(got) != 1 || got[0] != want {
