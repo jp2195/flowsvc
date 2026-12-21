@@ -34,7 +34,7 @@ CREATE DATABASE IF NOT EXISTS flows;
 
 -- schema_version lets flow-writer refuse to start against a shape it does
 -- not expect, rather than insert into the wrong columns quietly. This file
--- is version 6; it must equal clickhouse.ExpectedSchemaVersion, and
+-- is version 7; it must equal clickhouse.ExpectedSchemaVersion, and
 -- TestSchemaVersionMatches fails if either moves alone.
 CREATE TABLE IF NOT EXISTS flows.schema_version
 (
@@ -44,7 +44,7 @@ CREATE TABLE IF NOT EXISTS flows.schema_version
 ENGINE = MergeTree ORDER BY version;
 
 INSERT INTO flows.schema_version (version)
-SELECT 6 WHERE (SELECT count() FROM flows.schema_version) = 0;
+SELECT 7 WHERE (SELECT count() FROM flows.schema_version) = 0;
 
 -- ingest is the one table flow-writer writes. Its columns are flow.v1's, one
 -- for one, plus the batch fields every record of a batch shares.
@@ -497,3 +497,26 @@ CREATE TABLE IF NOT EXISTS flows.export_jobs
 ENGINE = ReplacingMergeTree(updated_at)
 ORDER BY (tenant, id)
 TTL toDateTime(created_at) + INTERVAL 30 DAY;
+
+-- SAVED QUERIES
+--
+-- saved_queries keeps each tenant's saved views of the flow UI: a name and
+-- the link that opens the view, a path under /flows/ and its query string.
+-- Every change is a whole new row, so the newest updated_at is the query;
+-- deleting one writes a row with deleted = 1, which FINAL drops. flow-api
+-- writes it through its reference connection (flow_ref), the same as
+-- export_jobs; a tenant's own user never reads it.
+CREATE TABLE IF NOT EXISTS flows.saved_queries
+(
+    tenant       LowCardinality(String),
+    id           String,
+    name         String,
+    link         String,
+    created_by   LowCardinality(String),
+    created_at   DateTime64(3, 'UTC'),
+    updated_by   LowCardinality(String),
+    updated_at   DateTime64(9, 'UTC'),
+    deleted      UInt8
+)
+ENGINE = ReplacingMergeTree(updated_at, deleted)
+ORDER BY (tenant, id);

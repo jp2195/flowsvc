@@ -8,6 +8,7 @@ import { METRICS, WINDOWS, decode, encode, rangeOf, type ExplorerQuery, type Win
 import { formatValue, utcRange } from '../lib/format'
 import { OTHER_SITES, cellKey, drillable, matrixOf, pairFilter, pickedOf, shade, siteLabel, siteRequest } from '../lib/sites'
 import FilterLine from '../components/FilterLine.vue'
+import SaveView from '../components/SaveView.vue'
 
 /**
  * Traffic between NetBox sites: sources down the side, destinations
@@ -96,6 +97,7 @@ const pct = (f: number) => `${(100 * f).toFixed(1)}%`
           Pinned range
         </button>
         <button type="button" class="btn" data-refresh title="Ask again, up to now" @click="now = new Date()">Refresh</button>
+        <SaveView />
       </template>
     </ScreenHeader>
 

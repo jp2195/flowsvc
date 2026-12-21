@@ -27,6 +27,7 @@ import QueryBar from './QueryBar.vue'
 import OverTime from './OverTime.vue'
 import TopKeys from './TopKeys.vue'
 import Paths from './Paths.vue'
+import SaveView from '../../components/SaveView.vue'
 
 /**
  * Traffic over time or ranked, split by up to two dimensions and filtered.
@@ -159,6 +160,7 @@ async function copyLink() {
         <button type="button" class="btn" data-copy @click="copyLink">
           {{ copied === 'done' ? 'Copied' : 'Copy link' }}
         </button>
+        <SaveView />
       </template>
     </ScreenHeader>
 

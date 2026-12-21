@@ -26,7 +26,8 @@ func writeServer(t *testing.T, rec *recWriter) *Server {
 
 // TestEditRoutesAreEditorsOnly: a reader gets 403 from every route that
 // changes data, which the contract documents; an editor gets past it; no
-// other route documents a 403 it cannot send.
+// other route documents a 403 it cannot send, but one that changes what a
+// token made (owned), whose 403 TestSavedQueryOwnership drives.
 func TestEditRoutesAreEditorsOnly(t *testing.T) {
 	doc := loadContract(t)
 	s := writeServer(t, &recWriter{})
@@ -36,8 +37,8 @@ func TestEditRoutesAreEditorsOnly(t *testing.T) {
 		op := doc.Paths.Find(path).GetOperation(method)
 		documents := op.Responses.Status(403) != nil
 		if !rt.edits {
-			if documents {
-				t.Errorf("%s documents a 403 but anyone may call it", rt.pattern)
+			if documents != rt.owned {
+				t.Errorf("%s: documents a 403 %v, but only its owner or an editor may call it %v", rt.pattern, documents, rt.owned)
 			}
 			continue
 		}

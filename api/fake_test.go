@@ -1,6 +1,7 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -8,12 +9,14 @@ import (
 	"net/netip"
 	"net/url"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/jp2195/flowsvc/exports"
 	"github.com/jp2195/flowsvc/query"
 	"github.com/jp2195/flowsvc/refdata"
+	"github.com/jp2195/flowsvc/savedqueries"
 )
 
 // fakeQuerier answers from goldens, or fails as its request asks: limit 49
@@ -424,4 +427,82 @@ func goldenExport(st exports.State) exports.Job {
 // testExports is an export setup over jobs.
 func testExports(jobs *fakeJobs) ExportOptions {
 	return ExportOptions{Jobs: jobs, Collection: "flowsvc_exports"}
+}
+
+// goldenSavedQuery is the saved query fakeSaved holds for the default
+// tenant, under exampleExportID, the id every {id} example uses.
+func goldenSavedQuery() savedqueries.Query {
+	t0 := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	return savedqueries.Query{
+		Tenant: DefaultTenant, ID: exampleExportID, Name: "Web traffic, ams1 to fra1",
+		Link:      "/flows/explore?q=eyJ3aW5kb3ciOiIyNGgiLCJtZXRyaWMiOiJicHMifQ&view=top",
+		CreatedBy: "test", CreatedAt: t0, UpdatedBy: "test", UpdatedAt: t0.Add(time.Minute),
+	}
+}
+
+// fakeSaved is an in-memory saved_queries: the newest put of each query
+// wins, and one whose newest put deletes it is gone.
+type fakeSaved struct {
+	mu      sync.Mutex
+	queries map[string]savedqueries.Query
+	err     error
+	puts    []savedqueries.Query
+	// sticky keeps goldenSavedQuery whatever is put, so contract tests that
+	// run its operations in any order all find it.
+	sticky bool
+}
+
+func newFakeSaved() *fakeSaved {
+	q := goldenSavedQuery()
+	return &fakeSaved{queries: map[string]savedqueries.Query{q.Tenant + "/" + q.ID: q}}
+}
+
+func (f *fakeSaved) Put(_ context.Context, q savedqueries.Query) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.err != nil {
+		return f.err
+	}
+	f.puts = append(f.puts, q)
+	if f.sticky && q.ID == exampleExportID {
+		return nil
+	}
+	if old, ok := f.queries[q.Tenant+"/"+q.ID]; !ok || q.UpdatedAt.After(old.UpdatedAt) {
+		f.queries[q.Tenant+"/"+q.ID] = q
+	}
+	return nil
+}
+
+func (f *fakeSaved) Get(_ context.Context, tenant, id string) (*savedqueries.Query, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.err != nil {
+		return nil, f.err
+	}
+	q, ok := f.queries[tenant+"/"+id]
+	if !ok || q.Deleted {
+		return nil, nil
+	}
+	return &q, nil
+}
+
+func (f *fakeSaved) List(_ context.Context, tenant string, limit int) ([]savedqueries.Query, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.err != nil {
+		return nil, f.err
+	}
+	var out []savedqueries.Query
+	for _, q := range f.queries {
+		if q.Tenant == tenant && !q.Deleted {
+			out = append(out, q)
+		}
+	}
+	slices.SortFunc(out, func(a, b savedqueries.Query) int {
+		return cmp.Or(cmp.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)), cmp.Compare(a.ID, b.ID))
+	})
+	if len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
 }

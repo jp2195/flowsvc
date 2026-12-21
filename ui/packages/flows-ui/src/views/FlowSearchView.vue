@@ -10,6 +10,7 @@ import { utcRange } from '../lib/format'
 import FilterLine from '../components/FilterLine.vue'
 import FlowTable from '../components/FlowTable.vue'
 import ExportPanel from '../components/ExportPanel.vue'
+import SaveView from '../components/SaveView.vue'
 
 /**
  * The flow records themselves, newest first, for a range and a filter:
@@ -64,6 +65,7 @@ const explorer = computed(() => ({ name: 'flows-explore', query: { q: encode(que
         </button>
         <button type="button" class="btn" data-refresh title="Ask again, up to now" @click="now = new Date()">Refresh</button>
         <RouterLink :to="explorer" class="btn" data-open-explorer>Chart these</RouterLink>
+        <SaveView />
       </template>
     </ScreenHeader>
 

@@ -800,6 +800,42 @@ export type ExportsResponse = {
     data: Array<Export>;
 };
 
+export type SavedQueryRequest = {
+    /**
+     * What a menu calls it. Surrounding space is trimmed; no control characters.
+     */
+    name: string;
+    /**
+     * The view: a path under /flows/ and its query string, with no scheme, host or fragment and no empty, "." or ".." segment.
+     *
+     */
+    link: string;
+};
+
+export type SavedQuery = {
+    id: string;
+    name: string;
+    link: string;
+    /**
+     * The name of the token that saved it.
+     */
+    created_by: string;
+    created_at: string;
+    /**
+     * The name of the token that last changed it.
+     */
+    updated_by: string;
+    updated_at: string;
+};
+
+export type SavedQueryResponse = {
+    data: SavedQuery;
+};
+
+export type SavedQueriesResponse = {
+    data: Array<SavedQuery>;
+};
+
 export type ErrorResponse = {
     error: {
         code: 'invalid_param' | 'unauthorized' | 'forbidden' | 'not_found' | 'limit_exceeded' | 'rate_limited' | 'internal' | 'unavailable';
@@ -2114,7 +2150,7 @@ export type GetExporterErrors = {
      */
     401: ErrorResponse;
     /**
-     * Nothing by that path: an exporter that sent no flows in the window (a longer window may find it), or an export the caller's tenant does not have (another tenant's is not found either).
+     * Nothing by that path: an exporter that sent no flows in the window (a longer window may find it), or an export or saved query the caller's tenant does not have (another tenant's is not found either).
      *
      */
     404: ErrorResponse;
@@ -2176,7 +2212,7 @@ export type GetExporterInterfacesErrors = {
      */
     401: ErrorResponse;
     /**
-     * Nothing by that path: an exporter that sent no flows in the window (a longer window may find it), or an export the caller's tenant does not have (another tenant's is not found either).
+     * Nothing by that path: an exporter that sent no flows in the window (a longer window may find it), or an export or saved query the caller's tenant does not have (another tenant's is not found either).
      *
      */
     404: ErrorResponse;
@@ -2283,7 +2319,7 @@ export type StartExportErrors = {
      */
     500: ErrorResponse;
     /**
-     * This server is not set up for the request: here, it has no export storage configured.
+     * This server is not set up for the request: it has no export storage configured, or keeps no saved queries.
      *
      */
     503: ErrorResponse;
@@ -2324,7 +2360,7 @@ export type GetExportErrors = {
      */
     401: ErrorResponse;
     /**
-     * Nothing by that path: an exporter that sent no flows in the window (a longer window may find it), or an export the caller's tenant does not have (another tenant's is not found either).
+     * Nothing by that path: an exporter that sent no flows in the window (a longer window may find it), or an export or saved query the caller's tenant does not have (another tenant's is not found either).
      *
      */
     404: ErrorResponse;
@@ -2350,6 +2386,209 @@ export type GetExportResponses = {
 };
 
 export type GetExportResponse = GetExportResponses[keyof GetExportResponses];
+
+export type GetSavedQueriesData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/v1/saved-queries';
+};
+
+export type GetSavedQueriesErrors = {
+    /**
+     * The request cannot be answered as written: malformed JSON, an unknown field, dimension, metric or granularity, a malformed filter, or a range too long for the table it needs. The message says which.
+     *
+     */
+    400: ErrorResponse;
+    /**
+     * The request did not present exactly one recognized bearer token: no Authorization header, a scheme other than Bearer, an unknown token, or more than one Authorization header. The body never echoes what was presented.
+     *
+     */
+    401: ErrorResponse;
+    /**
+     * The tenant may not run this query now: it is sending query requests faster than its limit, its ClickHouse quota is used up, or it has too many queries running.
+     *
+     */
+    429: ErrorResponse;
+    /**
+     * The query failed for a reason that is not the request's: ClickHouse unreachable or erroring, or the query timing out.
+     *
+     */
+    500: ErrorResponse;
+};
+
+export type GetSavedQueriesError = GetSavedQueriesErrors[keyof GetSavedQueriesErrors];
+
+export type GetSavedQueriesResponses = {
+    /**
+     * The saved queries.
+     */
+    200: SavedQueriesResponse;
+};
+
+export type GetSavedQueriesResponse = GetSavedQueriesResponses[keyof GetSavedQueriesResponses];
+
+export type SaveQueryData = {
+    body: SavedQueryRequest;
+    path?: never;
+    query?: never;
+    url: '/v1/saved-queries';
+};
+
+export type SaveQueryErrors = {
+    /**
+     * The request cannot be answered as written: malformed JSON, an unknown field, dimension, metric or granularity, a malformed filter, or a range too long for the table it needs. The message says which.
+     *
+     */
+    400: ErrorResponse;
+    /**
+     * The request did not present exactly one recognized bearer token: no Authorization header, a scheme other than Bearer, an unknown token, or more than one Authorization header. The body never echoes what was presented.
+     *
+     */
+    401: ErrorResponse;
+    /**
+     * The tenant already keeps 500 saved queries, the most it may.
+     */
+    422: ErrorResponse;
+    /**
+     * The tenant may not run this query now: it is sending query requests faster than its limit, its ClickHouse quota is used up, or it has too many queries running.
+     *
+     */
+    429: ErrorResponse;
+    /**
+     * The query failed for a reason that is not the request's: ClickHouse unreachable or erroring, or the query timing out.
+     *
+     */
+    500: ErrorResponse;
+    /**
+     * This server is not set up for the request: it has no export storage configured, or keeps no saved queries.
+     *
+     */
+    503: ErrorResponse;
+};
+
+export type SaveQueryError = SaveQueryErrors[keyof SaveQueryErrors];
+
+export type SaveQueryResponses = {
+    /**
+     * Saved.
+     */
+    201: SavedQueryResponse;
+};
+
+export type SaveQueryResponse = SaveQueryResponses[keyof SaveQueryResponses];
+
+export type DeleteSavedQueryData = {
+    body?: never;
+    path: {
+        /**
+         * The id POST /v1/saved-queries answered.
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/v1/saved-queries/{id}';
+};
+
+export type DeleteSavedQueryErrors = {
+    /**
+     * The request cannot be answered as written: malformed JSON, an unknown field, dimension, metric or granularity, a malformed filter, or a range too long for the table it needs. The message says which.
+     *
+     */
+    400: ErrorResponse;
+    /**
+     * The request did not present exactly one recognized bearer token: no Authorization header, a scheme other than Bearer, an unknown token, or more than one Authorization header. The body never echoes what was presented.
+     *
+     */
+    401: ErrorResponse;
+    /**
+     * Only the token that saved this query, or one with role editor, may change or delete it.
+     *
+     */
+    403: ErrorResponse;
+    /**
+     * Nothing by that path: an exporter that sent no flows in the window (a longer window may find it), or an export or saved query the caller's tenant does not have (another tenant's is not found either).
+     *
+     */
+    404: ErrorResponse;
+    /**
+     * The tenant may not run this query now: it is sending query requests faster than its limit, its ClickHouse quota is used up, or it has too many queries running.
+     *
+     */
+    429: ErrorResponse;
+    /**
+     * The query failed for a reason that is not the request's: ClickHouse unreachable or erroring, or the query timing out.
+     *
+     */
+    500: ErrorResponse;
+};
+
+export type DeleteSavedQueryError = DeleteSavedQueryErrors[keyof DeleteSavedQueryErrors];
+
+export type DeleteSavedQueryResponses = {
+    /**
+     * Deleted; the query as it was.
+     */
+    200: SavedQueryResponse;
+};
+
+export type DeleteSavedQueryResponse = DeleteSavedQueryResponses[keyof DeleteSavedQueryResponses];
+
+export type UpdateSavedQueryData = {
+    body: SavedQueryRequest;
+    path: {
+        /**
+         * The id POST /v1/saved-queries answered.
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/v1/saved-queries/{id}';
+};
+
+export type UpdateSavedQueryErrors = {
+    /**
+     * The request cannot be answered as written: malformed JSON, an unknown field, dimension, metric or granularity, a malformed filter, or a range too long for the table it needs. The message says which.
+     *
+     */
+    400: ErrorResponse;
+    /**
+     * The request did not present exactly one recognized bearer token: no Authorization header, a scheme other than Bearer, an unknown token, or more than one Authorization header. The body never echoes what was presented.
+     *
+     */
+    401: ErrorResponse;
+    /**
+     * Only the token that saved this query, or one with role editor, may change or delete it.
+     *
+     */
+    403: ErrorResponse;
+    /**
+     * Nothing by that path: an exporter that sent no flows in the window (a longer window may find it), or an export or saved query the caller's tenant does not have (another tenant's is not found either).
+     *
+     */
+    404: ErrorResponse;
+    /**
+     * The tenant may not run this query now: it is sending query requests faster than its limit, its ClickHouse quota is used up, or it has too many queries running.
+     *
+     */
+    429: ErrorResponse;
+    /**
+     * The query failed for a reason that is not the request's: ClickHouse unreachable or erroring, or the query timing out.
+     *
+     */
+    500: ErrorResponse;
+};
+
+export type UpdateSavedQueryError = UpdateSavedQueryErrors[keyof UpdateSavedQueryErrors];
+
+export type UpdateSavedQueryResponses = {
+    /**
+     * The saved query as it now is.
+     */
+    200: SavedQueryResponse;
+};
+
+export type UpdateSavedQueryResponse = UpdateSavedQueryResponses[keyof UpdateSavedQueryResponses];
 
 export type GetModuleData = {
     body?: never;

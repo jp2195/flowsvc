@@ -54,6 +54,9 @@ type Options struct {
 	// Exports configures exports of raw flows to object storage; the zero
 	// value serves none.
 	Exports ExportOptions
+	// SavedQueries keeps tenants' saved queries; nil keeps none, and
+	// saving one answers 503.
+	SavedQueries SavedQueries
 	// CacheTTL is how long a query answer is reused for the same tenant
 	// and request; 0 caches nothing.
 	CacheTTL time.Duration
@@ -72,6 +75,7 @@ type Server struct {
 	handler  http.Handler
 	metrics  *httpMetrics
 	exports  *exporter
+	now      func() time.Time
 }
 
 // route is one row of the routing table.
@@ -94,7 +98,11 @@ type route struct {
 	// edits is true for a route that changes data: only an editor token
 	// may call it. TestEditRoutesAreEditorsOnly checks the contract
 	// documents the 403 a reader gets.
-	edits   bool
+	edits bool
+	// owned is true for a route that changes something a token made, which
+	// only that token or an editor may: its handler answers the 403, and
+	// TestEditRoutesAreEditorsOnly checks the contract documents it.
+	owned   bool
 	handler http.HandlerFunc
 }
 
@@ -137,6 +145,13 @@ func (s *Server) routes() []route {
 		{pattern: "POST /v1/exports", queries: true, handler: s.handleStartExport},
 		{pattern: "GET /v1/exports", limited: true, handler: s.handleExports},
 		{pattern: "GET /v1/exports/{id}", limited: true, handler: s.handleExport},
+		// Saved queries: flow-api's own bookkeeping, read and written
+		// through the reference connection; any token of the tenant may
+		// save one, and its creator or an editor change or delete it.
+		{pattern: "GET /v1/saved-queries", limited: true, handler: s.handleSavedQueries},
+		{pattern: "POST /v1/saved-queries", limited: true, handler: s.handleSaveQuery},
+		{pattern: "PUT /v1/saved-queries/{id}", limited: true, owned: true, handler: s.handleUpdateSavedQuery},
+		{pattern: "DELETE /v1/saved-queries/{id}", limited: true, owned: true, handler: s.handleDeleteSavedQuery},
 		{pattern: "GET /v1/module", handler: s.handleModule},
 		{pattern: "GET /v1/openapi.yaml", public: true, handler: s.serveOpenAPI},
 	}
@@ -152,7 +167,7 @@ func NewServer(opts Options) (*Server, error) {
 	if opts.Reference == nil {
 		return nil, errors.New("api: no Reference")
 	}
-	s := &Server{opts: opts, logger: opts.Logger, tenantOf: map[string]string{}, roleOf: map[string]string{}, limiters: map[string]*rate.Limiter{}}
+	s := &Server{opts: opts, logger: opts.Logger, tenantOf: map[string]string{}, roleOf: map[string]string{}, limiters: map[string]*rate.Limiter{}, now: time.Now}
 	for _, t := range opts.Tokens {
 		if opts.Tenants[t.tenant()].Query == nil {
 			return nil, fmt.Errorf("api: token %q: no tenant %q", t.Name, t.tenant())

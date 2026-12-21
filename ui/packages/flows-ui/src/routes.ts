@@ -10,6 +10,7 @@ export const routes: RouteRecordRaw[] = [
   { path: '/flows/sites', name: 'flows-sites', component: () => import('./views/SitesView.vue') },
   { path: '/flows/exporters', name: 'flows-exporters', component: () => import('./views/ExportersView.vue') },
   { path: '/flows/exporters/:ip', name: 'flows-exporter', component: () => import('./views/InterfacesView.vue') },
+  { path: '/flows/saved', name: 'flows-saved', component: () => import('./views/SavedView.vue') },
   { path: '/flows/about', name: 'flows-about', component: () => import('./views/AboutView.vue') },
 ]
 
@@ -25,6 +26,7 @@ export const nav: NavGroup[] = [
         label: 'Exporters',
         icon: 'M2 2.5h12v4.5H2zM2 9h12v4.5H2zM4.5 4.75h.1M4.5 11.25h.1',
       },
+      { to: '/flows/saved', label: 'Saved queries', icon: 'M4 2h8v12l-4-3-4 3z' },
       { to: '/flows/about', label: 'About', icon: 'M2 8a6 6 0 1 0 12 0a6 6 0 1 0-12 0M8 7.2V11M8 5h.01' },
     ],
   },

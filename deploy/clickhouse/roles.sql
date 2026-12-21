@@ -58,6 +58,8 @@ GRANT SELECT, INSERT ON flows.ref_imports TO flow_ref;
 -- flow-api's own bookkeeping, written whatever the tenant, and kept out of
 -- reach of tenants' users, which read flows and nothing else.
 GRANT SELECT, INSERT ON flows.export_jobs TO flow_ref;
+-- And it keeps tenants' saved queries, for the same reason.
+GRANT SELECT, INSERT ON flows.saved_queries TO flow_ref;
 
 -- flow_export lets a tenant's user write an export's file: flow-api runs
 -- INSERT INTO FUNCTION s3(<named collection>, ...) SELECT ... FROM raw as

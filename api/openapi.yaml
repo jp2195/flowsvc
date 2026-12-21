@@ -28,6 +28,7 @@ tags:
   - name: reference
   - name: exporters
   - name: exports
+  - name: saved-queries
   - name: meta
 
 paths:
@@ -966,6 +967,129 @@ paths:
         "429": { $ref: "#/components/responses/RateLimited" }
         "500": { $ref: "#/components/responses/Internal" }
 
+  /v1/saved-queries:
+    get:
+      operationId: getSavedQueries
+      tags: [saved-queries]
+      summary: The caller's tenant's saved queries, by name.
+      description: >
+        Every view of the flow UI the tenant's tokens have saved, ordered by
+        name ignoring case. A tenant keeps at most 500.
+      responses:
+        "200":
+          description: The saved queries.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SavedQueriesResponse" }
+        "400": { $ref: "#/components/responses/InvalidParam" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "500": { $ref: "#/components/responses/Internal" }
+    post:
+      operationId: saveQuery
+      tags: [saved-queries]
+      summary: Save a view of the flow UI under a name.
+      description: >
+        A saved query is a name and the view's link, as the URL contract
+        writes it: a path under /flows/ and its query string. Opening one is
+        following its link, so any screen whose view round-trips through its
+        URL can be saved, and a window ending now stays one. Any token of
+        the tenant may save one. Names need not be unique.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SavedQueryRequest" }
+      responses:
+        "201":
+          description: Saved.
+          headers:
+            Location:
+              description: The saved query, /v1/saved-queries/{id}.
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SavedQueryResponse" }
+        "400": { $ref: "#/components/responses/InvalidParam" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "422":
+          description: The tenant already keeps 500 saved queries, the most it may.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "500": { $ref: "#/components/responses/Internal" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+
+  /v1/saved-queries/{id}:
+    put:
+      operationId: updateSavedQuery
+      tags: [saved-queries]
+      summary: Rename a saved query, or point it at another view.
+      description: >
+        Replaces the name and link. Only the token that saved it, or one
+        with role editor, may.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: The id POST /v1/saved-queries answered.
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SavedQueryRequest" }
+      responses:
+        "200":
+          description: The saved query as it now is.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SavedQueryResponse" }
+        "400": { $ref: "#/components/responses/InvalidParam" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403":
+          description: >
+            Only the token that saved this query, or one with role editor,
+            may change or delete it.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "500": { $ref: "#/components/responses/Internal" }
+    delete:
+      operationId: deleteSavedQuery
+      tags: [saved-queries]
+      summary: Delete a saved query.
+      description: >
+        Answers the query as it was, so a client can offer to save it again.
+        Only the token that saved it, or one with role editor, may.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: The id POST /v1/saved-queries answered.
+          schema: { type: string }
+      responses:
+        "200":
+          description: Deleted; the query as it was.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SavedQueryResponse" }
+        "400": { $ref: "#/components/responses/InvalidParam" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403":
+          description: >
+            Only the token that saved this query, or one with role editor,
+            may change or delete it.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "500": { $ref: "#/components/responses/Internal" }
+
   /v1/module:
     get:
       operationId: getModule
@@ -1079,8 +1203,9 @@ components:
     NotFound:
       description: >
         Nothing by that path: an exporter that sent no flows in the window
-        (a longer window may find it), or an export the caller's tenant does
-        not have (another tenant's is not found either).
+        (a longer window may find it), or an export or saved query the
+        caller's tenant does not have (another tenant's is not found
+        either).
       content:
         application/json:
           schema: { $ref: "#/components/schemas/ErrorResponse" }
@@ -1114,8 +1239,8 @@ components:
           schema: { $ref: "#/components/schemas/ErrorResponse" }
     Unavailable:
       description: >
-        This server is not set up for the request: here, it has no export
-        storage configured.
+        This server is not set up for the request: it has no export storage
+        configured, or keeps no saved queries.
       content:
         application/json:
           schema: { $ref: "#/components/schemas/ErrorResponse" }
@@ -2080,6 +2205,56 @@ components:
         data:
           type: array
           items: { $ref: "#/components/schemas/Export" }
+
+    SavedQueryRequest:
+      type: object
+      additionalProperties: false
+      required: [name, link]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+          description: What a menu calls it. Surrounding space is trimmed; no control characters.
+        link:
+          type: string
+          minLength: 7
+          maxLength: 8192
+          pattern: "^/flows/"
+          description: >
+            The view: a path under /flows/ and its query string, with no
+            scheme, host or fragment and no empty, "." or ".." segment.
+          example: /flows/explore?q=eyJ3aW5kb3ciOiIyNGgiLCJtZXRyaWMiOiJicHMifQ&view=top
+
+    SavedQuery:
+      type: object
+      required: [id, name, link, created_by, created_at, updated_by, updated_at]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        link: { type: string }
+        created_by:
+          type: string
+          description: The name of the token that saved it.
+        created_at: { type: string, format: date-time }
+        updated_by:
+          type: string
+          description: The name of the token that last changed it.
+        updated_at: { type: string, format: date-time }
+
+    SavedQueryResponse:
+      type: object
+      required: [data]
+      properties:
+        data: { $ref: "#/components/schemas/SavedQuery" }
+
+    SavedQueriesResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: array
+          items: { $ref: "#/components/schemas/SavedQuery" }
 
     ErrorResponse:
       type: object
