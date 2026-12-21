@@ -5,7 +5,7 @@
 //
 // It needs the FLOW_EVENTS stream (flowctl streams apply) and a database
 // that schema.sql built at the version this binary expects; it refuses to
-// start without either. The events package documents each event. One
+// start without either. docs/events.md is the events' contract. One
 // replica is enough; a second publishes nothing twice, as every event's id
 // is its message ID.
 package main

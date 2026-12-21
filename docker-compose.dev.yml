@@ -86,7 +86,7 @@ services:
       clickhouse: { condition: service_healthy }
     restart: on-failure
 
-  # Derived events (README, "Derived events") on FLOW_EVENTS; follow them with
+  # Derived events (docs/events.md) on FLOW_EVENTS; follow them with
   # `nats sub 'events.flow.v1.*'` or a consumer of the stream.
   events:
     build: { context: ., dockerfile: Dockerfile.events }
