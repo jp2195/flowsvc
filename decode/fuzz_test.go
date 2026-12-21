@@ -1,6 +1,10 @@
 package decode
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/jp2195/flowsvc/internal/corpus/seeds"
+)
 
 // seedDatagrams is one datagram of every shape the other tests build, the
 // starting corpus for FuzzDecode. A template datagram comes before the data
@@ -35,6 +39,14 @@ func seedDatagrams() [][]byte {
 func FuzzDecode(f *testing.F) {
 	for _, s := range seedDatagrams() {
 		f.Add(s)
+	}
+	// Real exporters' datagrams, from the capture corpus.
+	corpus, err := seeds.Datagrams()
+	if err != nil {
+		f.Fatal(err)
+	}
+	for _, d := range corpus {
+		f.Add(d.Payload)
 	}
 	d := NewDecoder(NewTemplates())
 	f.Fuzz(func(t *testing.T, data []byte) {
