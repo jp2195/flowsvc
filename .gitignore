@@ -10,3 +10,6 @@
 /webui/dist/*
 !/webui/dist/.gitkeep
 node_modules/
+# Playwright output (make e2e).
+/ui/e2e/results/
+/ui/e2e/report/

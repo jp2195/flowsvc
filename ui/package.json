@@ -12,10 +12,12 @@
     "typecheck": "vue-tsc --noEmit -p tsconfig.json",
     "build": "npm run typecheck && npm run build -w @jp2195/flows-shell",
     "test": "vitest run",
-    "generate": "npm run generate -w @jp2195/flows-ui"
+    "generate": "npm run generate -w @jp2195/flows-ui",
+    "e2e": "playwright test -c e2e"
   },
   "devDependencies": {
     "@hey-api/openapi-ts": "^0.99.0",
+    "@playwright/test": "^1.66.0",
     "@types/node": "26.6.11",
     "@vitejs/plugin-vue": "^6.0.9",
     "@vue/test-utils": "^2.5.1",
