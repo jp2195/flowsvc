@@ -12,6 +12,7 @@ import (
 
 	"github.com/jp2195/flowsvc/decode"
 	"github.com/jp2195/flowsvc/mapping"
+	flowv1 "github.com/jp2195/flowsvc/proto/flow/v1"
 )
 
 var update = flag.Bool("update", false, "rewrite each capture's .golden.json from the current decode and mapping")
@@ -114,10 +115,61 @@ func TestCorpusFindings(t *testing.T) {
 		t.Errorf("options and flows share domain %d", res.Flows[0].Domain)
 	}
 
-	// NX-OS 9000v at lab traffic rates sends sFlow counter samples only.
+	// NX-OS 9000v never takes an sFlow flow sample: counter samples only.
 	res = replayFile(t, dir+"n9000v-nxos-10.6.2-sflow.pcap")
 	if res.Datagrams == 0 || len(res.Flows) != 0 {
 		t.Errorf("%d datagrams, %d flows; want counter samples only", res.Datagrams, len(res.Flows))
+	}
+
+	// Classic IOS: NetFlow v5 says nothing of sampling, sampled or not, so
+	// every v5 flow is flagged. NetFlow v9 names the sampler, and flows are
+	// scaled once its sampler table has arrived. Options and flows share
+	// domain 0, unlike IOS XE.
+	res = replayFile(t, dir+"iosv-ios-15.9.3m12-netflow-v5-v9.pcap")
+	counts := map[string]int{}
+	for _, f := range res.Flows {
+		unknown := slices.Contains(f.Record.ParseFlags, mapping.FlagSamplingUnknown)
+		switch {
+		case f.Record.FlowType == flowv1.FlowType_FLOW_TYPE_NETFLOW_V5 && unknown:
+			counts["v5 unknown"]++
+		case f.Record.FlowType == flowv1.FlowType_FLOW_TYPE_NETFLOW_V9 && f.Record.SamplingRate == 2 && !unknown:
+			counts["v9 at 2"]++
+		case f.Record.FlowType == flowv1.FlowType_FLOW_TYPE_NETFLOW_V9 && unknown:
+			counts["v9 before the sampler table"]++
+		default:
+			t.Errorf("unexpected flow: %v rate %d flags %v", f.Record.FlowType, f.Record.SamplingRate, f.Record.ParseFlags)
+		}
+		if f.Domain != 0 {
+			t.Errorf("flow in domain %d, want 0", f.Domain)
+		}
+	}
+	if counts["v5 unknown"] == 0 || counts["v9 at 2"] == 0 {
+		t.Errorf("flows: %v", counts)
+	}
+	for _, o := range res.Options {
+		if o.Domain != 0 {
+			t.Errorf("options record in domain %d, want 0", o.Domain)
+		}
+	}
+
+	// IOS Flexible NetFlow with collect flow sampler: every NetFlow v9 and
+	// IPFIX flow is scaled, IPv6 too.
+	res = replayFile(t, dir+"iosv-ios-15.9.3m12-fnf-v9-ipfix-sampled.pcap")
+	kinds := map[flowv1.FlowType]map[uint32]bool{}
+	for _, f := range res.Flows {
+		if f.Record.SamplingRate != 2 || len(f.Record.ParseFlags) != 0 {
+			t.Errorf("flow sampled 1 in %d, flags %v; want 1 in 2", f.Record.SamplingRate, f.Record.ParseFlags)
+			break
+		}
+		if kinds[f.Record.FlowType] == nil {
+			kinds[f.Record.FlowType] = map[uint32]bool{}
+		}
+		kinds[f.Record.FlowType][f.Record.Etype] = true
+	}
+	for _, ft := range []flowv1.FlowType{flowv1.FlowType_FLOW_TYPE_NETFLOW_V9, flowv1.FlowType_FLOW_TYPE_IPFIX} {
+		if !kinds[ft][0x0800] || !kinds[ft][0x86dd] {
+			t.Errorf("%v: IPv4 and IPv6 flows %v, want both", ft, kinds[ft])
+		}
 	}
 }
 
