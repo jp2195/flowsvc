@@ -1,7 +1,10 @@
 package mapping
 
 import (
+	"net/netip"
 	"testing"
+
+	"github.com/jp2195/flowsvc/internal/corpus/seeds"
 
 	"github.com/jp2195/flowsvc/decode"
 	flowv1 "github.com/jp2195/flowsvc/proto/flow/v1"
@@ -23,6 +26,28 @@ func fieldsFrom(data []byte) []decode.Field {
 // FuzzMap: any fields, under any protocol and header values, map without
 // panicking, and addresses come out empty or 16 bytes.
 func FuzzMap(f *testing.F) {
+	// Every record real exporters sent, from the capture corpus, decoded
+	// and written in fieldsFrom's form.
+	corpus, err := seeds.Datagrams()
+	if err != nil {
+		f.Fatal(err)
+	}
+	dec := decode.NewDecoder(decode.NewTemplates())
+	for _, d := range corpus {
+		p, err := dec.Decode(netip.AddrFrom16(d.Src).Unmap(), d.Payload)
+		if err != nil {
+			continue
+		}
+		for _, r := range p.Records {
+			var b []byte
+			for _, fl := range r.Fields {
+				v := fl.Value[:min(len(fl.Value), 255)]
+				b = append(b, byte(fl.ID>>8), byte(fl.ID), byte(len(v)))
+				b = append(b, v...)
+			}
+			f.Add(uint8(p.Protocol), p.ExportSecs, p.SysUptimeMs, b)
+		}
+	}
 	f.Add(uint8(decode.ProtocolNetFlowV5), uint32(1_764_513_600), uint32(3_600_000),
 		[]byte{0, 8, 4, 198, 51, 100, 7, 0, 22, 4, 0, 0, 1, 0, 0, 34, 4, 0, 0, 0, 100})
 	f.Add(uint8(decode.ProtocolIPFIX), uint32(1), uint32(0),

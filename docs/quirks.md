@@ -1,6 +1,6 @@
 # Quirks
 
-Behaviour of exporters and of the decoders under `decode/` that a reader of
+Behavior of exporters and of the decoders under `decode/` that a reader of
 the code would not predict. Each entry says what happens, what this
 service does about it, and where that is tested.
 
@@ -87,7 +87,60 @@ right time. Tested in `TestMap` ("uptimes across the 32-bit wrap").
 
 A record's rate is resolved first match wins: the exporter's configured
 rate, a rate in the record itself (sFlow always has one), a rate learned
-from options records for the sampler or selector ID the record names, then
-one learned for the exporter and observation domain as a whole. With none,
-counts are left unscaled and the record is flagged `sampling_unknown`.
-Tested by `TestSamplingPrecedence`.
+from options records for the sampler or selector ID the record names (in
+the record's own observation domain, then in any other domain of the same
+exporter), then one learned for the exporter and observation domain as a
+whole. With none, counts are left unscaled and the record is flagged
+`sampling_unknown`. Tested by `TestSamplingPrecedence` and
+`TestSamplingAcrossDomains`.
+
+## Cisco
+
+Learned from the captures in `testdata/pcap/cisco/`, taken from Cisco
+virtual devices (`testdata/pcap/README.md` has the setup).
+`TestCorpusFindings` pins each of these.
+
+### IOS XE sends options records in a domain of their own
+
+IOS XE 17.18 (Catalyst 8000v) exports its options records (sampler
+table, interface table, exporter statistics) with observation domain
+(NetFlow v9 source ID) 6, and its flow records with 256, in both NetFlow
+v9 and IPFIX. A rate learned per domain never reaches the flows, so
+`mapping` looks a named sampler up across the exporter's domains when the
+record's own domain has no rate for it.
+
+### IOS XE names a flow's sampler only when the record asks for it
+
+A sampled IOS XE monitor exports its sampler table (sampler ID in 1 byte,
+mode, `samplerRandomInterval`, and a NUL-padded name), but a flow record
+carries the sampler ID (element 48) only if the flow record has
+`collect flow sampler`. Without it nothing ties a flow to a rate: the
+flows are flagged `sampling_unknown`. Configure the field, or set the
+exporter's rate in `sampling_rates`.
+
+An unsampled monitor exports no sampling information at all, so its flows
+are flagged too; `sampling_rates: {<exporter>: 1}` says they are whole.
+
+### IOS XE scopes its interface table to the exporter's address
+
+The interface table's NetFlow v9 options scope is System (scope type 1),
+whose 4-byte value is the exporter's own IPv4 address.
+
+### Catalyst 9000v cannot be a capture source
+
+Catalyst 9000v 17.18.2 refuses a monitor in the output direction whose
+record matches `interface input`. With input monitors on two routed
+ports and an exporter in the management VRF, its forwarding-plane process
+faulted and the switch reloaded within minutes, before any flow left it.
+There is no capture from it.
+
+### XRd has no NetFlow
+
+XRd 26.1.1, a control-plane router, does not accept `flow exporter-map`.
+
+### NX-OS 9000v has sFlow, not NetFlow
+
+Nexus 9000v 10.6(2) offers only `feature sflow`, with a sampling rate of
+at least 1 in 4096. At a lab's traffic rates that yields counter samples
+and no flow samples: its capture decodes to no flows. The collector has
+to be reached through `vrf management`.
