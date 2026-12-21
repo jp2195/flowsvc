@@ -89,7 +89,7 @@ func run(ctx context.Context, cfg Config, onReady func(ready)) error {
 
 	m := newMetrics()
 	pub, err := sink.NewPublisher(nc, sink.Config{
-		CollectorID: cfg.CollectorID, MaxPending: cfg.MaxPending,
+		CollectorID: cfg.CollectorID, MaxPending: cfg.MaxPending, MaxPendingBytes: cfg.MaxPendingBytes,
 		ObserveAck: func(d time.Duration) { m.publishSeconds.Observe(d.Seconds()) },
 	})
 	if err != nil {

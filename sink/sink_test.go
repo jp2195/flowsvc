@@ -83,7 +83,7 @@ func TestEnsureIsIdempotent(t *testing.T) {
 		t.Fatal(err)
 	}
 	cc := cons.CachedInfo().Config
-	if cc.AckPolicy != jetstream.AckExplicitPolicy || cc.MaxAckPending != 1000 || cc.AckWait != 60*time.Second {
+	if cc.AckPolicy != jetstream.AckExplicitPolicy || cc.MaxAckPending != DefaultMaxAckPending || cc.AckWait != 60*time.Second {
 		t.Errorf("consumer config as stored = %+v", cc)
 	}
 }
@@ -254,6 +254,47 @@ func TestBackpressureNeverBlocks(t *testing.T) {
 	p.mu.Unlock()
 	if n != 0 {
 		t.Errorf("%d batches still held after their timeout", n)
+	}
+}
+
+// TestBackpressureByBytes: MaxPendingBytes refuses on its own, well below
+// MaxPending, and an ack frees the bytes it held.
+func TestBackpressureByBytes(t *testing.T) {
+	srv := natstest.RunServer(t)
+	direct, err := nats.Connect(srv.ClientURL())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(direct.Close)
+	js, _ := jetstream.New(direct)
+	if err := Ensure(context.Background(), js, StreamOpts{}, ConsumerOpts{}); err != nil {
+		t.Fatal(err)
+	}
+	proxy := natstest.NewProxy(t, srv.Addr().String())
+	nc, err := nats.Connect(proxy.URL())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(nc.Close)
+	p := newPublisher(t, nc, Config{MaxPendingBytes: 1, AckTimeout: 5 * time.Second})
+
+	proxy.FreezeToServer()
+	if err := p.Publish(batch("192.0.2.1", 1)); err != nil {
+		t.Fatalf("with nothing pending: %v", err)
+	}
+	if err := p.Publish(batch("192.0.2.1", 1)); !errors.Is(err, ErrBackpressure) {
+		t.Fatalf("over MaxPendingBytes = %v, want ErrBackpressure", err)
+	}
+	proxy.ThawToServer()
+	flush(t, p)
+	if err := p.Publish(batch("192.0.2.1", 1)); err != nil {
+		t.Errorf("after the ack: %v", err)
+	}
+	flush(t, p)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.bytes != 0 {
+		t.Errorf("%d bytes still counted with nothing in flight", p.bytes)
 	}
 }
 

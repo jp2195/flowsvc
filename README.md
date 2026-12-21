@@ -138,7 +138,9 @@ localhost-only, read-only user the dictionaries read as, and grants the
 writer's role what `ingest_mv` needs. To upgrade an existing database, stop
 `flow-writer`, apply the new files in `deploy/clickhouse/migrations/` in
 order, then `roles.sql` again. `flow-writer` refuses a database at another
-schema version, or whose dictionaries do not load.
+schema version, or whose dictionaries do not load. Run `flowctl streams apply`
+again too, with the flags it was given before: it brings the writer's
+consumer to the current defaults.
 
 Flows are enriched at insert time from reference data flowsvc keeps itself
 (`ref_prefixes` for sites and roles, `ref_devices` for exporter names,
@@ -188,7 +190,7 @@ nats_url: nats://nats:4222
 nats_tls: {ca_file: /tls/ca.crt, cert_file: /tls/tls.crt, key_file: /tls/tls.key}
 clickhouse_dsn: clickhouse://flowsvc_writer@clickhouse:9000/flows
 clickhouse_password_file: /secrets/clickhouse-password
-metrics_listen: 0.0.0.0:9481   # /metrics, /healthz, /readyz
+metrics_listen: 0.0.0.0:9481   # /metrics, /healthz, /readyz (not ready while inserts fail)
 batch_rows: 50000              # rows per insert
 batch_wait: 1s                 # or this long after a block's first batch
 fetch_size: 100
@@ -252,7 +254,8 @@ exporters: [192.0.2.0/24]     # allowlist; without it every source is accepted
 sampling_rates: {192.0.2.9: 512}   # overrides what the device exports
 batch_records: 1000
 batch_max_age: 200ms
-max_pending: 256              # batches awaiting their ack; past it, batches are dropped and counted
+max_pending: 16384            # batches awaiting their ack; past it, batches are dropped and counted
+max_pending_bytes: 67108864   # the same, by size
 template_expiry: 30m
 sampling_expiry: 1h
 metrics_listen: 0.0.0.0:9480  # /metrics, /healthz, /readyz, /status

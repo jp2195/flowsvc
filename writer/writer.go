@@ -8,13 +8,18 @@
 // A failed insert is retried whole, with the same block and the same
 // insert_deduplication_token, so a retry of an insert that in fact landed is
 // stored once (flows.raw keeps a deduplication window for exactly this).
-// While it retries, the Writer tells JetStream the messages are still in
-// progress, so they are not redelivered to another replica meanwhile.
+// Each retry is made on a new connection: ClickHouse restarting, or anything
+// else that breaks the old one, is something the Writer recovers from.
 //
-// What deduplication cannot cover: a writer that dies after its insert
-// commits and before its acks reach JetStream. The messages are redelivered,
-// probably grouped differently, under a different token, and those rows are
-// stored twice. That window is the time between insert and ack.
+// While an insert runs, however long it takes, the Writer keeps telling
+// JetStream that every message it holds is still in progress, so none is
+// redelivered meanwhile.
+//
+// What deduplication cannot cover is a redelivery of messages whose insert
+// committed: they come back grouped differently, under a different token,
+// and those rows are stored twice. It takes a writer that dies between its
+// insert and its acks, or one cut off from NATS for longer than the
+// consumer's AckWait.
 //
 // Replicas scale out by sharing the consumer; nothing else is coordinated.
 package writer
@@ -24,6 +29,8 @@ import (
 	"errors"
 	"fmt"
 	"hash/fnv"
+	"log/slog"
+	"math"
 	"slices"
 	"strconv"
 	"sync/atomic"
@@ -35,6 +42,7 @@ import (
 
 	"github.com/jp2195/flowsvc/deploy/clickhouse"
 	flowv1 "github.com/jp2195/flowsvc/proto/flow/v1"
+	"github.com/jp2195/netkit/redact"
 )
 
 // Config tunes a Writer. Zero values take the defaults below.
@@ -46,17 +54,41 @@ type Config struct {
 	// MaxWait flushes a block this long after its first message arrived,
 	// however few rows it holds. Default 1s.
 	MaxWait time.Duration
+	// MaxMessages flushes a block once it holds this many messages, however
+	// few rows they carry. JetStream stops delivering once the consumer's
+	// MaxAckPending messages are out, so a writer that waited for rows alone
+	// would sit idle until MaxWait whenever batches are small, as they are
+	// with many exporters. Default: a quarter of the consumer's
+	// MaxAckPending, so that several replicas can each hold a block; no
+	// limit when the consumer has none.
+	MaxMessages int
 	// FetchSize is the most messages asked for per fetch. Default 100.
 	FetchSize int
 	// RetryMin and RetryMax bound the backoff between attempts to insert a
 	// block. Defaults 500ms and 30s.
 	RetryMin, RetryMax time.Duration
+	// KeepAlive is how often JetStream is told, during an insert, that the
+	// messages held are still in progress. Default: a third of the
+	// consumer's AckWait.
+	KeepAlive time.Duration
 	// ObserveInsert, if set, is called after each committed insert with its
 	// row count and duration. It must not block.
 	ObserveInsert func(rows int, d time.Duration)
 }
 
-func (c *Config) defaults() {
+func (c *Config) defaults(cons jetstream.ConsumerConfig) {
+	if c.MaxMessages <= 0 {
+		c.MaxMessages = math.MaxInt
+		if cons.MaxAckPending > 0 {
+			c.MaxMessages = max(cons.MaxAckPending/4, 1)
+		}
+	}
+	if c.KeepAlive <= 0 {
+		c.KeepAlive = 20 * time.Second
+		if cons.AckWait > 0 {
+			c.KeepAlive = max(cons.AckWait/3, time.Millisecond)
+		}
+	}
 	if c.Database == "" {
 		c.Database = clickhouse.Database
 	}
@@ -133,17 +165,27 @@ func CheckSchema(ctx context.Context, c *ch.Client, db string) error {
 	return nil
 }
 
-// Writer is one writer replica. It is not safe for concurrent use: run one
-// per process, and scale out with processes.
+// Dialer opens a connection to ClickHouse that is ready to insert on. It is
+// called again after every failed insert, so it is also where to check that
+// the database is still the one expected (see CheckSchema).
+type Dialer func(ctx context.Context) (*ch.Client, error)
+
+// Writer is one writer replica. It is not safe for concurrent use, Stats and
+// Ready excepted: run one per process, and scale out with processes.
 type Writer struct {
 	cons jetstream.Consumer
-	ch   *ch.Client
+	dial Dialer
+	ch   *ch.Client // nil until the first insert, and after a failed one
 	cfg  Config
 
 	blk     *block
-	msgs    []jetstream.Msg
-	seqs    []uint64
-	started time.Time // when the first message of the open block arrived
+	msgs    []jetstream.Msg // the messages in blk
+	seqs    []uint64        // their stream sequences
+	held    map[uint64]int  // stream sequence to index in msgs
+	started time.Time       // when the first message of the open block arrived
+	fetched []jetstream.Msg // received and not yet in blk
+
+	failingSince atomic.Int64 // Unix nanoseconds; 0 while inserts succeed
 
 	rows, batches, inserts, insertErrors, malformed atomic.Uint64
 
@@ -152,10 +194,24 @@ type Writer struct {
 	lostAck func() bool
 }
 
-// New returns a Writer reading cons and inserting through c.
-func New(cons jetstream.Consumer, c *ch.Client, cfg Config) *Writer {
-	cfg.defaults()
-	return &Writer{cons: cons, ch: c, cfg: cfg, blk: newBlock()}
+// New returns a Writer reading cons and inserting over connections from
+// dial, which it closes itself.
+func New(cons jetstream.Consumer, dial Dialer, cfg Config) *Writer {
+	var cc jetstream.ConsumerConfig
+	if info := cons.CachedInfo(); info != nil {
+		cc = info.Config
+	}
+	cfg.defaults(cc)
+	return &Writer{cons: cons, dial: dial, cfg: cfg, blk: newBlock(), held: map[uint64]int{}}
+}
+
+// Ready is an error while the open block's inserts are failing. It is safe
+// to call from any goroutine.
+func (w *Writer) Ready(context.Context) error {
+	if since := w.failingSince.Load(); since != 0 {
+		return fmt.Errorf("writer: inserts have been failing since %s", time.Unix(0, since).UTC().Format(time.RFC3339))
+	}
+	return nil
 }
 
 // Stats returns the counters.
@@ -169,6 +225,7 @@ func (w *Writer) Stats() Stats {
 // Run writes until ctx is done. On return, messages of a block that was not
 // committed are nak'd so another replica picks them up at once.
 func (w *Writer) Run(ctx context.Context) error {
+	defer w.disconnect()
 	defer w.abandon()
 	for ctx.Err() == nil {
 		wait := w.cfg.MaxWait
@@ -180,15 +237,17 @@ func (w *Writer) Run(ctx context.Context) error {
 				return err
 			}
 		}
-		full := w.blk.rows >= w.cfg.MaxRows
 		due := len(w.msgs) > 0 && time.Since(w.started) >= w.cfg.MaxWait
-		if full || due {
-			if err := w.flush(ctx); err != nil {
-				return err
-			}
+		if w.full() || due {
+			w.flush(ctx)
 		}
 	}
 	return ctx.Err()
+}
+
+// full reports whether the open block should be inserted without waiting.
+func (w *Writer) full() bool {
+	return w.blk.rows >= w.cfg.MaxRows || len(w.msgs) >= w.cfg.MaxMessages
 }
 
 // fetchPoll caps one fetch. A JetStream fetch returns early only once it
@@ -209,39 +268,61 @@ func (w *Writer) fetch(ctx context.Context, wait time.Duration) error {
 		}
 		return fmt.Errorf("writer: fetch: %w", err)
 	}
+	// All of the fetch is taken in before any of it is written, so that an
+	// insert's keep-alive covers the messages still waiting behind it.
 	for m := range batch.Messages() {
-		var fb flowv1.FlowBatch
-		if err := fb.UnmarshalVT(m.Data()); err != nil {
-			// Redelivering it would fail the same way, forever.
-			_ = m.Term()
-			w.malformed.Add(1)
-			continue
-		}
-		meta, err := m.Metadata()
-		if err != nil {
-			_ = m.Term()
-			w.malformed.Add(1)
-			continue
-		}
-		if len(w.msgs) == 0 {
-			w.started = time.Now()
-		}
-		w.blk.add(&fb)
-		w.msgs = append(w.msgs, m)
-		w.seqs = append(w.seqs, meta.Sequence.Stream)
+		w.fetched = append(w.fetched, m)
+	}
+	fetchErr := batch.Error()
+	for len(w.fetched) > 0 {
+		m := w.fetched[0]
+		w.fetched = w.fetched[1:]
+		w.add(m)
 		// One fetch can carry far more than a block; flush as soon as it
 		// is full, so a block overshoots MaxRows by one batch at most.
-		if w.blk.rows >= w.cfg.MaxRows {
-			if err := w.flush(ctx); err != nil {
-				return err
+		if w.full() {
+			w.flush(ctx)
+			if ctx.Err() != nil {
+				return nil // abandon naks what is left
 			}
 		}
 	}
-	if err := batch.Error(); err != nil && !errors.Is(err, jetstream.ErrNoMessages) &&
-		!errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
-		return fmt.Errorf("writer: fetch: %w", err)
+	if fetchErr != nil && !errors.Is(fetchErr, jetstream.ErrNoMessages) &&
+		!errors.Is(fetchErr, context.DeadlineExceeded) && ctx.Err() == nil {
+		return fmt.Errorf("writer: fetch: %w", fetchErr)
 	}
 	return nil
+}
+
+// add puts one message's rows in the open block.
+func (w *Writer) add(m jetstream.Msg) {
+	meta, err := m.Metadata()
+	if err != nil {
+		_ = m.Term()
+		w.malformed.Add(1)
+		return
+	}
+	if i, ok := w.held[meta.Sequence.Stream]; ok {
+		// Redelivered while its rows were waiting here (MaxWait longer than
+		// AckWait, or NATS out of reach for a while). The newer delivery is
+		// the one to ack.
+		w.msgs[i] = m
+		return
+	}
+	var fb flowv1.FlowBatch
+	if err := fb.UnmarshalVT(m.Data()); err != nil {
+		// Redelivering it would fail the same way, forever.
+		_ = m.Term()
+		w.malformed.Add(1)
+		return
+	}
+	if len(w.msgs) == 0 {
+		w.started = time.Now()
+	}
+	w.blk.add(&fb)
+	w.held[meta.Sequence.Stream] = len(w.msgs)
+	w.msgs = append(w.msgs, m)
+	w.seqs = append(w.seqs, meta.Sequence.Stream)
 }
 
 // token names the open block for deduplication: its first and last stream
@@ -261,62 +342,15 @@ func (w *Writer) token() string {
 	return fmt.Sprintf("%d-%d-%d-%016x", lo, hi, len(w.seqs), h.Sum64())
 }
 
-// flush inserts the open block, retrying it whole until it commits or ctx
-// is done, then acks its messages.
-func (w *Writer) flush(ctx context.Context) error {
+// flush inserts the open block, retrying it whole until it commits, then
+// acks its messages. If ctx is done first the block stays open, for abandon.
+func (w *Writer) flush(ctx context.Context) {
 	if w.blk.rows > 0 {
-		token := w.token()
-		backoff := w.cfg.RetryMin
-		for {
-			start := time.Now()
-			err := w.ch.Do(ctx, ch.Query{
-				// Input.Into would quote "db.ingest" as one name, a table
-				// in the default database; the database goes in unquoted.
-				Body:  "INSERT INTO " + w.cfg.Database + ".ingest " + w.blk.input.Columns() + " VALUES",
-				Input: w.blk.input,
-				// The token is what makes a retry safe (see the package
-				// doc). insert_deduplicate and
-				// deduplicate_blocks_in_dependent_materialized_views are
-				// ClickHouse 26.8's defaults, set explicitly so a server
-				// profile cannot switch them off; the second carries the
-				// token through ingest_mv to raw.
-				//
-				// async_insert is not the default: 26.2 turned it on. An
-				// async insert is buffered on the server, is deduplicated
-				// under async_insert_deduplicate (off by default) instead
-				// of the token, and returns before its rows are written
-				// if a profile sets wait_for_async_insert = 0 -- and the
-				// writer acks on return. The writer batches already, so
-				// the server's buffer would add only latency.
-				Settings: []ch.Setting{
-					ch.SettingInt("async_insert", 0),
-					{Key: "insert_deduplication_token", Value: token},
-					ch.SettingInt("insert_deduplicate", 1),
-					ch.SettingInt("deduplicate_blocks_in_dependent_materialized_views", 1),
-				},
-			})
-			if err == nil && w.lostAck != nil && w.lostAck() {
-				err = errors.New("writer: test: insert committed, answer lost")
-			}
-			if err == nil {
-				if w.cfg.ObserveInsert != nil {
-					w.cfg.ObserveInsert(w.blk.rows, time.Since(start))
-				}
-				break
-			}
-			w.insertErrors.Add(1)
-			if ctx.Err() != nil {
-				return nil // abandon naks the messages
-			}
-			for _, m := range w.msgs {
-				_ = m.InProgress()
-			}
-			select {
-			case <-ctx.Done():
-				return nil
-			case <-time.After(backoff):
-			}
-			backoff = min(backoff*2, w.cfg.RetryMax)
+		stop := w.keepAlive()
+		ok := w.insertRetrying(ctx)
+		stop()
+		if !ok {
+			return
 		}
 	}
 	for _, m := range w.msgs {
@@ -328,7 +362,122 @@ func (w *Writer) flush(ctx context.Context) error {
 		w.inserts.Add(1)
 	}
 	w.clear()
-	return nil
+}
+
+// keepAlive tells JetStream, every KeepAlive until stop is called, that the
+// messages of the open block and those fetched behind it are in progress.
+// Nothing else may touch either until stop returns.
+func (w *Writer) keepAlive() (stop func()) {
+	quit, done := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(done)
+		t := time.NewTicker(w.cfg.KeepAlive)
+		defer t.Stop()
+		for {
+			select {
+			case <-quit:
+				return
+			case <-t.C:
+			}
+			for _, m := range w.msgs {
+				_ = m.InProgress()
+			}
+			for _, m := range w.fetched {
+				_ = m.InProgress()
+			}
+		}
+	}()
+	return func() { close(quit); <-done }
+}
+
+// insertRetrying inserts the open block until it commits. It reports false
+// if ctx was done first.
+func (w *Writer) insertRetrying(ctx context.Context) bool {
+	token := w.token()
+	backoff := w.cfg.RetryMin
+	for attempt := 1; ; attempt++ {
+		start := time.Now()
+		err := w.insert(ctx, token)
+		if err == nil {
+			if w.cfg.ObserveInsert != nil {
+				w.cfg.ObserveInsert(w.blk.rows, time.Since(start))
+			}
+			if attempt > 1 {
+				slog.Info("insert recovered", "rows", w.blk.rows, "attempts", attempt)
+			}
+			w.failingSince.Store(0)
+			return true
+		}
+		// Whatever went wrong, the next attempt starts from a new
+		// connection. ch-go never repairs a broken one, and against the
+		// backoff a dial costs nothing.
+		w.disconnect()
+		if ctx.Err() != nil {
+			return false
+		}
+		w.insertErrors.Add(1)
+		w.failingSince.CompareAndSwap(0, start.UnixNano())
+		// As text: ch-go's errors print a stack trace as slog formats them.
+		slog.Warn("insert failed; retrying", "err", redact.Err(err).Error(), "rows", w.blk.rows,
+			"messages", len(w.msgs), "attempt", attempt, "retry_in", backoff)
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(backoff):
+		}
+		backoff = min(backoff*2, w.cfg.RetryMax)
+	}
+}
+
+// disconnect closes the ClickHouse connection, if there is one. The next
+// insert dials.
+func (w *Writer) disconnect() {
+	if w.ch != nil {
+		_ = w.ch.Close()
+		w.ch = nil
+	}
+}
+
+// insert makes one attempt at inserting the open block, dialing if there is
+// no connection.
+func (w *Writer) insert(ctx context.Context, token string) error {
+	if w.ch == nil {
+		c, err := w.dial(ctx)
+		if err != nil {
+			return err
+		}
+		w.ch = c
+	}
+	err := w.ch.Do(ctx, ch.Query{
+		// Input.Into would quote "db.ingest" as one name, a table
+		// in the default database; the database goes in unquoted.
+		Body:  "INSERT INTO " + w.cfg.Database + ".ingest " + w.blk.input.Columns() + " VALUES",
+		Input: w.blk.input,
+		// The token is what makes a retry safe (see the package
+		// doc). insert_deduplicate and
+		// deduplicate_blocks_in_dependent_materialized_views are
+		// ClickHouse 26.8's defaults, set explicitly so a server
+		// profile cannot switch them off; the second carries the
+		// token through ingest_mv to raw.
+		//
+		// async_insert is not the default: 26.2 turned it on. An
+		// async insert is buffered on the server, is deduplicated
+		// under async_insert_deduplicate (off by default) instead
+		// of the token, and returns before its rows are written
+		// if a profile sets wait_for_async_insert = 0 -- and the
+		// writer acks on return. The writer batches already, so
+		// the server's buffer would add only latency.
+		Settings: []ch.Setting{
+			ch.SettingInt("async_insert", 0),
+			{Key: "insert_deduplication_token", Value: token},
+			ch.SettingInt("insert_deduplicate", 1),
+			ch.SettingInt("deduplicate_blocks_in_dependent_materialized_views", 1),
+		},
+	})
+	if err == nil && w.lostAck != nil && w.lostAck() {
+		err = errors.New("writer: test: insert committed, answer lost")
+	}
+	return err
 }
 
 func (w *Writer) clear() {
@@ -336,13 +485,18 @@ func (w *Writer) clear() {
 	clear(w.msgs)
 	w.msgs = w.msgs[:0]
 	w.seqs = w.seqs[:0]
+	clear(w.held)
 }
 
-// abandon naks the open block's messages, so they are redelivered now
-// rather than after AckWait.
+// abandon naks every message held, so they are redelivered now rather than
+// after AckWait.
 func (w *Writer) abandon() {
 	for _, m := range w.msgs {
 		_ = m.Nak()
 	}
+	for _, m := range w.fetched {
+		_ = m.Nak()
+	}
+	w.fetched = nil
 	w.clear()
 }

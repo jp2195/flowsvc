@@ -102,12 +102,20 @@ func StreamConfig(o StreamOpts) jetstream.StreamConfig {
 	}
 }
 
+// DefaultMaxAckPending is ConsumerOpts.MaxAckPending's default. A thousand
+// exporters, two datagrams a second each, make about 2,000 batches a second.
+const DefaultMaxAckPending = 20_000
+
 // ConsumerOpts tunes the writer's consumer. Zero values take the defaults
 // in WriterConsumerConfig.
 type ConsumerOpts struct {
 	// MaxAckPending bounds the batches handed out and not yet acked across
-	// all writer replicas. Default 1000: a writer holds up to a block of
-	// 50,000 rows, about 50 batches, per insert in flight.
+	// all writer replicas; with that many out, JetStream delivers no more
+	// until some are acked. A writer inserts about once a second, so this
+	// is close to the most batches a second the fleet can write. A batch
+	// holds one exporter's flows of 200 ms, so their number follows the
+	// number of exporters, not the flow rate. Default
+	// DefaultMaxAckPending.
 	MaxAckPending int
 	// AckWait is how long a batch may go unacked before redelivery. It
 	// must cover a ClickHouse insert. Default 60s.
@@ -119,7 +127,7 @@ type ConsumerOpts struct {
 // the insert holding it has committed.
 func WriterConsumerConfig(o ConsumerOpts) jetstream.ConsumerConfig {
 	if o.MaxAckPending == 0 {
-		o.MaxAckPending = 1000
+		o.MaxAckPending = DefaultMaxAckPending
 	}
 	if o.AckWait == 0 {
 		o.AckWait = 60 * time.Second

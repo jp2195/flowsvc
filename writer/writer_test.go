@@ -3,9 +3,11 @@ package writer
 import (
 	"context"
 	"errors"
+	"net"
 	"net/netip"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -65,7 +67,16 @@ type env struct {
 	db   string
 }
 
+// dial is the Writer's own connection, apart from e.ch, which the test asks
+// its questions on.
+func (e *env) dial(ctx context.Context) (*ch.Client, error) { return ch.Dial(ctx, chtest.Options()) }
+
 func setup(t *testing.T) *env {
+	t.Helper()
+	return setupConsumer(t, sink.ConsumerOpts{AckWait: 30 * time.Second})
+}
+
+func setupConsumer(t *testing.T, co sink.ConsumerOpts) *env {
 	t.Helper()
 	c, db := chtest.Require(t)
 	for _, s := range append(clickhouse.Schema(db), clickhouse.Roles(db)...) {
@@ -73,7 +84,7 @@ func setup(t *testing.T) *env {
 	}
 	nc, js := natstest.RunJSConn(t)
 	ctx := context.Background()
-	if err := sink.Ensure(ctx, js, sink.StreamOpts{}, sink.ConsumerOpts{AckWait: 30 * time.Second}); err != nil {
+	if err := sink.Ensure(ctx, js, sink.StreamOpts{}, co); err != nil {
 		t.Fatal(err)
 	}
 	cons, err := js.Consumer(ctx, sink.StreamName, sink.WriterConsumer)
@@ -155,7 +166,7 @@ func consumerIdle(t *testing.T, e *env) bool {
 // every column intact, and every message is acked.
 func TestEndToEnd(t *testing.T) {
 	e := setup(t)
-	w := New(e.cons, e.ch, Config{Database: e.db, MaxWait: 100 * time.Millisecond})
+	w := New(e.cons, e.dial, Config{Database: e.db, MaxWait: 100 * time.Millisecond})
 	e.publish(t, batch("192.0.2.1", 3, 1000), batch("2001:db8::1", 2, 2000), batch("192.0.2.1", 4, 3000))
 	start(t, w)
 	waitFor(t, "9 rows committed", func() bool { return w.Stats().Rows == 9 })
@@ -192,7 +203,7 @@ func TestEndToEnd(t *testing.T) {
 // block not yet inserted are nak'd for immediate redelivery, not lost.
 func TestMaxRowsFlushesAndShutdownNaks(t *testing.T) {
 	e := setup(t)
-	w := New(e.cons, e.ch, Config{Database: e.db, MaxRows: 10, MaxWait: time.Hour})
+	w := New(e.cons, e.dial, Config{Database: e.db, MaxRows: 10, MaxWait: time.Hour})
 	e.publish(t, batch("192.0.2.1", 5, 0), batch("192.0.2.1", 5, 100), batch("192.0.2.1", 5, 200))
 	stop := start(t, w)
 	waitFor(t, "the first 10 rows", func() bool { return w.Stats().Rows == 10 })
@@ -206,7 +217,7 @@ func TestMaxRowsFlushesAndShutdownNaks(t *testing.T) {
 	}
 	// The held batch was nak'd, so a second writer gets it at once; left
 	// unacked it would wait out the 30s AckWait.
-	w2 := New(e.cons, e.ch, Config{Database: e.db, MaxWait: 100 * time.Millisecond})
+	w2 := New(e.cons, e.dial, Config{Database: e.db, MaxWait: 100 * time.Millisecond})
 	start(t, w2)
 	deadline := time.Now().Add(3 * time.Second)
 	for w2.Stats().Rows != 5 {
@@ -224,7 +235,7 @@ func TestMaxRowsFlushesAndShutdownNaks(t *testing.T) {
 // is lost is retried with the same token, and ClickHouse stores it once.
 func TestLostInsertAnswerIsStoredOnce(t *testing.T) {
 	e := setup(t)
-	w := New(e.cons, e.ch, Config{Database: e.db, MaxWait: 100 * time.Millisecond, RetryMin: 10 * time.Millisecond})
+	w := New(e.cons, e.dial, Config{Database: e.db, MaxWait: 100 * time.Millisecond, RetryMin: 10 * time.Millisecond})
 	var lost atomic.Int32
 	w.lostAck = func() bool { return lost.Add(1) <= 2 } // the first two answers are lost
 	e.publish(t, batch("192.0.2.1", 7, 0))
@@ -238,12 +249,151 @@ func TestLostInsertAnswerIsStoredOnce(t *testing.T) {
 	}
 }
 
+// netDialer keeps the last connection it opened, so a test can cut it.
+type netDialer struct {
+	mu   sync.Mutex
+	conn net.Conn
+}
+
+func (d *netDialer) DialContext(ctx context.Context, network, addr string) (net.Conn, error) {
+	c, err := new(net.Dialer).DialContext(ctx, network, addr)
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.conn = c
+	return c, err
+}
+
+func (d *netDialer) cut() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.conn.Close()
+}
+
+// TestReconnectsToClickHouse: a connection that breaks is replaced, however
+// many dials that takes, and the block in hand is stored once. Until then
+// the writer is not ready.
+func TestReconnectsToClickHouse(t *testing.T) {
+	e := setup(t)
+	var nd netDialer
+	var down atomic.Bool
+	var refused atomic.Int32
+	dial := func(ctx context.Context) (*ch.Client, error) {
+		if down.Load() {
+			refused.Add(1)
+			return nil, errors.New("test: connection refused")
+		}
+		o := chtest.Options()
+		o.Dialer = &nd
+		return ch.Dial(ctx, o)
+	}
+	w := New(e.cons, dial, Config{Database: e.db, MaxWait: 50 * time.Millisecond,
+		RetryMin: 10 * time.Millisecond, RetryMax: 50 * time.Millisecond})
+	e.publish(t, batch("192.0.2.1", 3, 0))
+	start(t, w)
+	waitFor(t, "3 rows committed", func() bool { return w.Stats().Rows == 3 })
+	if err := w.Ready(context.Background()); err != nil {
+		t.Errorf("Ready while inserts succeed: %v", err)
+	}
+
+	down.Store(true)
+	nd.cut()
+	e.publish(t, batch("192.0.2.1", 4, 100))
+	waitFor(t, "3 refused dials", func() bool { return refused.Load() >= 3 })
+	if err := w.Ready(context.Background()); err == nil {
+		t.Error("Ready is nil while every insert fails")
+	}
+
+	down.Store(false)
+	waitFor(t, "7 rows committed", func() bool { return w.Stats().Rows == 7 })
+	waitFor(t, "ready again", func() bool { return w.Ready(context.Background()) == nil })
+	if n := count(t, e, ""); n != 7 {
+		t.Errorf("raw has %d rows, want 7", n)
+	}
+}
+
+// TestLongRefusalStoresOnce: ClickHouse refusing inserts for several times
+// AckWait gets nothing redelivered, neither the block being retried nor the
+// messages fetched behind it, so every row is stored once.
+func TestLongRefusalStoresOnce(t *testing.T) {
+	const ackWait = time.Second
+	e := setupConsumer(t, sink.ConsumerOpts{AckWait: ackWait})
+	up := time.Now().Add(4 * ackWait)
+	dial := func(ctx context.Context) (*ch.Client, error) {
+		if time.Now().Before(up) {
+			return nil, errors.New("test: connection refused")
+		}
+		return e.dial(ctx)
+	}
+	// Ten batches in one fetch, two to a block: eight wait behind the first.
+	w := New(e.cons, dial, Config{Database: e.db, MaxRows: 10, MaxWait: 100 * time.Millisecond,
+		RetryMin: 50 * time.Millisecond, RetryMax: 2 * ackWait})
+	for i := range uint32(10) {
+		e.publish(t, batch("192.0.2.1", 5, i*100))
+	}
+	start(t, w)
+	waitFor(t, "a failed insert", func() bool { return w.Stats().InsertErrors > 0 })
+	// What another replica would be given once AckWait has passed.
+	time.Sleep(2 * ackWait)
+	other, err := e.cons.Fetch(10, jetstream.FetchMaxWait(200*time.Millisecond))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for m := range other.Messages() {
+		meta, _ := m.Metadata()
+		t.Errorf("message %d was redelivered to another replica while this one held it", meta.Sequence.Stream)
+		_ = m.Nak()
+	}
+	waitFor(t, "nothing pending", func() bool { return w.Stats().Rows >= 50 && consumerIdle(t, e) })
+	if n := count(t, e, ""); n != 50 {
+		t.Errorf("raw has %d rows, want the 50 published", n)
+	}
+	if s := w.Stats(); s.InsertErrors == 0 || s.Rows != 50 {
+		t.Errorf("stats = %+v; want failed attempts and 50 rows", s)
+	}
+}
+
+// TestRedeliveryIntoTheOpenBlockIsHeldOnce: a message redelivered while its
+// rows still wait in the open block does not add them again.
+func TestRedeliveryIntoTheOpenBlockIsHeldOnce(t *testing.T) {
+	e := setupConsumer(t, sink.ConsumerOpts{AckWait: 300 * time.Millisecond})
+	w := New(e.cons, e.dial, Config{Database: e.db, MaxWait: 1500 * time.Millisecond})
+	e.publish(t, batch("192.0.2.1", 6, 0))
+	start(t, w)
+	waitFor(t, "the block committed", func() bool { return w.Stats().Inserts > 0 && consumerIdle(t, e) })
+	info, err := e.cons.Info(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Delivered.Consumer < 2 {
+		t.Fatalf("the message was delivered %d times; the test needs a redelivery", info.Delivered.Consumer)
+	}
+	if n := count(t, e, ""); n != 6 {
+		t.Errorf("raw has %d rows, want 6", n)
+	}
+}
+
+// TestManySmallBatchesDoNotStall: JetStream hands out MaxAckPending messages
+// and stops, so the block is inserted at a share of that, long before
+// MaxRows or MaxWait.
+func TestManySmallBatchesDoNotStall(t *testing.T) {
+	e := setupConsumer(t, sink.ConsumerOpts{MaxAckPending: 8})
+	w := New(e.cons, e.dial, Config{Database: e.db, MaxWait: time.Hour})
+	for i := range uint32(40) {
+		e.publish(t, batch("192.0.2.1", 1, i))
+	}
+	start(t, w)
+	waitFor(t, "40 rows committed", func() bool { return w.Stats().Rows == 40 })
+	if s := w.Stats(); s.Inserts != 20 {
+		t.Errorf("%d inserts of 40 messages, want 20: two messages each, a quarter of MaxAckPending", s.Inserts)
+	}
+}
+
 // TestInsertsAreSynchronous: ClickHouse 26.2 and later make inserts
 // asynchronous by default. The writer's must not be (see flush), and the
 // server's own query log is the record of how it actually ran them.
 func TestInsertsAreSynchronous(t *testing.T) {
 	e := setup(t)
-	w := New(e.cons, e.ch, Config{Database: e.db, MaxWait: 100 * time.Millisecond})
+	w := New(e.cons, e.dial, Config{Database: e.db, MaxWait: 100 * time.Millisecond})
 	e.publish(t, batch("192.0.2.1", 3, 0))
 	start(t, w)
 	waitFor(t, "3 rows", func() bool { return w.Stats().Rows == 3 })
@@ -261,7 +411,7 @@ func TestInsertsAreSynchronous(t *testing.T) {
 // are written.
 func TestMalformedBatchIsTerminated(t *testing.T) {
 	e := setup(t)
-	w := New(e.cons, e.ch, Config{Database: e.db, MaxWait: 100 * time.Millisecond})
+	w := New(e.cons, e.dial, Config{Database: e.db, MaxWait: 100 * time.Millisecond})
 	e.publish(t, batch("192.0.2.1", 2, 0))
 	if _, err := e.js.Publish(context.Background(), "flows.v1.edge-1.192_0_2_1", []byte{0xff, 0xff, 0xff}); err != nil {
 		t.Fatal(err)

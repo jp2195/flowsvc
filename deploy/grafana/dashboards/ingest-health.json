@@ -755,7 +755,7 @@
       "type": "timeseries",
       "id": 15,
       "title": "Flows dropped",
-      "description": "publish_backpressure: max_pending batches were already awaiting their ack. publish_error: JetStream refused the batch or did not ack it in time.",
+      "description": "publish_backpressure: max_pending batches, or max_pending_bytes of them, were already awaiting their ack. publish_error: JetStream refused the batch or did not ack it in time.",
       "datasource": {
         "type": "prometheus",
         "uid": "flowsvc-prometheus"

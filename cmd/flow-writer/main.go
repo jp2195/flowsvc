@@ -85,25 +85,38 @@ func run(ctx context.Context, cfg Config, onListen func(addr string)) error {
 			sink.WriterConsumer, sink.StreamName, err)
 	}
 
-	c, err := ch.Dial(ctx, chOpts)
-	if err != nil {
-		return fmt.Errorf("connect clickhouse %s: %w", cfg.ClickHouseDSN, redact.Err(err))
+	// The writer dials again after a failed insert, and the schema is checked
+	// each time: a database migrated while it was away is refused, not
+	// written to.
+	dial := func(ctx context.Context) (*ch.Client, error) {
+		c, err := ch.Dial(ctx, chOpts)
+		if err != nil {
+			return nil, fmt.Errorf("connect clickhouse %s: %w", cfg.ClickHouseDSN, redact.Err(err))
+		}
+		if err := writer.CheckSchema(ctx, c, db); err != nil {
+			c.Close()
+			return nil, err
+		}
+		return c, nil
 	}
-	defer c.Close()
-	if err := writer.CheckSchema(ctx, c, db); err != nil {
+	c, err := dial(ctx) // a wrong address or schema fails here, at startup
+	if err != nil {
 		return err
 	}
+	c.Close()
 
 	m := newMetrics()
-	w := writer.New(cons, c, writer.Config{
+	w := writer.New(cons, dial, writer.Config{
 		Database: db, MaxRows: cfg.BatchRows, MaxWait: cfg.BatchWait, FetchSize: cfg.FetchSize,
 		ObserveInsert: m.observeInsert,
 	})
-	// The writer's client is busy with inserts and is not safe for
-	// concurrent use, so readiness pings ClickHouse on a connection of its
-	// own, at most once per cache period.
+	// Ready means inserts are getting through. The writer's own connection
+	// is busy with them and is not safe for concurrent use, so ClickHouse is
+	// also pinged on another, at most once per cache period, which covers a
+	// writer with nothing to insert.
 	mux, err := health.MetricsMux("flowsvc", "writer", health.All(
 		health.NATS(nc),
+		w.Ready,
 		health.Cached(func(ctx context.Context) error { return pingClickHouse(ctx, chOpts) }),
 	), m.collectors(w)...)
 	if err != nil {
