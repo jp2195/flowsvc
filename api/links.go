@@ -100,12 +100,17 @@ func (l *linker) links() []WireModuleLink {
 func (l *linker) refresh(ctx context.Context) {
 	for _, m := range l.modules {
 		err := l.confirm(ctx, m)
+		if ctx.Err() != nil {
+			// Stopped, not answered: an interrupted check says nothing of
+			// the module, so what was known stands.
+			return
+		}
 		l.mu.Lock()
 		was := l.confirmed[m.ID]
 		l.confirmed[m.ID] = err == nil
 		l.mu.Unlock()
 		switch {
-		case err != nil && (was || ctx.Err() == nil):
+		case err != nil:
 			l.logger.Warn("linked module not confirmed; its links are hidden", "module", m.ID, "url", m.URL, "err", redact.Err(err))
 		case err == nil && !was:
 			l.logger.Info("linked module confirmed", "module", m.ID, "url", m.URL)
