@@ -38,15 +38,23 @@ const testToken = "test-token-0123456789"
 func newTestServer(t *testing.T) *Server {
 	t.Helper()
 	s, err := NewServer(Options{Reference: fakeRef{},
-		Tokens:  []Token{{Name: "test", Token: apiToken(testToken), Role: RoleEditor}},
-		Version: "v0.0.0-test",
-		Tenants: map[string]Tenant{DefaultTenant: {Query: fakeQuerier{}}},
-		Exports: testExports(newFakeJobs()),
+		Tokens:       []Token{{Name: "test", Token: apiToken(testToken), Role: RoleEditor}},
+		Version:      "v0.0.0-test",
+		Tenants:      map[string]Tenant{DefaultTenant: {Query: fakeQuerier{}}},
+		Exports:      testExports(newFakeJobs()),
+		SavedQueries: stickySaved(),
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	return s
+}
+
+// stickySaved is a fakeSaved whose golden survives any request.
+func stickySaved() *fakeSaved {
+	f := newFakeSaved()
+	f.sticky = true
+	return f
 }
 
 // pathExamples fills each path parameter in a documented path with a
@@ -311,6 +319,13 @@ func goldens() map[string][]any {
 		"Export":          {queued, done, failed, newWireExport(unfiltered)},
 		"ExportResponse":  {ExportResponse{Data: done}},
 		"ExportsResponse": {ExportsResponse{Data: []WireExport{done, failed}}, ExportsResponse{Data: []WireExport{}}},
+		"SavedQueryRequest": {
+			map[string]any{"name": "Web traffic", "link": "/flows/explore?q=eyJ9&view=top"},
+			map[string]any{"name": "Sites", "link": "/flows/sites"},
+		},
+		"SavedQuery":           {newWireSavedQuery(goldenSavedQuery())},
+		"SavedQueryResponse":   {SavedQueryResponse{Data: newWireSavedQuery(goldenSavedQuery())}},
+		"SavedQueriesResponse": {SavedQueriesResponse{Data: []WireSavedQuery{newWireSavedQuery(goldenSavedQuery())}}, SavedQueriesResponse{Data: []WireSavedQuery{}}},
 		"Module": {
 			Module{ID: ModuleID, Title: "Flows", Version: "v1.2.3", APIBase: "/v1", UIEntry: &ui, Capabilities: []string{"example"}},
 			Module{ID: ModuleID, Title: "Flows", Version: "dev", APIBase: "/v1", UIEntry: nil, Capabilities: []string{}},
@@ -553,6 +568,8 @@ var requestExamples = map[string]string{
 	"GET /v1/exporters":                    "?window=24h",
 	"GET /v1/exporters/{ip}":               "?window=90m",
 	"GET /v1/exporters/{ip}/interfaces":    "?window=7d",
+	"POST /v1/saved-queries":               `{"name": "Web traffic, last day", "link": "/flows/explore?q=eyJ3aW5kb3ciOiIyNGgifQ&view=top"}`,
+	"PUT /v1/saved-queries/{id}":           `{"name": "Sites, TCP", "link": "/flows/sites?q=eyJmaWx0ZXIiOm51bGx9"}`,
 	"POST /v1/exports": `{"time_range": {"from": "2026-11-30T00:00:00Z", "to": "2026-11-30T01:00:00.5Z"}, "format": "parquet",
 		"filter": {"dimension": "dst_port", "op": "in", "values": [443]}}`,
 }
@@ -702,6 +719,7 @@ func TestParametersMatchTheContract(t *testing.T) {
 		"/v1/dimensions/{dim}/values":   valuesParams,
 		"/v1/exports":                   exportsParams,
 		"/v1/exports/{id}":              nil,
+		"/v1/saved-queries":             nil,
 	} {
 		var documented []string
 		for _, p := range doc.Paths.Find(path).Get.Parameters {

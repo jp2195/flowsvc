@@ -38,6 +38,7 @@ import (
 	"github.com/jp2195/flowsvc/exports"
 	"github.com/jp2195/flowsvc/query"
 	"github.com/jp2195/flowsvc/refdata"
+	"github.com/jp2195/flowsvc/savedqueries"
 )
 
 // Listener timeouts. WriteTimeout covers handler time as well as the write,
@@ -128,6 +129,7 @@ func run(ctx context.Context, cfg Config, onListen func(apiAddr, metricsAddr str
 		Tokens: cfg.Tokens, Version: buildinfo.Version, Tenants: tenants, CacheTTL: cfg.cacheTTL(),
 		Collectors: cfg.CollectorStatusURLs, CollectorTimeout: cfg.collectorTimeout(),
 		Reference: api.StoreReference(refdata.NewStore(refPool, refDB)), Logger: slog.Default(),
+		SavedQueries: savedqueries.NewStore(refPool, refDB),
 		Exports: api.ExportOptions{Jobs: exports.NewStore(refPool, refDB), Collection: cfg.ExportNamedCollection,
 			Timeout: cfg.ExportTimeout, Running: cfg.ExportsRunning, Waiting: cfg.ExportsWaiting},
 	})

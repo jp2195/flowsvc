@@ -32,6 +32,10 @@ flow-api's `collector_status_urls`.
 `POST /v1/exports` has ClickHouse write a search's raw flows, up to a week,
 to a Parquet or CSV file in object storage in the background, followed at
 `GET /v1/exports/{id}`: see [docs/exports.md](docs/exports.md).
+`/v1/saved-queries` keeps each tenant's saved views of the flow UI, a name
+and the view's link, in `flows.saved_queries` through the same reference
+connection; any token may save one, and its creator or an editor change or
+delete it.
 
 | Command | Role |
 |---|---|

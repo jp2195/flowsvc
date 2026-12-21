@@ -10,7 +10,7 @@ import (
 
 // ExpectedSchemaVersion is the version schema.sql creates and flow-writer
 // requires.
-const ExpectedSchemaVersion = 6
+const ExpectedSchemaVersion = 7
 
 //go:embed schema.sql
 var schemaSQL string

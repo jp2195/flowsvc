@@ -2,7 +2,7 @@
 
 import type { Client, ClientMeta, Options as Options2, RequestResult, TDataShape } from './client';
 import { client } from './client.gen';
-import type { DeleteDevicesData, DeleteDevicesErrors, DeleteDevicesResponses, DeleteInterfacesData, DeleteInterfacesErrors, DeleteInterfacesResponses, DeletePrefixesData, DeletePrefixesErrors, DeletePrefixesResponses, GetDimensionsData, GetDimensionsErrors, GetDimensionsResponses, GetDimensionValuesData, GetDimensionValuesErrors, GetDimensionValuesResponses, GetExportData, GetExporterData, GetExporterErrors, GetExporterInterfacesData, GetExporterInterfacesErrors, GetExporterInterfacesResponses, GetExporterResponses, GetExportErrors, GetExportersData, GetExportersErrors, GetExportersResponses, GetExportResponses, GetExportsData, GetExportsErrors, GetExportsResponses, GetFlowsData, GetFlowsErrors, GetFlowsResponses, GetModuleData, GetModuleErrors, GetModuleResponses, GetOpenApiData, GetOpenApiResponses, GetReferenceCoverageData, GetReferenceCoverageErrors, GetReferenceCoverageResponses, GetReferenceDevicesData, GetReferenceDevicesErrors, GetReferenceDevicesResponses, GetReferenceImportsData, GetReferenceImportsErrors, GetReferenceImportsResponses, GetReferenceInterfacesData, GetReferenceInterfacesErrors, GetReferenceInterfacesResponses, GetReferencePrefixesData, GetReferencePrefixesErrors, GetReferencePrefixesResponses, ImportDevicesData, ImportDevicesErrors, ImportDevicesResponses, ImportInterfacesData, ImportInterfacesErrors, ImportInterfacesResponses, ImportPrefixesData, ImportPrefixesErrors, ImportPrefixesResponses, QuerySankeyData, QuerySankeyErrors, QuerySankeyLinkData, QuerySankeyLinkErrors, QuerySankeyLinkResponses, QuerySankeyResponses, QueryTimeseriesData, QueryTimeseriesErrors, QueryTimeseriesLinkData, QueryTimeseriesLinkErrors, QueryTimeseriesLinkResponses, QueryTimeseriesResponses, QueryTopNData, QueryTopNErrors, QueryTopNLinkData, QueryTopNLinkErrors, QueryTopNLinkResponses, QueryTopNResponses, SetDevicesData, SetDevicesErrors, SetDevicesResponses, SetInterfacesData, SetInterfacesErrors, SetInterfacesResponses, SetPrefixesData, SetPrefixesErrors, SetPrefixesResponses, StartExportData, StartExportErrors, StartExportResponses } from './types.gen';
+import type { DeleteDevicesData, DeleteDevicesErrors, DeleteDevicesResponses, DeleteInterfacesData, DeleteInterfacesErrors, DeleteInterfacesResponses, DeletePrefixesData, DeletePrefixesErrors, DeletePrefixesResponses, DeleteSavedQueryData, DeleteSavedQueryErrors, DeleteSavedQueryResponses, GetDimensionsData, GetDimensionsErrors, GetDimensionsResponses, GetDimensionValuesData, GetDimensionValuesErrors, GetDimensionValuesResponses, GetExportData, GetExporterData, GetExporterErrors, GetExporterInterfacesData, GetExporterInterfacesErrors, GetExporterInterfacesResponses, GetExporterResponses, GetExportErrors, GetExportersData, GetExportersErrors, GetExportersResponses, GetExportResponses, GetExportsData, GetExportsErrors, GetExportsResponses, GetFlowsData, GetFlowsErrors, GetFlowsResponses, GetModuleData, GetModuleErrors, GetModuleResponses, GetOpenApiData, GetOpenApiResponses, GetReferenceCoverageData, GetReferenceCoverageErrors, GetReferenceCoverageResponses, GetReferenceDevicesData, GetReferenceDevicesErrors, GetReferenceDevicesResponses, GetReferenceImportsData, GetReferenceImportsErrors, GetReferenceImportsResponses, GetReferenceInterfacesData, GetReferenceInterfacesErrors, GetReferenceInterfacesResponses, GetReferencePrefixesData, GetReferencePrefixesErrors, GetReferencePrefixesResponses, GetSavedQueriesData, GetSavedQueriesErrors, GetSavedQueriesResponses, ImportDevicesData, ImportDevicesErrors, ImportDevicesResponses, ImportInterfacesData, ImportInterfacesErrors, ImportInterfacesResponses, ImportPrefixesData, ImportPrefixesErrors, ImportPrefixesResponses, QuerySankeyData, QuerySankeyErrors, QuerySankeyLinkData, QuerySankeyLinkErrors, QuerySankeyLinkResponses, QuerySankeyResponses, QueryTimeseriesData, QueryTimeseriesErrors, QueryTimeseriesLinkData, QueryTimeseriesLinkErrors, QueryTimeseriesLinkResponses, QueryTimeseriesResponses, QueryTopNData, QueryTopNErrors, QueryTopNLinkData, QueryTopNLinkErrors, QueryTopNLinkResponses, QueryTopNResponses, SaveQueryData, SaveQueryErrors, SaveQueryResponses, SetDevicesData, SetDevicesErrors, SetDevicesResponses, SetInterfacesData, SetInterfacesErrors, SetInterfacesResponses, SetPrefixesData, SetPrefixesErrors, SetPrefixesResponses, StartExportData, StartExportErrors, StartExportResponses, UpdateSavedQueryData, UpdateSavedQueryErrors, UpdateSavedQueryResponses } from './types.gen';
 
 export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends boolean = boolean, TResponse = unknown> = Options2<TData, ThrowOnError, TResponse> & {
     /**
@@ -419,6 +419,62 @@ export const getExport = <ThrowOnError extends boolean = false>(options: Options
     security: [{ scheme: 'bearer', type: 'http' }],
     url: '/v1/exports/{id}',
     ...options
+});
+
+/**
+ * The caller's tenant's saved queries, by name.
+ *
+ * Every view of the flow UI the tenant's tokens have saved, ordered by name ignoring case. A tenant keeps at most 500.
+ *
+ */
+export const getSavedQueries = <ThrowOnError extends boolean = false>(options?: Options<GetSavedQueriesData, ThrowOnError>): RequestResult<GetSavedQueriesResponses, GetSavedQueriesErrors, ThrowOnError> => (options?.client ?? client).get<GetSavedQueriesResponses, GetSavedQueriesErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/v1/saved-queries',
+    ...options
+});
+
+/**
+ * Save a view of the flow UI under a name.
+ *
+ * A saved query is a name and the view's link, as the URL contract writes it: a path under /flows/ and its query string. Opening one is following its link, so any screen whose view round-trips through its URL can be saved, and a window ending now stays one. Any token of the tenant may save one. Names need not be unique.
+ *
+ */
+export const saveQuery = <ThrowOnError extends boolean = false>(options: Options<SaveQueryData, ThrowOnError>): RequestResult<SaveQueryResponses, SaveQueryErrors, ThrowOnError> => (options.client ?? client).post<SaveQueryResponses, SaveQueryErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/v1/saved-queries',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
+ * Delete a saved query.
+ *
+ * Answers the query as it was, so a client can offer to save it again. Only the token that saved it, or one with role editor, may.
+ *
+ */
+export const deleteSavedQuery = <ThrowOnError extends boolean = false>(options: Options<DeleteSavedQueryData, ThrowOnError>): RequestResult<DeleteSavedQueryResponses, DeleteSavedQueryErrors, ThrowOnError> => (options.client ?? client).delete<DeleteSavedQueryResponses, DeleteSavedQueryErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/v1/saved-queries/{id}',
+    ...options
+});
+
+/**
+ * Rename a saved query, or point it at another view.
+ *
+ * Replaces the name and link. Only the token that saved it, or one with role editor, may.
+ *
+ */
+export const updateSavedQuery = <ThrowOnError extends boolean = false>(options: Options<UpdateSavedQueryData, ThrowOnError>): RequestResult<UpdateSavedQueryResponses, UpdateSavedQueryErrors, ThrowOnError> => (options.client ?? client).put<UpdateSavedQueryResponses, UpdateSavedQueryErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/v1/saved-queries/{id}',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
 });
 
 /**

@@ -3,8 +3,8 @@
 // where a query key or an error shape is decided.
 import { useInfiniteQuery, useQuery } from '@pinia/colada'
 import type { Ref } from 'vue'
-import { getDimensionValues, getDimensions, getExport, getExporter, getExporterInterfaces, getExporters, getExports, getFlows, getModule, querySankey, queryTimeseries, queryTopN, startExport } from './generated'
-import type { DimensionName, ExportRequest, FlowsResponse, SankeyRequest, TimeseriesRequest, TopNRequest } from './generated'
+import { deleteSavedQuery, getDimensionValues, getDimensions, getExport, getExporter, getExporterInterfaces, getExporters, getExports, getFlows, getModule, getSavedQueries, querySankey, queryTimeseries, queryTopN, saveQuery, startExport, updateSavedQuery } from './generated'
+import type { DimensionName, ExportRequest, FlowsResponse, SankeyRequest, SavedQueryRequest, TimeseriesRequest, TopNRequest } from './generated'
 import { FLOWS_PAGE, type FlowsRequest } from '../lib/flows'
 
 /**
@@ -153,4 +153,27 @@ export function useExport(id: Ref<string | undefined>) {
 /** GET /v1/exports: this tenant's recent exports, newest first. */
 export function useExports() {
   return useQuery({ key: ['flows', 'exports'], query: async () => unwrap(await getExports({ query: { limit: 10 } })).data })
+}
+
+/** The key every saved-query read is under, invalidated by every change. */
+export const SAVED_KEY = ['flows', 'saved-queries']
+
+/** GET /v1/saved-queries: this tenant's saved views, by name. */
+export function useSavedQueries() {
+  return useQuery({ key: SAVED_KEY, query: async () => unwrap(await getSavedQueries()).data })
+}
+
+/** POST /v1/saved-queries. */
+export async function createSavedQuery(body: SavedQueryRequest) {
+  return unwrap(await saveQuery({ body })).data
+}
+
+/** PUT /v1/saved-queries/{id}. */
+export async function changeSavedQuery(id: string, body: SavedQueryRequest) {
+  return unwrap(await updateSavedQuery({ path: { id }, body })).data
+}
+
+/** DELETE /v1/saved-queries/{id}: the query as it was. */
+export async function removeSavedQuery(id: string) {
+  return unwrap(await deleteSavedQuery({ path: { id } })).data
 }
