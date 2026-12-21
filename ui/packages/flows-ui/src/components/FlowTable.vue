@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, ref, toRef, watch } from 'vue'
 import { DataTable, type Column } from '@jp2195/ui-kit'
-import { useFlows } from '../api/queries'
+import { useFlows, useRoutingLinks } from '../api/queries'
+import OutLink from './OutLink.vue'
 import type { Flow } from '../api/generated'
 import {
   asLabel,
@@ -25,6 +26,7 @@ import {
 const props = defineProps<{ req?: FlowsRequest }>()
 
 const flows = useFlows(toRef(props, 'req'))
+const links = useRoutingLinks()
 type Row = Flow & Record<string, unknown>
 const rows = computed(() => (flows.data.value?.pages ?? []).flatMap((p) => p.data) as Row[])
 
@@ -58,6 +60,8 @@ const columns = computed<Column<Row>[]>(() => [
   { id: 'src_as', header: 'AS', width: '168px', mono: true },
 ])
 
+const AS_FIELD = 'AS source, destination'
+
 /** Every field of the picked flow, as label and value, in the order a reader traces a flow. */
 const details = computed(() => {
   const f = flow.value
@@ -78,7 +82,7 @@ const details = computed(() => {
     ['Interfaces in, out', interfaces(f)],
     ['VLANs in, out', `${f.src_vlan || '—'} → ${f.dst_vlan || '—'}`],
     ['Next hop', f.next_hop === '::' ? '—' : f.next_hop],
-    ['AS source, destination', `${asLabel(f.src_as) || '—'} → ${asLabel(f.dst_as) || '—'}`],
+    [AS_FIELD, `${asLabel(f.src_as) || '—'} → ${asLabel(f.dst_as) || '—'}`],
     ['Site source, destination', `${or(f.src_site)} → ${or(f.dst_site)}`],
     ['Role source, destination', `${or(f.src_role)} → ${or(f.dst_role)}`],
   ] as [string, string][]
@@ -95,7 +99,11 @@ const details = computed(() => {
       <dl>
         <div v-for="[k, v] in details" :key="k" class="field">
           <dt>{{ k }}</dt>
-          <dd>{{ v }}</dd>
+          <dd v-if="k === AS_FIELD">
+            <OutLink :href="links.as(flow.src_as)" :label="asLabel(flow.src_as) || '—'" /> →
+            <OutLink :href="links.as(flow.dst_as)" :label="asLabel(flow.dst_as) || '—'" />
+          </dd>
+          <dd v-else>{{ v }}</dd>
         </div>
       </dl>
     </section>
@@ -129,7 +137,10 @@ const details = computed(() => {
       <template #cell-proto="{ row }">{{ protocol(row) }}</template>
       <template #cell-bytes="{ row }">{{ bytes(row.bytes) }}</template>
       <template #cell-in_if="{ row }">{{ interfaces(row) }}</template>
-      <template #cell-src_as="{ row }">{{ asLabel(row.src_as) || '—' }} → {{ asLabel(row.dst_as) || '—' }}</template>
+      <template #cell-src_as="{ row }">
+        <OutLink :href="links.as(row.src_as)" :label="asLabel(row.src_as) || '—'" /> →
+        <OutLink :href="links.as(row.dst_as)" :label="asLabel(row.dst_as) || '—'" />
+      </template>
       <template #footer>
         <span data-shown>{{ rows.length.toLocaleString('en-US') }} {{ rows.length === 1 ? 'flow' : 'flows' }}, newest first</span>
         <button v-if="flows.hasNextPage.value" type="button" class="btn small" :disabled="loadingMore" data-more @click="more">

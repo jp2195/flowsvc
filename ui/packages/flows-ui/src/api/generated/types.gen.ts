@@ -738,6 +738,23 @@ export type Module = {
      *
      */
     capabilities: Array<string>;
+    /**
+     * The other modules this module's screens link to through the cross-module URL contract, such as routing for /routing/as/<asn> and /routing/prefix/<prefix>: each one configured (linked_modules) whose own GET /v1/module answered with its id when last asked, every few minutes. A link to a module not listed is never drawn.
+     *
+     */
+    links: Array<ModuleLink>;
+};
+
+export type ModuleLink = {
+    /**
+     * The linked module's id, as its discovery gave it.
+     */
+    id: string;
+    /**
+     * Where it is served, with no trailing slash: a contract path appended to it is a link, such as https://vantage.example.com/routing/as/64496.
+     *
+     */
+    url: string;
 };
 
 export type ExportRequest = {

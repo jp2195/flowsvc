@@ -4,6 +4,8 @@ import { DataTable, type Column } from '@jp2195/ui-kit'
 import type { TopNResponse } from '../../api/generated'
 import { dimensionLabel, seriesColor, valueLabel } from '../../lib/dimensions'
 import { formatValue } from '../../lib/format'
+import { useRoutingLinks } from '../../api/queries'
+import OutLink from '../../components/OutLink.vue'
 
 /**
  * The busiest keys over the whole range, largest first, and what the rest
@@ -13,17 +15,20 @@ import { formatValue } from '../../lib/format'
 const props = defineProps<{ answer: TopNResponse }>()
 
 const dims = computed(() => props.answer.meta.dimensions)
-type Row = Record<string, unknown> & { value: number; share: number; color: string; other: boolean }
+type Row = Record<string, unknown> & { value: number; share: number; color: string; other: boolean; hrefs: (string | undefined)[] }
+const links = useRoutingLinks()
+const isAS = (d: string) => d === 'src_as' || d === 'dst_as'
 
 const rows = computed<Row[]>(() => {
   const { rows: top, other, total } = props.answer.data
   const out: Row[] = top.map((r, i) => {
-    const row: Row = { value: r.value, share: total ? r.value / total : 0, color: seriesColor(i), other: false }
+    const hrefs = dims.value.map((d) => (isAS(d) ? links.value.as(r.key[d]) : undefined))
+    const row: Row = { value: r.value, share: total ? r.value / total : 0, color: seriesColor(i), other: false, hrefs }
     dims.value.forEach((d, j) => (row[`k${j}`] = valueLabel(d, r.key[d])))
     return row
   })
   if (other !== null && other > 0) {
-    const row: Row = { value: other, share: total ? other / total : 0, color: 'var(--s-other)', other: true }
+    const row: Row = { value: other, share: total ? other / total : 0, color: 'var(--s-other)', other: true, hrefs: [] }
     dims.value.forEach((_, j) => (row[`k${j}`] = j === 0 ? 'Other' : ''))
     out.push(row)
   }
@@ -36,6 +41,9 @@ const columns = computed<Column<Row>[]>(() => [
   { id: 'share', header: 'Share of total', width: '30%' },
 ])
 
+/** The key columns past the first, which has its swatch. */
+const later = computed(() => dims.value.map((_, j) => j).slice(1))
+
 const pct = (f: number) => `${(100 * f).toFixed(1)}%`
 const fmt = (v: number) => formatValue(v, props.answer.meta.metric)
 </script>
@@ -43,8 +51,9 @@ const fmt = (v: number) => formatValue(v, props.answer.meta.metric)
 <template>
   <DataTable :columns="columns" :rows="rows" :partial="answer.data.other !== null && answer.data.other > 0" min-width="560px" empty-hint="Nothing was sent in this range.">
     <template #cell-k0="{ row }">
-      <span class="key" :class="{ other: row.other }"><span class="swatch" :style="{ background: row.color }"></span>{{ row.k0 }}</span>
+      <span class="key" :class="{ other: row.other }"><span class="swatch" :style="{ background: row.color }"></span><OutLink :href="row.hrefs[0]" :label="String(row.k0)" /></span>
     </template>
+    <template v-for="j in later" :key="j" #[`cell-k${j}`]="{ row }"><OutLink :href="row.hrefs[j]" :label="String(row[`k${j}`])" /></template>
     <template #cell-value="{ row }">{{ fmt(row.value) }}</template>
     <template #cell-share="{ row }">
       <span class="share"><span class="bar"><span :style="{ width: pct(row.share), background: row.color }"></span></span><span class="mono pct">{{ pct(row.share) }}</span></span>

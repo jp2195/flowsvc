@@ -37,11 +37,13 @@ const exportOf = (state: string, over: Record<string, unknown> = {}) => ({
 
 let asked: { method: string; path: string; search: URLSearchParams; body?: Record<string, unknown> }[]
 let capabilities: string[]
+let links: { id: string; url: string }[]
 let exportStates: ReturnType<typeof exportOf>[]
 let startFails: boolean
 beforeEach(() => {
   asked = []
   capabilities = []
+  links = []
   exportStates = []
   startFails = false
   vi.stubGlobal(
@@ -53,7 +55,7 @@ beforeEach(() => {
       const json = (status: number, b: unknown) => new Response(JSON.stringify(b), { status, headers: { 'Content-Type': 'application/json' } })
       if (url.pathname === '/v1/dimensions') return json(200, catalog)
       if (url.pathname === '/v1/module')
-        return json(200, { id: 'flows', title: 'Flows', version: 'dev', api_base: '/v1', ui_entry: null, capabilities })
+        return json(200, { id: 'flows', title: 'Flows', version: 'dev', api_base: '/v1', ui_entry: null, capabilities, links })
       if (url.pathname === '/v1/flows') {
         const page = PAGES[url.searchParams.get('cursor') ?? '']
         const tr = { from: url.searchParams.get('from'), to: url.searchParams.get('to') }
@@ -107,6 +109,35 @@ describe('FlowSearchView', () => {
     const { w } = await screen({ window: '6h', filter })
     expect(JSON.parse(flowAsks()[0].search.get('filter')!)).toEqual(filter)
     expect(w.find('[data-condition]').text()).toContain('Destination port')
+  })
+
+  it('links ASNs and filtered prefixes to the routing module only while discovery lists it', async () => {
+    const filter = { and: [
+      { dimension: 'dst_addr' as const, op: 'in_cidr' as const, values: ['198.51.100.0/24', '2001:db8::/32'] },
+      { dimension: 'src_as' as const, op: 'in' as const, values: [64502] },
+      { dimension: 'dst_port' as const, op: 'in' as const, values: [443] },
+    ] }
+    const off = await screen({ filter })
+    expect(off.w.findAll('[data-out-link]')).toHaveLength(0)
+    expect(rows(off.w)[0].text()).toContain('AS64502 → AS64507')
+    off.w.unmount()
+
+    links = [{ id: 'bmp', url: 'https://elsewhere.example' }, { id: 'routing', url: 'https://vantage.example.com' }]
+    const { w } = await screen({ filter })
+    const hrefs = (el: ReturnType<typeof w.find>) => el.findAll('[data-out-link]').map((a) => a.attributes('href'))
+    const [cidr, asn, port] = w.findAll('[data-condition]')
+    expect(hrefs(cidr)).toEqual(['https://vantage.example.com/routing/prefix/198.51.100.0/24', 'https://vantage.example.com/routing/prefix/2001:db8::/32'])
+    expect(cidr.text()).toContain('198.51.100.0/24, 2001:db8::/32')
+    expect(hrefs(asn)).toEqual(['https://vantage.example.com/routing/as/64502'])
+    expect(hrefs(port)).toEqual([])
+    expect(hrefs(rows(w)[0].find('td:last-child'))).toEqual(['https://vantage.example.com/routing/as/64502', 'https://vantage.example.com/routing/as/64507'])
+    const a = rows(w)[0].find('[data-out-link]')
+    expect(a.attributes('target')).toBe('_blank')
+    expect(a.attributes('rel')).toContain('noopener')
+
+    // The picked flow's AS line links too; the empty AS of the third row does not.
+    await rows(w)[0].find('[data-pick-flow]').trigger('click')
+    expect(hrefs(w.find('[data-flow-detail]'))).toHaveLength(2)
   })
 
   it('loads the next page with the cursor and the same range, and says when there are no more', async () => {

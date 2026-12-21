@@ -99,6 +99,10 @@ func TestLoadConfig(t *testing.T) {
 		"no running":     oneToken + "exports_running: -1\n",
 		"many running":   oneToken + "exports_running: 65\n",
 		"many waiting":   oneToken + "exports_waiting: 1025\n",
+		"link no id":     oneToken + "linked_modules:\n  - {url: https://vantage.example.com}\n",
+		"link slash":     oneToken + "linked_modules:\n  - {id: routing, url: https://vantage.example.com/}\n",
+		"link self":      oneToken + "linked_modules:\n  - {id: flows, url: https://vantage.example.com}\n",
+		"link twice":     oneToken + "linked_modules:\n  - {id: routing, url: https://a.example}\n  - {id: routing, url: https://b.example}\n",
 	} {
 		if _, err := LoadConfig(writeFile(t, "a.yaml", body)); err == nil {
 			t.Errorf("%s: accepted", name)
@@ -107,6 +111,10 @@ func TestLoadConfig(t *testing.T) {
 	if cfg.ExportNamedCollection != "" || cfg.ExportTimeout != api.DefaultExportTimeout ||
 		cfg.ExportsRunning != api.DefaultExportsRunning || cfg.ExportsWaiting != api.DefaultExportsWaiting {
 		t.Errorf("export defaults: %q %s %d %d", cfg.ExportNamedCollection, cfg.ExportTimeout, cfg.ExportsRunning, cfg.ExportsWaiting)
+	}
+	lk, err := LoadConfig(writeFile(t, "a.yaml", oneToken+"linked_modules:\n  - {id: routing, url: https://vantage.example.com, token: v-secret}\n"))
+	if err != nil || len(lk.LinkedModules) != 1 || lk.LinkedModules[0].ID != "routing" || lk.LinkedModules[0].Token.RevealSecret() != "v-secret" {
+		t.Errorf("linked_modules: %+v, %v", lk.LinkedModules, err)
 	}
 	ex, err := LoadConfig(writeFile(t, "a.yaml", oneToken+"export_named_collection: flowsvc_exports\nexport_timeout: 1h\nexports_running: 4\nexports_waiting: 1\n"))
 	if err != nil || ex.ExportNamedCollection != "flowsvc_exports" || ex.ExportTimeout != time.Hour || ex.ExportsRunning != 4 || ex.ExportsWaiting != 1 {

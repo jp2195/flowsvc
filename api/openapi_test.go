@@ -327,9 +327,11 @@ func goldens() map[string][]any {
 		"SavedQueryResponse":   {SavedQueryResponse{Data: newWireSavedQuery(goldenSavedQuery())}},
 		"SavedQueriesResponse": {SavedQueriesResponse{Data: []WireSavedQuery{newWireSavedQuery(goldenSavedQuery())}}, SavedQueriesResponse{Data: []WireSavedQuery{}}},
 		"Module": {
-			Module{ID: ModuleID, Title: "Flows", Version: "v1.2.3", APIBase: "/v1", UIEntry: &ui, Capabilities: []string{"example"}},
-			Module{ID: ModuleID, Title: "Flows", Version: "dev", APIBase: "/v1", UIEntry: nil, Capabilities: []string{}},
+			Module{ID: ModuleID, Title: "Flows", Version: "v1.2.3", APIBase: "/v1", UIEntry: &ui, Capabilities: []string{"example"},
+				Links: []WireModuleLink{{ID: "routing", URL: "https://vantage.example.com"}}},
+			Module{ID: ModuleID, Title: "Flows", Version: "dev", APIBase: "/v1", UIEntry: nil, Capabilities: []string{}, Links: []WireModuleLink{}},
 		},
+		"ModuleLink": {WireModuleLink{ID: "routing", URL: "https://vantage.example.com"}},
 		"ErrorResponse": {
 			ErrorResponse{Error: ErrorBody{Code: ErrUnauthorized, Message: "missing or unrecognized bearer token"}},
 			ErrorResponse{Error: ErrorBody{Code: ErrInvalidParam, Message: "granularity: unknown \"2m\""}},

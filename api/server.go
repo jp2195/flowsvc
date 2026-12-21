@@ -54,6 +54,12 @@ type Options struct {
 	// Exports configures exports of raw flows to object storage; the zero
 	// value serves none.
 	Exports ExportOptions
+	// LinkedModules are the other modules this one links to; see
+	// LinkedModule. RunLinks confirms them.
+	LinkedModules []LinkedModule
+	// LinkClient asks linked modules' discovery; nil is a client with a
+	// short timeout.
+	LinkClient *http.Client
 	// SavedQueries keeps tenants' saved queries; nil keeps none, and
 	// saving one answers 503.
 	SavedQueries SavedQueries
@@ -76,6 +82,7 @@ type Server struct {
 	metrics  *httpMetrics
 	exports  *exporter
 	now      func() time.Time
+	links    *linker
 }
 
 // route is one row of the routing table.
@@ -192,6 +199,10 @@ func NewServer(opts Options) (*Server, error) {
 		return nil, fmt.Errorf("api: export named collection %q is not an identifier", opts.Exports.Collection)
 	}
 	s.exports = newExporter(opts.Exports, s.logger)
+	if err := CheckLinkedModules(opts.LinkedModules); err != nil {
+		return nil, fmt.Errorf("api: %w", err)
+	}
+	s.links = newLinker(opts.LinkedModules, opts.LinkClient, s.logger)
 	mux := http.NewServeMux()
 	public := map[string]bool{}
 	for _, rt := range s.routes() {
@@ -345,6 +356,7 @@ func (s *Server) handleModule(w http.ResponseWriter, _ *http.Request) {
 		APIBase:      "/v1",
 		UIEntry:      uiEntry(),
 		Capabilities: caps,
+		Links:        s.links.links(),
 	})
 }
 

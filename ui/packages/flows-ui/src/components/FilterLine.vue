@@ -3,6 +3,8 @@ import { computed, ref } from 'vue'
 import type { Catalog, Filter, FilterCondition } from '../api/generated'
 import { conditionsOf, filterOf } from '../lib/explorer'
 import { dimensionLabel, valueLabel } from '../lib/dimensions'
+import { useRoutingLinks } from '../api/queries'
+import OutLink from './OutLink.vue'
 import FilterEditor from '../views/explorer/FilterEditor.vue'
 
 /**
@@ -22,6 +24,13 @@ const conditions = computed(() => conditionsOf(props.filter))
 const simple = computed(() => !props.filter || JSON.stringify(filterOf(conditions.value)) === JSON.stringify(props.filter))
 const remove = (i: number) => emit('update', filterOf(conditions.value.filter((_, j) => j !== i)))
 const adding = ref(false)
+const links = useRoutingLinks()
+/** A value's routing page: an AS, or a prefix an address is matched against. */
+function linkOf(c: FilterCondition, v: number | string) {
+  if (c.dimension === 'src_as' || c.dimension === 'dst_as') return links.value.as(v)
+  if (c.op === 'in_cidr' || c.op === 'not_in_cidr') return links.value.prefix(String(v))
+  return undefined
+}
 function add(c: FilterCondition) {
   emit('update', filterOf([...conditions.value, c]))
   adding.value = false
@@ -36,7 +45,7 @@ const OPS: Record<FilterCondition['op'], string> = { in: 'is', not_in: 'is not',
     <template v-if="simple">
       <span v-for="(c, i) in conditions" :key="i" class="chip" data-condition>
         <b>{{ dimensionLabel(c.dimension) }}</b> {{ OPS[c.op] }}
-        <span class="mono">{{ c.values.map((v) => valueLabel(c.dimension, v)).join(', ') }}</span>
+        <span class="mono"><template v-for="(v, j) in c.values" :key="j"><template v-if="j">, </template><OutLink :href="linkOf(c, v)" :label="valueLabel(c.dimension, v)" /></template></span>
         <button type="button" :aria-label="`Remove the ${dimensionLabel(c.dimension)} filter`" @click="remove(i)">×</button>
       </span>
     </template>

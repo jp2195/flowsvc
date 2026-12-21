@@ -81,6 +81,12 @@ type Config struct {
 	ExportsRunning int `yaml:"exports_running"`
 	ExportsWaiting int `yaml:"exports_waiting"`
 
+	// LinkedModules are the other modules the flow UI links to through
+	// the cross-module URL contract, such as Vantage's routing module for
+	// /routing/as/<asn> and /routing/prefix/<prefix>. Each is linked to
+	// only while its own GET /v1/module answers with its id.
+	LinkedModules []api.LinkedModule `yaml:"linked_modules"`
+
 	// Tokens are the callers the API admits, each a name and a bearer
 	// token. flow-api refuses to start without one.
 	Tokens []api.Token `yaml:"tokens"`
@@ -190,6 +196,9 @@ func LoadConfig(path string) (Config, error) {
 			errs = append(errs, fmt.Errorf("collector_status_urls[%d]: listed twice", i))
 		}
 		seen[u] = true
+	}
+	if err := api.CheckLinkedModules(cfg.LinkedModules); err != nil {
+		errs = append(errs, err)
 	}
 	if cfg.ExportNamedCollection != "" && !query.ValidCollection(cfg.ExportNamedCollection) {
 		errs = append(errs, errors.New("export_named_collection: a named collection's name: letters, digits and _, not starting with a digit"))
