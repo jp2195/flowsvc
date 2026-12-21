@@ -47,7 +47,7 @@ func cmdStreams(args []string, stdout io.Writer) error {
 	replicas := fs.Int("replicas", 1, "FLOWS replicas (1 dev, 3 production). "+
 		"Applies to a new stream; an existing one keeps its count unless this is set")
 	allowLower := fs.Bool("allow-lower-replicas", false, "apply a -replicas lower than the existing stream's count")
-	maxAckPending := fs.Int("max-ack-pending", 1000, "batches the writer replicas may hold unacked")
+	maxAckPending := fs.Int("max-ack-pending", sink.DefaultMaxAckPending, "batches the writer replicas may hold unacked")
 	ackWait := fs.Duration("ack-wait", 60*time.Second, "how long a batch may go unacked before redelivery")
 	eventsMaxAge := fs.Duration("events-max-age", 7*24*time.Hour, "how long FLOW_EVENTS keeps a derived event")
 	if err := fs.Parse(args[1:]); err != nil || fs.NArg() != 0 {

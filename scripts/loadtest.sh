@@ -29,6 +29,7 @@ WARMUP=${WARMUP:-60s}
 export LOAD_COLLECTOR_CPUS=${LOAD_COLLECTOR_CPUS:-8}
 export LOAD_RATE_PER_EXPORTER=$((RATE / 8))
 export LOAD_FLOWS_PER_DATAGRAM=${LOAD_FLOWS_PER_DATAGRAM:-25}
+export LOAD_STREAMS_PER_EXPORTER=${LOAD_STREAMS_PER_EXPORTER:-2}
 
 seconds() { # 30m, 90s, 1h -> seconds
   case $1 in
@@ -47,7 +48,7 @@ if [ "$rmem" -lt $((32 << 20)) ]; then
   echo "         sysctl -w net.core.rmem_max=33554432 before a run that counts." >&2
 fi
 
-echo "bringing up the stack: $RATE flows/s from 8 exporters, collector on $LOAD_COLLECTOR_CPUS CPUs"
+echo "bringing up the stack: $RATE flows/s from 8 exporters of $LOAD_STREAMS_PER_EXPORTER streams, collector on $LOAD_COLLECTOR_CPUS CPUs"
 compose up -d --build --wait nats clickhouse prometheus >/dev/null
 compose up -d --build collector writer >/dev/null
 compose stop gen-ipfix gen-nfv9 gen-nfv5 >/dev/null 2>&1 || true

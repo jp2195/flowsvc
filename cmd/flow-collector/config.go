@@ -55,8 +55,12 @@ type Config struct {
 	BatchRecords int           `yaml:"batch_records"`
 	BatchMaxAge  time.Duration `yaml:"batch_max_age"`
 	// MaxPending batches may await their JetStream ack; past it, batches
-	// are dropped and counted rather than slow the sockets down.
+	// are dropped and counted rather than slow the sockets down. Default
+	// 16,384.
 	MaxPending int `yaml:"max_pending"`
+	// MaxPendingBytes bounds the same batches by their encoded size, which
+	// is what bounds memory while JetStream is slow. Default 64 MiB.
+	MaxPendingBytes int64 `yaml:"max_pending_bytes"`
 
 	// TemplateExpiry forgets a template the exporter has not resent in this
 	// long; SamplingExpiry does the same for a learned sampling rate.
@@ -112,7 +116,10 @@ func LoadConfig(path string) (Config, error) {
 		cfg.BatchMaxAge = 200 * time.Millisecond
 	}
 	if cfg.MaxPending == 0 {
-		cfg.MaxPending = 256
+		cfg.MaxPending = 16_384
+	}
+	if cfg.MaxPendingBytes == 0 {
+		cfg.MaxPendingBytes = 64 << 20
 	}
 	if cfg.TemplateExpiry == 0 {
 		cfg.TemplateExpiry = 30 * time.Minute
@@ -150,7 +157,7 @@ func LoadConfig(path string) (Config, error) {
 			errs = append(errs, fmt.Errorf("sampling_rates: %s: a rate must be at least 1", a))
 		}
 	}
-	if cfg.RecvBuffer < 0 || cfg.BatchRecords < 0 || cfg.BatchMaxAge < 0 || cfg.MaxPending < 0 ||
+	if cfg.RecvBuffer < 0 || cfg.BatchRecords < 0 || cfg.BatchMaxAge < 0 || cfg.MaxPending < 0 || cfg.MaxPendingBytes < 0 ||
 		cfg.TemplateExpiry < 0 || cfg.SamplingExpiry < 0 || cfg.MaxExporters < 0 {
 		errs = append(errs, errors.New("sizes and durations must not be negative"))
 	}

@@ -18,8 +18,8 @@ import (
 	flowv1 "github.com/jp2195/flowsvc/proto/flow/v1"
 )
 
-// ErrBackpressure is returned by Publish when MaxPending batches are
-// already waiting for their ack. The batch was not published. The
+// ErrBackpressure is returned by Publish when MaxPending batches, or
+// MaxPendingBytes of them, are already waiting for their ack. The batch was not published. The
 // collector drops it and counts it rather than wait: blocking would stop
 // it reading its sockets, and the kernel would drop datagrams instead,
 // uncounted.
@@ -38,8 +38,12 @@ type Config struct {
 	// the last run's inside the duplicate window. Default: random.
 	BootID string
 	// MaxPending is the most batches awaiting their ack at once. Default
-	// 256.
+	// 16,384: with many exporters batches are small and numerous, and
+	// MaxPendingBytes is what bounds memory.
 	MaxPending int
+	// MaxPendingBytes is the most encoded bytes awaiting their ack at once.
+	// Default 64 MiB, about 5 s of flows at 100,000 a second.
+	MaxPendingBytes int64
 	// AckTimeout is how long a batch may wait for its ack before it counts
 	// as failed. Default 10s.
 	AckTimeout time.Duration
@@ -78,6 +82,7 @@ type Publisher struct {
 
 	mu       sync.Mutex
 	inflight map[*nats.Msg]pending
+	bytes    int64 // encoded size of everything in inflight
 
 	published, acked, duplicates, failed, backpressure atomic.Uint64
 }
@@ -95,7 +100,10 @@ func NewPublisher(nc *nats.Conn, cfg Config) (*Publisher, error) {
 		cfg.BootID = hex.EncodeToString(b[:])
 	}
 	if cfg.MaxPending <= 0 {
-		cfg.MaxPending = 256
+		cfg.MaxPending = 16_384
+	}
+	if cfg.MaxPendingBytes <= 0 {
+		cfg.MaxPendingBytes = 64 << 20
 	}
 	if cfg.AckTimeout <= 0 {
 		cfg.AckTimeout = 10 * time.Second
@@ -119,11 +127,15 @@ func NewPublisher(nc *nats.Conn, cfg Config) (*Publisher, error) {
 
 // Publish sets the batch's collector_id and batch_seq, marshals it and
 // publishes it without waiting for the ack. It never blocks: with MaxPending
-// batches already in flight it returns ErrBackpressure at once.
+// batches or MaxPendingBytes already in flight it returns ErrBackpressure at
+// once.
 //
 // The batch is free for the caller to reuse when Publish returns.
 func (p *Publisher) Publish(b *flowv1.FlowBatch) error {
-	if p.js.PublishAsyncPending() >= p.cfg.MaxPending {
+	p.mu.Lock()
+	full := p.bytes >= p.cfg.MaxPendingBytes
+	p.mu.Unlock()
+	if full || p.js.PublishAsyncPending() >= p.cfg.MaxPending {
 		p.backpressure.Add(1)
 		return ErrBackpressure
 	}
@@ -151,6 +163,7 @@ func (p *Publisher) Publish(b *flowv1.FlowBatch) error {
 	}
 	p.mu.Lock()
 	p.inflight[msg] = pending{start: time.Now(), buf: buf}
+	p.bytes += int64(len(*buf))
 	p.mu.Unlock()
 	if _, err := p.js.PublishMsgAsync(msg); err != nil {
 		if p.take(msg) {
@@ -178,7 +191,10 @@ func (p *Publisher) buffer(n int) *[]byte {
 func (p *Publisher) take(msg *nats.Msg) bool {
 	p.mu.Lock()
 	e, ok := p.inflight[msg]
-	delete(p.inflight, msg)
+	if ok {
+		delete(p.inflight, msg)
+		p.bytes -= int64(len(*e.buf))
+	}
 	p.mu.Unlock()
 	if ok {
 		p.bufs.Put(e.buf)

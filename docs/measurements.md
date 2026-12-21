@@ -27,6 +27,11 @@ sysctl -w net.core.rmem_max=33554432
 RATE=100000 DURATION=30m scripts/loadtest.sh
 ```
 
+A batch holds one exporter's flows from one observation domain, for up to
+200 ms, so what the pipeline carries depends on how many exporters there are
+as well as on the flow rate. `LOAD_STREAMS_PER_EXPORTER` (default 2) sets
+the domains each generator sends from: 125 makes 1,000 streams of batches.
+
 ## Runs
 
 ### The gate: 8 vCPUs on Linux, 30 minutes, 2026-12-01
@@ -61,6 +66,24 @@ The dev stack caps FLOWS at 1 GiB, which the stream reached about two and
 a half minutes in; it then discarded its oldest messages for the rest of
 the run (about 178,000 batches) with no effect on intake, publish acks or
 writer lag.
+
+### Many exporters, 2026-12-21
+
+Not a gate: 30 seconds each, the daemons run directly on the gate's host,
+NATS and ClickHouse in containers, one flow-writer, every exporter its own
+source address.
+
+| Exporters | Flows/s | Batches/s | Flows sent | In `flows.raw` |
+|---|---|---|---|---|
+| 1,000 | 125,000 | 2,500 | 3,749,800 | 3,749,800 |
+| 3,000 | 375,000 | 7,500 | 11,249,725 | 11,249,725 |
+
+The gate above has 8 exporters and about 100 batches a second, and could
+not show what this did: with the consumer's `MaxAckPending` at its earlier
+default of 1,000, the writers together stored at most about 1,000 batches a
+second, and 1,000 exporters sending only 10,000 flows/s fell steadily
+behind. The default is now 20,000, and a writer inserts as soon as it holds
+a quarter of the limit.
 
 ### Dry run: Docker Desktop, 2026-11-30
 
@@ -104,6 +127,7 @@ Where it gave way, and why, as far as these runs show:
   using 1.9 cores; the 256 batches `max_pending` allows were all awaiting
   acks, and the collector dropped batches rather than slow its sockets, as
   designed. At the target rate 256 batches cover a stall of about 2.5 s.
+  (`max_pending` now defaults to 16,384 batches or 64 MiB.)
 - **Kernel drops at 800k flows/s** came with the collector using 1.4 of
   its 8 CPUs, so the collector as a whole was not CPU-bound. The likely
   cause, not yet confirmed, is uneven spreading: `SO_REUSEPORT` hashes each
