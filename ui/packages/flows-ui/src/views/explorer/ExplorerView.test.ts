@@ -65,7 +65,7 @@ function sankey(body: Record<string, unknown>) {
   }
 }
 
-let asked: { path: string; body?: Record<string, unknown> }[]
+let asked: { path: string; search: URLSearchParams; body?: Record<string, unknown> }[]
 let failWith: { status: number; message: string } | undefined
 
 beforeEach(() => {
@@ -76,12 +76,23 @@ beforeEach(() => {
     vi.fn(async (req: Request) => {
       const url = new URL(req.url)
       const body = req.method === 'POST' ? ((await req.json()) as Record<string, unknown>) : undefined
-      asked.push({ path: url.pathname, body })
+      asked.push({ path: url.pathname, search: url.searchParams, body })
       const json = (status: number, b: unknown) =>
         new Response(JSON.stringify(b), { status, headers: { 'Content-Type': 'application/json' } })
       if (failWith && url.pathname.startsWith('/v1/query/'))
         return json(failWith.status, { error: { code: 'limit_exceeded', message: failWith.message } })
       if (url.pathname === '/v1/dimensions') return json(200, catalog)
+      if (url.pathname === '/v1/flows')
+        return json(200, {
+          data: [{
+            ts: '2026-12-01T13:02:03.5Z', flow_start: '2026-12-01T13:02:00Z', flow_end: '2026-12-01T13:02:03Z',
+            exporter_ip: '192.0.2.1', exporter_name: 'edge1-ams1', exporter_site: 'ams1', flow_type: 'ipfix',
+            src_addr: '203.0.113.9', dst_addr: '198.51.100.49', src_port: 40000, dst_port: 443, proto: 6, tcp_flags: 2,
+            bytes: 1500, packets: 1, sampling_rate: 1000, in_if: 1, out_if: 2, src_as: 64496, dst_as: 64500,
+            src_site: '', dst_site: '', src_role: '', dst_role: '', next_hop: '::', src_vlan: 0, dst_vlan: 0,
+          }],
+          meta: { next_cursor: null, time_range: { from: url.searchParams.get('from'), to: url.searchParams.get('to') } },
+        })
       if (url.pathname === '/v1/query/timeseries') return json(200, timeseries(body!))
       if (url.pathname === '/v1/query/topn') return json(200, topn(body!))
       if (url.pathname === '/v1/query/sankey') return json(200, sankey(body!))
@@ -222,5 +233,28 @@ describe('ExplorerView', () => {
     expect(w.find('.footer').text()).toContain('the rest carry 2.00 Gb/s (33.3%)')
     // The chart's shares are of the same total as the table's.
     expect(w.find('[data-band] title').text()).toBe('AS64496 → ams1: 3.00 Gb/s (50.0%)')
+  })
+
+  it('lists the flows a view counts on the Matching flows tab, by its range and filter', async () => {
+    const filter = { dimension: 'dst_port' as const, op: 'in' as const, values: [443] }
+    const { w, router } = await explorer({ ...DEFAULT_QUERY, window: '6h', metric: 'pps', filter })
+    await w.find('[data-tab=flows]').trigger('click')
+    await flushPromises()
+    expect(router.currentRoute.value.query.view).toBe('flows')
+    const ask = asked.filter((a) => a.path === '/v1/flows').at(-1)!
+    expect(JSON.parse(ask.search.get('filter')!)).toEqual(filter)
+    expect(Date.parse(ask.search.get('to')!) - Date.parse(ask.search.get('from')!)).toBe(6 * 3_600_000)
+    expect(w.find('[data-flows] tbody tr').text()).toContain('203.0.113.9:40000')
+    expect(w.find('[data-source]').exists()).toBe(false)
+    const href = w.find('[data-open-search]').attributes('href')!
+    expect(href.startsWith('/flows/search?')).toBe(true)
+    expect(decode(new URL(href, 'http://x').searchParams.get('q')).query).toMatchObject({ window: '6h', filter })
+  })
+
+  it('asks for a shorter range before listing flows past what raw flows answer', async () => {
+    const before = asked.length
+    const { w } = await explorer({ ...DEFAULT_QUERY, time_range: { from: '2026-10-01T00:00:00Z', to: '2026-12-01T00:00:00Z' } }, 'flows')
+    expect(w.find('[data-flows-too-long]').text()).toContain('at most 7 days')
+    expect(asked.slice(before).filter((a) => a.path === '/v1/flows')).toHaveLength(0)
   })
 })

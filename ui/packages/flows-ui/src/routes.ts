@@ -6,6 +6,7 @@ import type { NavGroup } from '@jp2195/ui-kit'
 export const routes: RouteRecordRaw[] = [
   { path: '/flows', redirect: '/flows/explore' },
   { path: '/flows/explore', name: 'flows-explore', component: () => import('./views/explorer/ExplorerView.vue') },
+  { path: '/flows/search', name: 'flows-search', component: () => import('./views/FlowSearchView.vue') },
   { path: '/flows/exporters', name: 'flows-exporters', component: () => import('./views/ExportersView.vue') },
   { path: '/flows/exporters/:ip', name: 'flows-exporter', component: () => import('./views/InterfacesView.vue') },
   { path: '/flows/about', name: 'flows-about', component: () => import('./views/AboutView.vue') },
@@ -16,6 +17,7 @@ export const nav: NavGroup[] = [
     label: 'Flows',
     items: [
       { to: '/flows/explore', label: 'Explorer', icon: 'M1.5 12.5l3.5-4 3 2.5 5.5-7' },
+      { to: '/flows/search', label: 'Flow search', icon: 'M2 3.5h7M2 7h5M2 10.5h4M11.5 12.5a2.5 2.5 0 1 0 0-5a2.5 2.5 0 1 0 0 5M13.3 12.3l1.7 1.7' },
       {
         to: '/flows/exporters',
         label: 'Exporters',

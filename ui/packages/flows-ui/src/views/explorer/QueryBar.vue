@@ -1,19 +1,17 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed } from 'vue'
 import { WindowPicker } from '@jp2195/ui-kit'
-import type { Catalog, DimensionName, FilterCondition, Granularity, Metric } from '../../api/generated'
+import type { Catalog, DimensionName, Granularity, Metric } from '../../api/generated'
 import {
   LIMITS,
   MAX_SPLIT,
   METRICS,
-  conditionsOf,
-  filterOf,
   granularitiesFor,
   granularityFor,
   type ExplorerQuery,
 } from '../../lib/explorer'
-import { dimensionLabel, valueLabel } from '../../lib/dimensions'
-import FilterEditor from './FilterEditor.vue'
+import { dimensionLabel } from '../../lib/dimensions'
+import FilterLine from '../../components/FilterLine.vue'
 
 /**
  * What to measure, how to split it and what to keep: the Explorer's query,
@@ -49,24 +47,6 @@ function addSplit(e: Event) {
 }
 const removeSplit = (d: DimensionName) => set({ dimensions: props.query.dimensions.filter((x) => x !== d) })
 
-/**
- * The filter as conditions, when it is the kind this bar builds: one
- * condition or an AND of them. A link may carry any filter the API takes;
- * one with alternatives (OR) is applied as given and shown whole.
- */
-const conditions = computed(() => conditionsOf(props.query.filter))
-const simple = computed(() => {
-  const f = props.query.filter
-  return !f || JSON.stringify(filterOf(conditions.value)) === JSON.stringify(f)
-})
-const removeCondition = (i: number) => set({ filter: filterOf(conditions.value.filter((_, j) => j !== i)) })
-const addCondition = (c: FilterCondition) => {
-  set({ filter: filterOf([...conditions.value, c]) })
-  adding.value = false
-}
-const adding = ref(false)
-
-const OPS: Record<FilterCondition['op'], string> = { in: 'is', not_in: 'is not', in_cidr: 'in', not_in_cidr: 'not in' }
 </script>
 
 <template>
@@ -104,22 +84,7 @@ const OPS: Record<FilterCondition['op'], string> = { in: 'is', not_in: 'is not',
       <span v-if="query.dimensions.length === 0" class="hint">Unsplit: the total, and top keys by exporter.</span>
     </div>
 
-    <div class="line">
-      <span class="qlabel">Filter</span>
-      <template v-if="simple">
-        <span v-for="(c, i) in conditions" :key="i" class="chip" data-condition>
-          <b>{{ dimensionLabel(c.dimension) }}</b> {{ OPS[c.op] }}
-          <span class="mono">{{ c.values.map((v) => valueLabel(c.dimension, v)).join(', ') }}</span>
-          <button type="button" :aria-label="`Remove the ${dimensionLabel(c.dimension)} filter`" @click="removeCondition(i)">×</button>
-        </span>
-      </template>
-      <span v-else class="chip" data-custom-filter>
-        <b>A filter from a link</b> with alternatives, applied as given
-        <button type="button" aria-label="Remove the filter" @click="set({ filter: null })">×</button>
-      </span>
-      <button v-if="simple && !adding" type="button" class="chip add" data-add-filter @click="adding = true">+ Add filter</button>
-    </div>
-    <FilterEditor v-if="adding" :catalog="catalog" @add="addCondition" @cancel="adding = false" />
+    <FilterLine :filter="query.filter" :catalog="catalog" @update="(f) => set({ filter: f })" />
   </section>
 </template>
 
@@ -134,19 +99,5 @@ const OPS: Record<FilterCondition['op'], string> = { in: 'is', not_in: 'is not',
 .inline { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font: 400 var(--text-sm) var(--font-ui); }
 .inline select { min-height: 32px; }
 .hint { color: var(--muted); font: 400 var(--text-sm) var(--font-ui); }
-.chip {
-  display: inline-flex; align-items: center; gap: 6px; min-height: 28px; padding: 0 6px 0 10px;
-  border-radius: var(--radius-md); background: var(--surface-2); border: 1px solid var(--line);
-  color: var(--ink); font: 400 var(--text-sm) var(--font-ui);
-}
-.chip b { font-weight: 500; color: var(--muted); }
-.chip button {
-  border: 0; background: transparent; color: var(--muted); width: 22px; height: 22px;
-  border-radius: var(--radius-sm); cursor: pointer; font-size: 15px; line-height: 1;
-}
-.chip button:hover { color: var(--ink); background: var(--line); }
-.chip.add { background: transparent; border-style: dashed; border-color: var(--line-2); color: var(--link); padding: 0 10px; cursor: pointer; }
-select.chip.add { appearance: none; }
-.mono { font-family: var(--font-data); }
 @media (max-width: 640px) { .qlabel { width: 100%; } }
 </style>
