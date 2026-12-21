@@ -11,8 +11,24 @@ import (
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 
+	"github.com/jp2195/flowsvc/events"
 	"github.com/jp2195/flowsvc/sink"
 )
+
+func eventsStream(t *testing.T, url string) jetstream.StreamConfig {
+	t.Helper()
+	nc, err := nats.Connect(url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer nc.Close()
+	js, _ := jetstream.New(nc)
+	s, err := js.Stream(context.Background(), events.StreamName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s.CachedInfo().Config
+}
 
 // flowctl runs the CLI and returns its exit code and output.
 func flowctl(t *testing.T, args ...string) (int, string, string) {
@@ -46,8 +62,8 @@ func TestStreamsApply(t *testing.T) {
 	url := natstest.RunServer(t).ClientURL()
 	for i := range 2 { // the second run must change nothing and still succeed
 		code, out, errOut := flowctl(t, "streams", "apply", "-nats", url,
-			"-max-bytes", "1048576", "-max-age", "2h", "-max-ack-pending", "50", "-ack-wait", "90s")
-		if code != 0 || !strings.Contains(out, "ready: stream FLOWS (1 replicas), consumer flow-writer") {
+			"-max-bytes", "1048576", "-max-age", "2h", "-max-ack-pending", "50", "-ack-wait", "90s", "-events-max-age", "48h")
+		if code != 0 || !strings.Contains(out, "ready: stream FLOWS (1 replicas), consumer flow-writer; stream FLOW_EVENTS (1 replicas)") {
 			t.Fatalf("run %d: exit %d, stdout %q, stderr %q", i+1, code, out, errOut)
 		}
 	}
@@ -57,6 +73,9 @@ func TestStreamsApply(t *testing.T) {
 	}
 	if cc.MaxAckPending != 50 || cc.AckWait != 90*time.Second {
 		t.Errorf("consumer: max ack pending %d, ack wait %v", cc.MaxAckPending, cc.AckWait)
+	}
+	if ec := eventsStream(t, url); ec.MaxAge != 48*time.Hour || ec.Replicas != 1 || ec.Subjects[0] != "events.flow.v1.*" {
+		t.Errorf("events stream: max age %v, replicas %d, subjects %v", ec.MaxAge, ec.Replicas, ec.Subjects)
 	}
 }
 
@@ -79,14 +98,14 @@ func TestStreamsApplyKeepsReplicas(t *testing.T) {
 	if code, errOut := apply("-replicas", "3"); code != 0 {
 		t.Fatalf("apply -replicas 3: exit %d: %s", code, errOut)
 	}
-	if code, errOut := apply(); code != 0 || replicas() != 3 {
-		t.Fatalf("re-run with defaults: exit %d (%s), replicas %d; want 3 kept", code, errOut, replicas())
+	if code, errOut := apply(); code != 0 || replicas() != 3 || eventsStream(t, url).Replicas != 3 {
+		t.Fatalf("re-run with defaults: exit %d (%s), replicas %d and %d; want 3 kept", code, errOut, replicas(), eventsStream(t, url).Replicas)
 	}
 	code, errOut := apply("-replicas", "1")
 	if code != 1 || !strings.Contains(errOut, "refusing to lower FLOWS from 3 replicas to 1") || replicas() != 3 {
 		t.Fatalf("explicit lower without the flag: exit %d (%s), replicas %d", code, errOut, replicas())
 	}
-	if code, errOut := apply("-replicas", "1", "-allow-lower-replicas"); code != 0 || replicas() != 1 {
+	if code, errOut := apply("-replicas", "1", "-allow-lower-replicas"); code != 0 || replicas() != 1 || eventsStream(t, url).Replicas != 1 {
 		t.Fatalf("explicit lower with the flag: exit %d (%s), replicas %d", code, errOut, replicas())
 	}
 }

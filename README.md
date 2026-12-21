@@ -7,7 +7,7 @@ with [Vantage](https://github.com/jp2195/vantage) through
 [netkit](https://github.com/jp2195/netkit), and is built, released and
 deployed on its own.
 
-**Status: ingest works, query is being built.** `flow-collector`,
+**Status: ingest, query and the flow UI work; derived events are new.** `flow-collector`,
 `flow-writer` and `flowctl` take flows from UDP to ClickHouse. `flow-api`
 answers time-series, top-N and Sankey queries (`POST /v1/query/timeseries`,
 `/topn`, `/sankey`) behind bearer tokens, from the rollups where they can
@@ -50,13 +50,14 @@ that answered with their id, so no link points at a module that is off.
 | `flow-collector` | UDP ingest: decode, map to `flow.v1`, batch, publish to JetStream |
 | `flow-writer` | JetStream to ClickHouse, columnar inserts, ack after commit |
 | `flow-api` | versioned query API (OpenAPI 3.1), and the flow UI embedded at `/` |
+| `flow-events` | derived events, as CloudEvents on JetStream, for Golden Thread consumers |
 | `flowctl` | stream provisioning, synthetic traffic, pcap replay, debugging |
 
 ## Dev stack
 
 `docker-compose.dev.yml` runs the whole ingest path on a laptop: NATS,
 ClickHouse with the schema applied, `flow-collector`, `flow-writer`,
-`flow-api`, three synthetic exporters (`flowctl gen`, IPFIX, NetFlow v9 and
+`flow-api`, `flow-events`, three synthetic exporters (`flowctl gen`, IPFIX, NetFlow v9 and
 v5, about 3,000 flows/s together), Prometheus and Grafana.
 
 ```
@@ -113,8 +114,9 @@ collector's clock, so an old capture still lands inside the table's TTL.
 
 ## Running
 
-Provision the stream and the writer's consumer, and apply the ClickHouse
-schema and roles, once per deployment:
+Provision the streams (FLOWS and its writer consumer, and FLOW_EVENTS;
+`-events-max-age`, default 7 days, sets how long events are kept), and apply
+the ClickHouse schema and roles, once per deployment:
 
 ```
 flowctl streams apply -nats nats://nats:4222 -max-bytes 107374182400 -replicas 3
@@ -196,6 +198,44 @@ log_format: text
 
 flow-writer refuses to start without the consumer, or against a database
 whose `schema_version` it does not expect. Replicas share the consumer.
+
+## Derived events
+
+`flow-events` watches the flows ClickHouse holds and publishes what changes
+as CloudEvents 1.0, structured JSON (`Content-Type:
+application/cloudevents+json`), on the `FLOW_EVENTS` stream that `flowctl
+streams apply` provisions, one subject per type:
+
+| Subject | When |
+|---|---|
+| `events.flow.v1.exporter_silent` | an exporter that sent flows in the last 24 h has sent none for 10 minutes; once |
+| `events.flow.v1.exporter_resumed` | an exporter reported silent sends again |
+| `events.flow.v1.top_talker_shift` | an AS entered or left the top 10 source or destination ASes by bits/s, a 15-minute window against the one before |
+| `events.flow.v1.site_traffic_change` | bits/s from one site to another moved by half or more against the same 15 minutes a week earlier, either side at least 10 Mb/s |
+
+Windows are fixed (they start at whole multiples of their length), each
+judged once, two minutes after it ends, so late flows have landed. Every
+event's `id` is derived from what it reports and is its message's
+`Nats-Msg-Id`: a retry or a second replica stores nothing twice. On start,
+flow-events reads back the exporter events `FLOW_EVENTS` holds (7 days by
+default), so a restart neither repeats a silent event nor loses a resumed
+one. It reads as a `flow_read` user and writes no table.
+
+`flow-events -config events.yaml`, where every key is optional:
+
+```yaml
+nats_url: nats://nats:4222
+nats_tls: {ca_file: /tls/ca.crt, cert_file: /tls/tls.crt, key_file: /tls/tls.key}
+clickhouse_dsn: clickhouse://flowsvc_events@clickhouse:9000/flows
+clickhouse_password_file: /secrets/clickhouse-password
+metrics_listen: 0.0.0.0:9484   # /metrics, /healthz, /readyz
+source: /flowsvc               # every event's CloudEvents source
+exporter_silence: {after: 10m, seen_within: 24h, every: 1m}
+top_talkers: {window: 15m, settle: 2m, limit: 10}
+site_traffic: {window: 15m, settle: 2m, baseline: 168h, min_change: 0.5, min_bps: 10000000}
+log_level: info
+log_format: text
+```
 
 `flow-collector -config collector.yaml`:
 

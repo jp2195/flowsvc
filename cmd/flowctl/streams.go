@@ -10,20 +10,23 @@ import (
 
 	"github.com/nats-io/nats.go/jetstream"
 
+	"github.com/jp2195/flowsvc/events"
 	"github.com/jp2195/flowsvc/sink"
 )
 
 const streamsFlags = "[-nats URL] [-nats-ca FILE] [-nats-cert FILE] [-nats-key FILE] " +
-	"[-max-age DURATION] [-max-bytes N] [-replicas N] [-allow-lower-replicas] [-max-ack-pending N] [-ack-wait DURATION]"
+	"[-max-age DURATION] [-max-bytes N] [-replicas N] [-allow-lower-replicas] [-max-ack-pending N] [-ack-wait DURATION] " +
+	"[-events-max-age DURATION]"
 
 var errStreamsUsage = errors.New("usage: flowctl streams apply " + streamsFlags)
 
-// cmdStreams implements `flowctl streams apply`: create the FLOWS stream
-// and the flow-writer consumer, or bring them to this configuration. It is
-// safe to re-run. An existing stream keeps its replica count unless
-// -replicas asks for another, and a lower one is refused without
-// -allow-lower-replicas: re-running the command with its defaults must
-// never take a three-copy stream down to one.
+// cmdStreams implements `flowctl streams apply`: create the FLOWS stream,
+// the flow-writer consumer and the FLOW_EVENTS stream flow-events publishes
+// to, or bring them to this configuration. It is safe to re-run. An
+// existing stream keeps its replica count unless -replicas asks for
+// another, and a lower one is refused without -allow-lower-replicas:
+// re-running the command with its defaults must never take a three-copy
+// stream down to one.
 func cmdStreams(args []string, stdout io.Writer) error {
 	// The verb comes first, so it is consumed before the flags are parsed:
 	// flag parsing stops at the first non-flag argument.
@@ -46,11 +49,12 @@ func cmdStreams(args []string, stdout io.Writer) error {
 	allowLower := fs.Bool("allow-lower-replicas", false, "apply a -replicas lower than the existing stream's count")
 	maxAckPending := fs.Int("max-ack-pending", 1000, "batches the writer replicas may hold unacked")
 	ackWait := fs.Duration("ack-wait", 60*time.Second, "how long a batch may go unacked before redelivery")
+	eventsMaxAge := fs.Duration("events-max-age", 7*24*time.Hour, "how long FLOW_EVENTS keeps a derived event")
 	if err := fs.Parse(args[1:]); err != nil || fs.NArg() != 0 {
 		return errStreamsUsage
 	}
-	if *replicas < 1 || *maxBytes < 0 || *maxAge <= 0 || *maxAckPending < 1 || *ackWait <= 0 {
-		return errors.New("streams apply: -replicas, -max-age, -max-ack-pending and -ack-wait must be positive, -max-bytes not negative")
+	if *replicas < 1 || *maxBytes < 0 || *maxAge <= 0 || *maxAckPending < 1 || *ackWait <= 0 || *eventsMaxAge <= 0 {
+		return errors.New("streams apply: -replicas, -max-age, -max-ack-pending, -ack-wait and -events-max-age must be positive, -max-bytes not negative")
 	}
 	explicit := false
 	fs.Visit(func(f *flag.Flag) { explicit = explicit || f.Name == "replicas" })
@@ -67,7 +71,11 @@ func cmdStreams(args []string, stdout io.Writer) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
-	n, err := planReplicas(ctx, js, *replicas, explicit, *allowLower)
+	n, err := planReplicas(ctx, js, sink.StreamName, *replicas, explicit, *allowLower)
+	if err != nil {
+		return err
+	}
+	en, err := planReplicas(ctx, js, events.StreamName, *replicas, explicit, *allowLower)
 	if err != nil {
 		return err
 	}
@@ -77,20 +85,24 @@ func cmdStreams(args []string, stdout io.Writer) error {
 	); err != nil {
 		return err
 	}
-	fmt.Fprintf(stdout, "ready: stream %s (%d replicas), consumer %s\n", sink.StreamName, n, sink.WriterConsumer)
+	if err := events.Ensure(ctx, js, events.StreamOpts{MaxAge: *eventsMaxAge, Replicas: en}); err != nil {
+		return err
+	}
+	fmt.Fprintf(stdout, "ready: stream %s (%d replicas), consumer %s; stream %s (%d replicas)\n",
+		sink.StreamName, n, sink.WriterConsumer, events.StreamName, en)
 	return nil
 }
 
-// planReplicas decides FLOWS's replica count before anything changes. A new
-// stream gets want. An existing one keeps its count unless want was set
+// planReplicas decides a stream's replica count before anything changes. A
+// new stream gets want. An existing one keeps its count unless want was set
 // explicitly, and an explicit lower count is refused unless allowLower.
-func planReplicas(ctx context.Context, js jetstream.JetStream, want int, explicit, allowLower bool) (int, error) {
-	s, err := js.Stream(ctx, sink.StreamName)
+func planReplicas(ctx context.Context, js jetstream.JetStream, name string, want int, explicit, allowLower bool) (int, error) {
+	s, err := js.Stream(ctx, name)
 	if errors.Is(err, jetstream.ErrStreamNotFound) {
 		return want, nil
 	}
 	if err != nil {
-		return 0, fmt.Errorf("stream %s: %w", sink.StreamName, err)
+		return 0, fmt.Errorf("stream %s: %w", name, err)
 	}
 	cur := s.CachedInfo().Config.Replicas
 	switch {
@@ -98,7 +110,7 @@ func planReplicas(ctx context.Context, js jetstream.JetStream, want int, explici
 		return cur, nil
 	case want < cur && !allowLower:
 		return 0, fmt.Errorf("refusing to lower %s from %d replicas to %d: this removes copies of data "+
-			"the deployment relies on; pass -allow-lower-replicas to apply it", sink.StreamName, cur, want)
+			"the deployment relies on; pass -allow-lower-replicas to apply it", name, cur, want)
 	}
 	return want, nil
 }

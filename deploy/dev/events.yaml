@@ -1,0 +1,7 @@
+# flow-events in docker-compose.dev.yml. The flowsvc_events user is created
+# by deploy/dev/clickhouse-users.sql with this stack-only password; it holds
+# flow_read and writes nothing.
+nats_url: nats://nats:4222
+clickhouse_dsn: clickhouse://flowsvc_events:flowsvc_events@clickhouse:9000/flows
+metrics_listen: 0.0.0.0:9484
+source: /flowsvc/dev

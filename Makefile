@@ -37,7 +37,7 @@ test: ## Full Go gate, as CI runs it: race detector and a live ClickHouse
 VERSION  ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 REVISION ?= $(shell git rev-parse --verify -q HEAD 2>/dev/null || echo unknown)
 LDFLAGS  := -X github.com/jp2195/netkit/buildinfo.Version=$(VERSION) -X github.com/jp2195/netkit/buildinfo.Revision=$(REVISION)
-COMMANDS := flow-collector flow-writer flow-api flowctl
+COMMANDS := flow-collector flow-writer flow-api flow-events flowctl
 
 build: ## Build every command into bin/, stamped with VERSION
 	@for b in $(COMMANDS); do \
@@ -57,10 +57,11 @@ TAG ?= $(shell git rev-parse --short HEAD)
 REGISTRY ?= ghcr.io/jp2195
 IMAGE_BUILD_ARGS = --build-arg VERSION=$(VERSION) --build-arg REVISION=$(REVISION)
 
-images: ## Build the three container images, tagged with the git short SHA
+images: ## Build the four container images, tagged with the git short SHA
 	docker build $(IMAGE_BUILD_ARGS) -f Dockerfile.collector -t $(REGISTRY)/flow-collector:$(TAG) .
 	docker build $(IMAGE_BUILD_ARGS) -f Dockerfile.writer    -t $(REGISTRY)/flow-writer:$(TAG) .
 	docker build $(IMAGE_BUILD_ARGS) -f Dockerfile.api       -t $(REGISTRY)/flow-api:$(TAG) .
+	docker build $(IMAGE_BUILD_ARGS) -f Dockerfile.events    -t $(REGISTRY)/flow-events:$(TAG) .
 
 go-versions: ## Fail if anything but go.mod's toolchain line sets the Go version (workflows, Dockerfiles)
 	@./scripts/check-go-versions.sh

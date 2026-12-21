@@ -2,6 +2,7 @@
 #
 #   gen-* (synthetic exporters) -> flow-collector -> NATS JetStream (FLOWS)
 #     -> flow-writer -> ClickHouse (flows.raw) -> flow-api
+#                                              -> flow-events -> NATS (FLOW_EVENTS)
 #
 # with Prometheus scraping the three daemons and Grafana showing the Ingest
 # health dashboard. Bring it up with
@@ -80,6 +81,18 @@ services:
     command: ["-config", "/etc/flowsvc/writer.yaml"]
     volumes: ["./deploy/dev:/etc/flowsvc:ro"]
     ports: ["127.0.0.1:${FLOWSVC_WRITER_METRICS_PORT:-9481}:9481"]
+    depends_on:
+      streams: { condition: service_completed_successfully }
+      clickhouse: { condition: service_healthy }
+    restart: on-failure
+
+  # Derived events (README, "Derived events") on FLOW_EVENTS; follow them with
+  # `nats sub 'events.flow.v1.*'` or a consumer of the stream.
+  events:
+    build: { context: ., dockerfile: Dockerfile.events }
+    command: ["-config", "/etc/flowsvc/events.yaml"]
+    volumes: ["./deploy/dev:/etc/flowsvc:ro"]
+    ports: ["127.0.0.1:${FLOWSVC_EVENTS_METRICS_PORT:-9484}:9484"]
     depends_on:
       streams: { condition: service_completed_successfully }
       clickhouse: { condition: service_healthy }
