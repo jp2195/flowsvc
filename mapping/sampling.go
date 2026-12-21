@@ -17,6 +17,12 @@ type samplerKey struct {
 	sampler  uint64
 }
 
+// exporterSampler names a sampler on an exporter in any observation domain.
+type exporterSampler struct {
+	exporter netip.Addr
+	sampler  uint64
+}
+
 type learnedRate struct {
 	rate      uint32
 	refreshed time.Time
@@ -45,15 +51,23 @@ var DefaultSamplingLimits = SamplingLimits{Total: 65536, PerExporter: 256}
 //  1. the exporter's configured rate (for devices that export none, or
 //     export a wrong one)
 //  2. a rate in the record itself (sFlow always carries one)
-//  3. a rate learned for the sampler or selector ID the record names
-//  4. a rate learned for the exporter and observation domain as a whole
+//  3. a rate learned for the sampler or selector ID the record names, in
+//     the record's observation domain
+//  4. a rate learned for that sampler in another observation domain of the
+//     same exporter, the most recently announced if several domains name
+//     it: IOS XE sends its options records, sampler table included, in a
+//     domain of their own, apart from the flows that name the sampler
+//  5. a rate learned for the exporter and observation domain as a whole
 type Sampling struct {
 	overrides map[netip.Addr]uint32 // read-only after construction
 	limits    SamplingLimits
 	now       func() time.Time
 
-	mu          sync.RWMutex
-	learned     map[samplerKey]learnedRate
+	mu      sync.RWMutex
+	learned map[samplerKey]learnedRate
+	// anyDomain is each named sampler's most recently refreshed rate,
+	// whatever domain announced it. It holds only samplers learned holds.
+	anyDomain   map[exporterSampler]learnedRate
 	perExporter map[netip.Addr]int
 }
 
@@ -74,6 +88,7 @@ func NewSamplingWithLimits(overrides map[netip.Addr]uint32, l SamplingLimits) *S
 	return &Sampling{
 		overrides: o, limits: l, now: time.Now,
 		learned:     make(map[samplerKey]learnedRate),
+		anyDomain:   make(map[exporterSampler]learnedRate),
 		perExporter: make(map[netip.Addr]int),
 	}
 }
@@ -92,6 +107,11 @@ func (s *Sampling) Expire(cutoff time.Time) int {
 				delete(s.perExporter, k.exporter)
 			}
 			n++
+		}
+	}
+	for k, v := range s.anyDomain {
+		if v.refreshed.Before(cutoff) {
+			delete(s.anyDomain, k)
 		}
 	}
 	return n
@@ -114,13 +134,19 @@ func (s *Sampling) Learn(exporter netip.Addr, domain uint32, opts []decode.Optio
 			k.sampler = id
 		}
 		s.mu.Lock()
+		lr := learnedRate{rate, s.now()}
+		stored := true
 		if _, known := s.learned[k]; known {
-			s.learned[k] = learnedRate{rate, s.now()}
+			s.learned[k] = lr
 		} else if len(s.learned) < s.limits.Total && s.perExporter[exporter] < s.limits.PerExporter {
-			s.learned[k] = learnedRate{rate, s.now()}
+			s.learned[k] = lr
 			s.perExporter[exporter]++
 		} else {
 			dropped++
+			stored = false
+		}
+		if stored && k.sampler != 0 {
+			s.anyDomain[exporterSampler{exporter, k.sampler}] = lr
 		}
 		s.mu.Unlock()
 	}
@@ -146,6 +172,9 @@ func (s *Sampling) rate(exporter netip.Addr, domain uint32, rec *decode.Record) 
 	defer s.mu.RUnlock()
 	if id, ok := samplerIn(rec.Fields); ok {
 		if r, ok := s.learned[samplerKey{exporter, domain, id}]; ok {
+			return r.rate
+		}
+		if r, ok := s.anyDomain[exporterSampler{exporter, id}]; ok {
 			return r.rate
 		}
 	}

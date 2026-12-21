@@ -297,6 +297,63 @@ func TestSamplingPrecedence(t *testing.T) {
 	}
 }
 
+// TestSamplingAcrossDomains: IOS XE 17 sends its sampler table in one
+// observation domain (6) and the flows naming the sampler in another (256),
+// as captured from a Catalyst 8000v. A named sampler's rate is found across
+// domains; one learned in the record's own domain still wins.
+func TestSamplingAcrossDomains(t *testing.T) {
+	s := NewSampling(nil)
+	now := time.Date(2026, 12, 21, 17, 0, 0, 0, time.UTC)
+	s.now = func() time.Time { return now }
+	other := netip.MustParseAddr("192.0.2.2")
+	// Domain 1 also names a sampler 2, at another rate, before domain 6
+	// announces its own: across domains the latest announcement counts.
+	s.Learn(exporter, 1, []decode.OptionsRecord{
+		{Scopes: []decode.Field{u16(ieFlowSamplerID, 2)}, Options: []decode.Field{u32(ieSamplerRandomInterval, 100)}},
+		{Scopes: []decode.Field{u32(1, 0)}, Options: []decode.Field{u32(ieSamplingInterval, 50)}},
+	})
+	now = now.Add(time.Second)
+	s.Learn(exporter, 6, []decode.OptionsRecord{{
+		Scopes:  []decode.Field{{ID: ieFlowSamplerID, Value: []byte{2}}},
+		Options: []decode.Field{{ID: 84, Value: []byte("FLOWSVC\x00")}, {ID: 49, Value: []byte{2}}, u32(ieSamplerRandomInterval, 2)},
+	}})
+	m := New(s)
+	rate := func(exp netip.Addr, domain uint32, fields ...decode.Field) uint32 {
+		var out flowv1.FlowRecord
+		m.Map(&out, &decode.Packet{Protocol: decode.ProtocolIPFIX, ObservationDomain: domain},
+			&decode.Record{Fields: fields}, exp, received)
+		return out.SamplingRate
+	}
+	for _, tc := range []struct {
+		name     string
+		exporter netip.Addr
+		domain   uint32
+		fields   []decode.Field
+		want     uint32
+	}{
+		{"sampler table in another domain", exporter, 256, []decode.Field{{ID: ieFlowSamplerID, Value: []byte{2}}}, 2},
+		{"the record's own domain wins", exporter, 1, []decode.Field{u16(ieFlowSamplerID, 2)}, 100},
+		{"a named sampler beats the domain's exporter-wide rate", exporter, 1, []decode.Field{u16(ieFlowSamplerID, 9)}, 50},
+		{"no sampler named, no exporter-wide rate in this domain", exporter, 256, nil, 0},
+		{"another exporter's sampler is not borrowed", other, 256, []decode.Field{u16(ieFlowSamplerID, 2)}, 0},
+	} {
+		if got := rate(tc.exporter, tc.domain, tc.fields...); got != tc.want {
+			t.Errorf("%s: rate = %d, want %d", tc.name, got, tc.want)
+		}
+	}
+	// A sampler's cross-domain rate expires with the rates it came from.
+	now = now.Add(time.Hour)
+	s.Learn(exporter, 1, []decode.OptionsRecord{{Scopes: []decode.Field{u16(ieFlowSamplerID, 2)}, Options: []decode.Field{u32(ieSamplerRandomInterval, 100)}}})
+	s.Expire(now.Add(-time.Minute))
+	if got := rate(exporter, 256, decode.Field{ID: ieFlowSamplerID, Value: []byte{2}}); got != 100 {
+		t.Errorf("after domain 6's rate expired: %d, want domain 1's 100, still fresh", got)
+	}
+	s.Expire(now.Add(time.Minute))
+	if got := rate(exporter, 256, decode.Field{ID: ieFlowSamplerID, Value: []byte{2}}); got != 0 {
+		t.Errorf("after every rate expired: %d, want 0", got)
+	}
+}
+
 func TestSamplingLearnIsBounded(t *testing.T) {
 	s := NewSamplingWithLimits(nil, SamplingLimits{Total: 5, PerExporter: 3})
 	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
