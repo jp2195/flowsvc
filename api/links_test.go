@@ -127,6 +127,14 @@ func TestLinksFollowDiscovery(t *testing.T) {
 			t.Errorf("after %s, answering again: %+v", name, got)
 		}
 	}
+	// A check cut short by the caller is no answer: the link stands.
+	stopped, cancel := context.WithCancel(ctx)
+	cancel()
+	s.links.refresh(stopped)
+	if got := moduleOf(t, s).Links; len(got) != 1 {
+		t.Errorf("after an interrupted check: %+v", got)
+	}
+
 	srv.Close()
 	s.links.refresh(ctx)
 	if got := moduleOf(t, s).Links; len(got) != 0 {
