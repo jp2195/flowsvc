@@ -40,7 +40,17 @@ make ui-dev     # hot reload on :5173, /v1 proxied to the dev stack's flow-api o
 make ui-test    # vitest over every package
 make ui-gen     # regenerate packages/flows-ui/src/api/generated from api/openapi.yaml
 make ui         # typecheck and build into webui/dist; then `make build` embeds it
+make e2e        # Playwright, end to end, against the dev stack's flow-api on :9482
 ```
+
+`e2e/` drives Chromium through the UI as `flow-api` serves it, against the dev
+compose stack (`docker compose -f docker-compose.dev.yml up -d --build`),
+whose synthetic exporters give every screen real traffic. It waits for flows
+to land before the first test, signs in with the stack's dev token, and
+cleans up the saved query it makes. `npx playwright install chromium` fetches
+the browser it pins, or `FLOWSVC_E2E_CHROMIUM` names one already installed;
+`FLOWSVC_E2E_URL` and `FLOWSVC_E2E_TOKEN` point it at another `flow-api`. CI
+runs it in the `e2e` job, keeping the report and traces of a failed run.
 
 The generated client is committed. CI regenerates it and fails on any
 difference, so a contract change that is not regenerated fails there, and one

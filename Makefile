@@ -1,4 +1,4 @@
-.PHONY: help check generate test build fuzz images go-versions loadtest ui ui-gen ui-test ui-dev
+.PHONY: help check generate test build fuzz images go-versions loadtest ui ui-gen ui-test ui-dev e2e
 
 # Default target: an index derived from the recipes, so it cannot fall behind
 # the targets it describes.
@@ -82,3 +82,11 @@ ui-test: ## Run the UI test suite
 
 ui-dev: ## Serve the UI with hot reload, proxying /v1 to the dev stack's flow-api on 9482
 	cd ui && npm ci && npm run dev
+
+# Against the dev stack's flow-api on 9482 (FLOWSVC_E2E_URL for another),
+# which must be up and serving the UI: docker compose -f
+# docker-compose.dev.yml up -d --build. FLOWSVC_E2E_CHROMIUM names a
+# Chromium to use instead of the one `npx playwright install chromium` puts
+# in place.
+e2e: ## Run the Playwright end-to-end tests against the dev compose stack
+	cd ui && npm ci && npm run e2e
