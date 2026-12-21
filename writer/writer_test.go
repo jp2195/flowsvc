@@ -29,7 +29,15 @@ func a16(s string) []byte {
 	return a[:]
 }
 
-const t0 = uint64(1_796_040_000_000_000_000) // 2026-11-30 12:00:00 UTC
+// t0 is the receive time the test flows carry: the start of the hour
+// before this one, inside flows.raw's 14-day TTL. A fixed date aged past
+// it, and ClickHouse dropped every row on insert.
+var t0 = uint64(time.Now().UTC().Truncate(time.Hour).Add(-time.Hour).UnixNano())
+
+// at formats t0 plus offset as the table's toString(ts) reads it.
+func at(offset time.Duration) string {
+	return time.Unix(0, int64(t0)).Add(offset).UTC().Format("2006-01-02 15:04:05.000000000")
+}
 
 func batch(exporter string, n int, first uint32) *flowv1.FlowBatch {
 	b := &flowv1.FlowBatch{ExporterIp: a16(exporter), ObservationDomainId: 5}
@@ -168,7 +176,7 @@ func TestEndToEnd(t *testing.T) {
 		toString(src_vlan), toString(dst_vlan), toString(etype), toString(flow_direction),
 		toString(forwarding_status), arrayStringConcat(parse_flags, ','))
 		FROM `+e.db+".raw WHERE src_port = 2001")
-	want := "2026-11-30 12:00:00.000000001|2026-11-30 11:59:50.000000000|2026-11-30 11:59:59.000000000|" +
+	want := at(1) + "|" + at(-10*time.Second) + "|" + at(-time.Second) + "|" +
 		"edge-1|2001:db8::1|5|ipfix|1500|1|1000|::ffff:198.51.100.7|2001:db8::9|2001|443|6|27|40|10|20|" +
 		"64496|64511|::ffff:192.0.2.254|::|100|200|34525|1|64|sampling_unknown"
 	if len(got) != 1 || got[0] != want {
