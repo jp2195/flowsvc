@@ -134,13 +134,42 @@ ports and an exporter in the management VRF, its forwarding-plane process
 faulted and the switch reloaded within minutes, before any flow left it.
 There is no capture from it.
 
-### XRd has no NetFlow
+### Classic IOS NetFlow v5 never says it is sampled
 
-XRd 26.1.1, a control-plane router, does not accept `flow exporter-map`.
+IOS 15.9(3)M (IOSv) sends NetFlow v5 headers with sampling mode 0 and
+interval 0 whether or not the interface is sampled: with random sampled
+NetFlow (`flow-sampler-map`, 1 in 2) the header is the same as without.
+Every v5 flow from classic IOS is flagged `sampling_unknown`; set the
+exporter's rate in `sampling_rates`, 1 if it is unsampled.
+
+### Classic IOS NetFlow v9 names its sampler
+
+With `ip flow-export version 9` and `ip flow-export template options
+sampler`, sampled flows carry the sampler ID (element 48) and an options
+record gives its rate, so flows are scaled. Flows exported before the
+first sampler table, up to a template options timeout after export
+starts, are flagged. Classic IOS, and IOS Flexible NetFlow, send options
+and flows in observation domain 0.
+
+### IOS Flexible NetFlow behaves like IOS XE's
+
+IOS 15.9(3)M Flexible NetFlow with `collect flow sampler` exports a
+sampler table and flows that name it, in NetFlow v9 and IPFIX, for IPv4
+and IPv6 records: every flow is scaled. An exporter sends its options
+records on schedule even while no monitor uses it.
+
+### IOS XR's virtual routers have no NetFlow
+
+Neither XRd 26.1.1 nor IOS XRv 9000 26.1.1 accepts `flow exporter-map`
+or `sampler-map`: `flow` is FlowSpec only, and the XRv 9000 image has no
+NetFlow parser or process. There is no IOS XR capture.
 
 ### NX-OS 9000v has sFlow, not NetFlow
 
-Nexus 9000v 10.6(2) offers only `feature sflow`, with a sampling rate of
-at least 1 in 4096. At a lab's traffic rates that yields counter samples
-and no flow samples: its capture decodes to no flows. The collector has
-to be reached through `vrf management`.
+Nexus 9000v 10.6(2) refuses `feature netflow` ("not supported on the
+platform") and offers `feature sflow`, with a sampling rate of at least 1
+in 4096. Its sampler counts packets but never takes a flow sample: 20,000
+pings to an interface and 20,000 through the switch moved its packet count
+by 40,000 and 80,000 with no samples taken. Its capture holds counter
+samples and decodes to no flows. The collector has to be reached through
+`vrf management`.
