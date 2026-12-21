@@ -1,10 +1,11 @@
 // Every server call this module makes goes through this file. Screens import
 // a composable, never an SDK operation and never fetch, so there is one place
 // where a query key or an error shape is decided.
-import { useQuery } from '@pinia/colada'
+import { useInfiniteQuery, useQuery } from '@pinia/colada'
 import type { Ref } from 'vue'
-import { getDimensionValues, getDimensions, getExporter, getExporterInterfaces, getExporters, getModule, querySankey, queryTimeseries, queryTopN } from './generated'
-import type { DimensionName, SankeyRequest, TimeseriesRequest, TopNRequest } from './generated'
+import { getDimensionValues, getDimensions, getExport, getExporter, getExporterInterfaces, getExporters, getExports, getFlows, getModule, querySankey, queryTimeseries, queryTopN, startExport } from './generated'
+import type { DimensionName, ExportRequest, FlowsResponse, SankeyRequest, TimeseriesRequest, TopNRequest } from './generated'
+import { FLOWS_PAGE, type FlowsRequest } from '../lib/flows'
 
 /**
  * A generated operation's result as data, or a thrown Error carrying
@@ -99,4 +100,57 @@ export function useExporterInterfaces(ip: Ref<string>, window: Ref<string>) {
     key: () => ['flows', 'interfaces', ip.value, window.value],
     query: async () => unwrap(await getExporterInterfaces({ path: { ip: ip.value }, query: { window: window.value } })),
   })
+}
+
+/**
+ * GET /v1/flows for the request, a page at a time, newest first. Each next
+ * page passes the last one's cursor with the same range and filter, which
+ * is the only way the API takes one.
+ *
+ * The filter goes as JSON in one query parameter, as the API reads it; the
+ * generated client would otherwise spell an object out key by key.
+ */
+export function useFlows(req: Ref<FlowsRequest | undefined>) {
+  return useInfiniteQuery({
+    key: () => ['flows', 'flows', JSON.stringify(req.value)],
+    query: async ({ pageParam }: { pageParam: string | null }): Promise<FlowsResponse> => {
+      const r = req.value!
+      return unwrap(
+        await getFlows({
+          query: {
+            from: r.time_range.from,
+            to: r.time_range.to,
+            limit: FLOWS_PAGE,
+            ...(pageParam ? { cursor: pageParam } : {}),
+            ...(r.filter ? { filter: JSON.stringify(r.filter) as never } : {}),
+          },
+        }),
+      )
+    },
+    initialPageParam: null as string | null,
+    getNextPageParam: (last: FlowsResponse) => last.meta.next_cursor,
+    enabled: () => req.value !== undefined,
+    // The range is fixed per request, so its flows do not change; asking
+    // again on focus would walk every page loaded so far.
+    refetchOnWindowFocus: false,
+  })
+}
+
+/** POST /v1/exports: queue one, and answer the export as it stands. */
+export async function requestExport(body: ExportRequest) {
+  return unwrap(await startExport({ body })).data
+}
+
+/** GET /v1/exports/{id} while there is an id: one export and where it stands. */
+export function useExport(id: Ref<string | undefined>) {
+  return useQuery({
+    key: () => ['flows', 'export', id.value ?? ''],
+    query: async () => unwrap(await getExport({ path: { id: id.value! } })).data,
+    enabled: () => id.value !== undefined,
+  })
+}
+
+/** GET /v1/exports: this tenant's recent exports, newest first. */
+export function useExports() {
+  return useQuery({ key: ['flows', 'exports'], query: async () => unwrap(await getExports({ query: { limit: 10 } })).data })
 }

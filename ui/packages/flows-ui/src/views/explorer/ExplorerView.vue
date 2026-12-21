@@ -21,6 +21,8 @@ import {
 } from '../../lib/explorer'
 import { dimensionLabel } from '../../lib/dimensions'
 import { utcRange } from '../../lib/format'
+import { flowsRequest } from '../../lib/flows'
+import FlowTable from '../../components/FlowTable.vue'
 import QueryBar from './QueryBar.vue'
 import OverTime from './OverTime.vue'
 import TopKeys from './TopKeys.vue'
@@ -36,8 +38,9 @@ const router = useRouter()
 
 const decoded = computed(() => decode(typeof route.query.q === 'string' ? route.query.q : undefined))
 const query = computed(() => decoded.value.query)
-type View = 'time' | 'top' | 'sankey'
-const view = computed<View>(() => (route.query.view === 'top' || route.query.view === 'sankey' ? route.query.view : 'time'))
+type View = 'time' | 'top' | 'sankey' | 'flows'
+const VIEWS: View[] = ['time', 'top', 'sankey', 'flows']
+const view = computed<View>(() => (VIEWS.includes(route.query.view as View) ? (route.query.view as View) : 'time'))
 
 /**
  * The moment a window ends at. Fixed per query, so the request -- and its
@@ -100,7 +103,17 @@ const sankeyReq = computed(() => (view.value === 'sankey' ? sankeyRequest(query.
 const ts = useTimeseries(tsReq)
 const top = useTopN(topReq)
 const sankey = useSankey(sankeyReq)
-const active = computed(() => (view.value === 'time' ? ts : view.value === 'top' ? top : sankey))
+const active = computed(() => (view.value === 'top' ? top : view.value === 'sankey' ? sankey : ts))
+
+/**
+ * The flows the view counts: its range and filter, a page at a time. The
+ * measure and splits do not narrow them. Raw flows answer at most
+ * max_raw_range_seconds, so a longer pinned range asks the reader to narrow it.
+ */
+const rawSpan = computed(() => (catalog.data.value?.max_raw_range_seconds ?? 604800) * 1000)
+const flowsTooLong = computed(() => span.value > rawSpan.value)
+const flowsReq = computed(() => (view.value === 'flows' && !flowsTooLong.value ? flowsRequest(query.value, now.value) : undefined))
+const search = computed(() => ({ name: 'flows-search', query: { q: encode(query.value) } }))
 /** A Sankey needs a second split: its columns are the splits. */
 const needsSecond = computed(() => view.value === 'sankey' && query.value.dimensions.length < 2)
 
@@ -170,9 +183,15 @@ async function copyLink() {
         <button type="button" role="tab" :aria-selected="view === 'time'" data-tab="time" @click="setView('time')">Over time</button>
         <button type="button" role="tab" :aria-selected="view === 'top'" data-tab="top" @click="setView('top')">Top keys</button>
         <button type="button" role="tab" :aria-selected="view === 'sankey'" data-tab="sankey" @click="setView('sankey')">Sankey</button>
+        <button type="button" role="tab" :aria-selected="view === 'flows'" data-tab="flows" @click="setView('flows')">Matching flows</button>
       </div>
 
-      <p v-if="source && !needsSecond" class="source" data-source>
+      <p v-if="view === 'flows'" class="source" data-flows-note>
+        <span class="badge raw">Raw flows</span>
+        <span>The records this view counts, newest first: its range and filter, whatever the measure and split.</span>
+        <RouterLink :to="search" data-open-search>Open in Flow search</RouterLink>
+      </p>
+      <p v-else-if="source && !needsSecond" class="source" data-source>
         <span class="badge" :class="source">{{ SOURCE_LABELS[source] }}</span>
         <span v-if="source === 'raw' && rawOnly.length">
           {{ rawOnly.join(' and ') }} {{ rawOnly.length === 1 ? 'needs' : 'need' }} raw flows, which answer at most {{ rawDays }} days. Without
@@ -183,7 +202,13 @@ async function copyLink() {
       </p>
 
       <div class="body">
-        <p v-if="needsSecond" class="prompt" data-needs-second>
+        <template v-if="view === 'flows'">
+          <p v-if="flowsTooLong" class="prompt" data-flows-too-long>
+            Raw flows answer at most {{ rawDays }} days at a time, and this range is longer. Pick a shorter range to see them.
+          </p>
+          <FlowTable v-else :req="flowsReq" />
+        </template>
+        <p v-else-if="needsSecond" class="prompt" data-needs-second>
           A Sankey shows where traffic goes from one split to another, so it needs two.
           {{ query.dimensions.length ? 'Add a second split above' : 'Add two splits above' }}, such as Source AS and then Destination site.
         </p>

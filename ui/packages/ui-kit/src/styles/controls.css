@@ -237,3 +237,19 @@ code {
   align-content: start;
   min-width: 0;
 }
+
+/* A removable token in a query line: a split, a filter condition. Its ×
+   button removes it; a dashed chip.add adds one. */
+.chip {
+  display: inline-flex; align-items: center; gap: 6px; min-height: 28px; padding: 0 6px 0 10px;
+  border-radius: var(--radius-md); background: var(--surface-2); border: 1px solid var(--line);
+  color: var(--ink); font: 400 var(--text-sm) var(--font-ui);
+}
+.chip b { font-weight: 500; color: var(--muted); }
+.chip button {
+  border: 0; background: transparent; color: var(--muted); width: 22px; height: 22px;
+  border-radius: var(--radius-sm); cursor: pointer; font-size: 15px; line-height: 1;
+}
+.chip button:hover { color: var(--ink); background: var(--line); }
+.chip.add { background: transparent; border-style: dashed; border-color: var(--line-2); color: var(--link); padding: 0 10px; cursor: pointer; }
+select.chip.add { appearance: none; }

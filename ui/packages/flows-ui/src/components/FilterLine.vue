@@ -1,0 +1,62 @@
+<script setup lang="ts">
+import { computed, ref } from 'vue'
+import type { Catalog, Filter, FilterCondition } from '../api/generated'
+import { conditionsOf, filterOf } from '../lib/explorer'
+import { dimensionLabel, valueLabel } from '../lib/dimensions'
+import FilterEditor from '../views/explorer/FilterEditor.vue'
+
+/**
+ * Which flows to count, as removable conditions, and the editor that adds
+ * one. Each change emits the whole new filter. The Explorer's query bar and
+ * Flow search both filter with it.
+ */
+const props = defineProps<{ filter?: Filter | null; catalog?: Catalog }>()
+const emit = defineEmits<{ (e: 'update', f: Filter | null): void }>()
+
+/**
+ * The filter as conditions, when it is the kind this line builds: one
+ * condition or an AND of them. A link may carry any filter the API takes;
+ * one with alternatives (OR) is applied as given and shown whole.
+ */
+const conditions = computed(() => conditionsOf(props.filter))
+const simple = computed(() => !props.filter || JSON.stringify(filterOf(conditions.value)) === JSON.stringify(props.filter))
+const remove = (i: number) => emit('update', filterOf(conditions.value.filter((_, j) => j !== i)))
+const adding = ref(false)
+function add(c: FilterCondition) {
+  emit('update', filterOf([...conditions.value, c]))
+  adding.value = false
+}
+
+const OPS: Record<FilterCondition['op'], string> = { in: 'is', not_in: 'is not', in_cidr: 'in', not_in_cidr: 'not in' }
+</script>
+
+<template>
+  <div class="line">
+    <span class="qlabel">Filter</span>
+    <template v-if="simple">
+      <span v-for="(c, i) in conditions" :key="i" class="chip" data-condition>
+        <b>{{ dimensionLabel(c.dimension) }}</b> {{ OPS[c.op] }}
+        <span class="mono">{{ c.values.map((v) => valueLabel(c.dimension, v)).join(', ') }}</span>
+        <button type="button" :aria-label="`Remove the ${dimensionLabel(c.dimension)} filter`" @click="remove(i)">×</button>
+      </span>
+    </template>
+    <span v-else class="chip" data-custom-filter>
+      <b>A filter from a link</b> with alternatives, applied as given
+      <button type="button" aria-label="Remove the filter" @click="emit('update', null)">×</button>
+    </span>
+    <button v-if="simple && !adding" type="button" class="chip add" data-add-filter @click="adding = true">+ Add filter</button>
+    <span v-if="simple && !conditions.length && !adding" class="hint">Every flow in the range.</span>
+  </div>
+  <FilterEditor v-if="adding" :catalog="catalog" @add="add" @cancel="adding = false" />
+</template>
+
+<style scoped>
+.line { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.qlabel {
+  width: 72px; flex: none; color: var(--muted);
+  font: 600 var(--text-label) var(--font-ui); letter-spacing: .06em; text-transform: uppercase;
+}
+.hint { color: var(--muted); font: 400 var(--text-sm) var(--font-ui); }
+.mono { font-family: var(--font-data); }
+@media (max-width: 640px) { .qlabel { width: 100%; } }
+</style>
