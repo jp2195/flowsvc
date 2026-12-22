@@ -17,6 +17,7 @@ cleanup() {
     for c in schema-job streams-job collector writer api events; do
       echo "--- $c"; kubectl -n flowsvc logs --tail 20 -l "app.kubernetes.io/component=$c" || true
     done
+    echo "--- gen"; kubectl -n flowsvc logs --tail 5 gen || true
     echo "--- nats"; kubectl -n data logs --tail 20 nats || true
   fi
   if [ -n "${KEEP:-}" ]; then echo "kept: KUBECONFIG=$KUBECONFIG"; exit $status; fi
@@ -131,7 +132,9 @@ helm install flowsvc deploy/helm/flowsvc --namespace flowsvc -f "$work/values.ya
 kubectl -n flowsvc wait --for=condition=Complete job --all --timeout=60s
 
 say "flows"
-kubectl -n flowsvc run gen --image=chart.test/flowctl:t --restart=Never -- \
+# OnFailure: until the node has rules for the new Service, its address refuses
+# datagrams, and gen stops at the first refusal.
+kubectl -n flowsvc run gen --image=chart.test/flowctl:t --restart=OnFailure -- \
   gen -target flowsvc-collector:2055 -protocol nfv9 -rate 500 -duration 20s
 kubectl -n flowsvc port-forward svc/flowsvc-api 19482:9482 > /dev/null &
 for i in $(seq 60); do
