@@ -20,23 +20,32 @@ const props = defineProps<{
 const W = 1000
 const NODE = 12
 const GAP = 8
-const PAD = 190
+const PAD = 240
+/** The label's advance per character, in the 13px data face. */
+const CHAR = 7.85
+/** A label line, so that two never overlap however small their nodes. */
+const PITCH = 24
 
 /** Tall enough that the busiest column's nodes each get room for a label. */
 const height = computed(() => {
   const perColumn = props.columns.map((_, c) => props.nodes.filter((n) => n.column === c).length)
-  return Math.max(240, Math.max(0, ...perColumn) * 30)
+  return Math.max(240, Math.max(0, ...perColumn) * 34)
 })
 
-const laid = computed(() => layoutSankey(props.nodes, props.links, { width: W, height: height.value, nodeWidth: NODE, gap: GAP, padX: PAD }))
+const laid = computed(() => layoutSankey(props.nodes, props.links, { width: W, height: height.value, nodeWidth: NODE, gap: GAP, padX: PAD, pitch: PITCH }))
 const total = computed(() => props.total ?? props.links.reduce((s, l) => s + l.value, 0))
 
-/** A band takes its source's color: the six busiest sources by rank, the rest neutral. */
-const color = (rank: number) => (rank < 6 ? `var(--s${rank + 1})` : 'var(--s-other)')
+/** A band takes its source's color: the eight busiest sources by rank, the rest neutral. */
+const color = (rank: number) => (rank < 8 ? `var(--s${rank + 1})` : 'var(--s-other)')
 const last = computed(() => props.columns.length - 1)
 const HEAD = 28
 /** Each column's bar position, as the layout places it. */
 const columnX = (c: number) => PAD + (last.value > 0 ? (c * (W - 2 * PAD - NODE)) / last.value : (W - 2 * PAD - NODE) / 2)
+/** A name cut to the room beside its bar, its value kept whole. */
+function fit(label: string, value: string): string {
+  const room = Math.floor((PAD - 16) / CHAR) - value.length - 1
+  return label.length <= room ? label : `${label.slice(0, Math.max(1, room - 1))}…`
+}
 const pct = (v: number) => (total.value ? `${((100 * v) / total.value).toFixed(1)}%` : '0%')
 </script>
 
@@ -65,6 +74,7 @@ const pct = (v: number) => (total.value ? `${((100 * v) / total.value).toFixed(1
         </path>
       </g>
       <g v-for="(n, i) in laid.nodes" :key="i" data-node>
+        <title>{{ n.label }}: {{ formatValue(n.value) }}</title>
         <rect :x="n.x" :y="n.y" :width="NODE" :height="Math.max(n.h, 1)" class="node" />
         <text
           :x="n.column === 0 ? n.x - 8 : n.x + NODE + 8"
@@ -73,7 +83,7 @@ const pct = (v: number) => (total.value ? `${((100 * v) / total.value).toFixed(1
           dominant-baseline="middle"
           class="label"
         >
-          <tspan class="name">{{ n.label }}</tspan>
+          <tspan class="name">{{ fit(n.label, formatValue(n.value)) }}</tspan>
           <tspan class="value" dx="8">{{ formatValue(n.value) }}</tspan>
         </text>
       </g>
@@ -83,7 +93,8 @@ const pct = (v: number) => (total.value ? `${((100 * v) / total.value).toFixed(1
 </template>
 
 <style scoped>
-.sankey { min-width: 640px; }
+/* Narrower than this its text is too small to read; the box around it scrolls. */
+.sankey { min-width: 860px; }
 .head { font: 600 11px var(--font-ui); letter-spacing: .06em; text-transform: uppercase; fill: var(--muted); }
 svg { width: 100%; height: auto; display: block; overflow: visible; }
 .bands path { opacity: .45; transition: opacity .12s; }

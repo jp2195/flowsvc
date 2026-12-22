@@ -39,7 +39,8 @@ describe('AboutView', () => {
   it('lists the catalog and the module facts', async () => {
     serve({ '/v1/module': [200, module], '/v1/dimensions': [200, catalog] })
     const w = await about()
-    expect(w.findAll('tbody tr').map((tr) => tr.find('td').text())).toEqual(['src_as', 'src_port'])
+    expect(w.findAll('tbody tr').map((tr) => tr.find('td').text())).toEqual(['Source AS', 'Source port'])
+    expect(w.findAll('tbody tr')[1].text()).toContain('src_port')
     expect(w.findAll('tbody tr')[1].text()).toContain('raw only')
     expect(w.find('[data-count-version] dd').text()).toBe('v0.4.0')
     expect(w.find('[data-count-raw-range] dd').text()).toBe('7 d')

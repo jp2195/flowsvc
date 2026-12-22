@@ -1,6 +1,7 @@
 // The Explorer's query: what its URL carries, how a link is read back, and
 // the API requests it becomes. Pure functions, so every rule here is tested
 // without mounting a screen.
+import { DIMENSION_LABELS } from './dimensions'
 import type { DimensionName, Filter, FilterCondition, Granularity, Metric, TimeRange } from '../api/generated'
 
 /** A range ending now. */
@@ -75,6 +76,11 @@ export function granularityFor(ms: number): Granularity {
 /** The buckets a range of `ms` may use: at most 4,000 of them, and at least two. */
 export function granularitiesFor(ms: number): Granularity[] {
   return GRANULARITIES.filter((g) => ms / GRANULARITY_MS[g] <= 4000 && ms / GRANULARITY_MS[g] >= 2)
+}
+
+/** What an empty answer means: a filter that kept nothing is not a quiet network. */
+export function emptyText(filtered: boolean): string {
+  return filtered ? 'No traffic in this range matched the filter.' : 'Nothing was sent in this range.'
 }
 
 /** The query's range, resolved against `now` for a window. */
@@ -176,6 +182,7 @@ export function decode(raw: string | undefined | null): { query: ExplorerQuery; 
   }
   const p = parsed as Record<string, unknown>
   const q: ExplorerQuery = { ...DEFAULT_QUERY }
+  let problem: string | undefined
   const tr = p.time_range as Partial<TimeRange> | undefined
   if (tr && typeof tr.from === 'string' && typeof tr.to === 'string' && !isNaN(Date.parse(tr.from)) && !isNaN(Date.parse(tr.to))) {
     q.time_range = { from: tr.from, to: tr.to }
@@ -186,9 +193,11 @@ export function decode(raw: string | undefined | null): { query: ExplorerQuery; 
   if (METRICS.some((m) => m.value === p.metric)) q.metric = p.metric as Metric
   if (GRANULARITIES.includes(p.granularity as Granularity)) q.granularity = p.granularity as Granularity
   if (Array.isArray(p.dimensions) && p.dimensions.every((d) => typeof d === 'string')) {
-    q.dimensions = (p.dimensions as DimensionName[]).slice(0, MAX_SPLIT)
+    const unknown = (p.dimensions as string[]).filter((d) => !(d in DIMENSION_LABELS))
+    q.dimensions = (p.dimensions as DimensionName[]).filter((d) => d in DIMENSION_LABELS).slice(0, MAX_SPLIT)
+    if (unknown.length) problem = `This link splits by ${unknown.join(' and ')}, which is not something flows are split by here, so that is left out.`
   }
   if (p.filter && typeof p.filter === 'object') q.filter = p.filter as Filter
   if (typeof p.limit === 'number' && Number.isInteger(p.limit) && p.limit >= 1 && p.limit <= 50) q.limit = p.limit
-  return { query: q }
+  return problem ? { query: q, problem } : { query: q }
 }

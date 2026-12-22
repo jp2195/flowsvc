@@ -123,6 +123,13 @@ export function shade(v: number | undefined, scale: number): number {
   return Math.sqrt(Math.min(1, v / scale))
 }
 
+/**
+ * How much of --s1 goes behind a cell's figure at this shade, in percent. The
+ * top is where the text over it still has 4.5:1 in both themes, not a full
+ * swatch.
+ */
+export const tintPercent = (f: number): number => Math.round(8 + 42 * f)
+
 /** A pair a cell can be drilled into: two real sites or "No site", never the fold. */
 export function drillable(src: string, dst: string): boolean {
   return src !== OTHER_SITES && dst !== OTHER_SITES

@@ -74,7 +74,7 @@ describe('SitesView', () => {
     expect(w.get('[data-total]').text()).toBe('9.65 Gb/s')
     expect(text(w.findAll('[data-row-total]'))).toEqual(['500 Mb/s', '100 Mb/s', '9.05 Gb/s'])
     // The shade is set by the busiest pair of known sites, not by No site.
-    expect(w.get('[data-matrix-note]').text()).toContain('A full shade is 300 Mb/s, the busiest pair of two known sites')
+    expect(w.get('[data-matrix-note]').text()).toContain('The darkest shade is 300 Mb/s, the busiest pair of two known sites')
     expect(w.find('[data-no-sites]').exists()).toBe(false)
   })
 

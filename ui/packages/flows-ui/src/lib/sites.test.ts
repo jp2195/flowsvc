@@ -1,6 +1,8 @@
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import type { TopNResponse } from '../api/generated'
-import { OTHER_SITES, cellKey, drillable, matrixOf, pairFilter, pickedOf, shade, siteLabel, siteRequest } from './sites'
+import { OTHER_SITES, cellKey, drillable, matrixOf, pairFilter, pickedOf, shade, siteLabel, siteRequest, tintPercent } from './sites'
 
 const answer = (rows: [string, string, number][], other: number | null = null): TopNResponse => ({
   data: {
@@ -109,4 +111,21 @@ describe('labels and the picked cell', () => {
     expect(pickedOf({ src: OTHER_SITES, dst: 'ams1' })).toBeUndefined()
     expect(drillable('ams1', OTHER_SITES)).toBe(false)
   })
+})
+
+// The figures sit on the shade, so its darkest is set by them.
+it('keeps a cell readable at its darkest, in both themes', () => {
+  const css = readFileSync(resolve(process.cwd(), 'packages/ui-kit/src/styles/tokens.css'), 'utf8')
+  const split = css.indexOf('@media (prefers-color-scheme: dark)')
+  const lum = (c: number[]) => {
+    const [r, g, b] = c.map((x) => (x / 255 <= 0.04045 ? x / 255 / 12.92 : ((x / 255 + 0.055) / 1.055) ** 2.4))
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+  }
+  for (const theme of [css.slice(0, split), css.slice(split)]) {
+    const rgb = (t: string) => [1, 3, 5].map((i) => parseInt(theme.match(new RegExp(`${t}: (#[0-9a-f]{6})`))![1].slice(i, i + 2), 16))
+    const [s1, surface, ink] = [rgb('--s1'), rgb('--surface'), rgb('--ink')]
+    const p = tintPercent(1) / 100
+    const [hi, lo] = [lum(ink), lum(s1.map((c, i) => c * p + surface[i] * (1 - p)))].sort((a, b) => b - a)
+    expect((hi + 0.05) / (lo + 0.05)).toBeGreaterThanOrEqual(4.5)
+  }
 })

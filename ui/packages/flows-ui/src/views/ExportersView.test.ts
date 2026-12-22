@@ -69,6 +69,7 @@ describe('ExportersView', () => {
     const { w } = await screen()
     expect(w.find('.tile-grid').text()).not.toContain('0 / 0')
     expect(w.find('.tile-grid').text()).not.toContain('none silent')
+    expect(w.find('[data-show=all]').text()).toBe('All')
   })
 
   it('lists the exporters that need attention first: silent, then the warnings', async () => {

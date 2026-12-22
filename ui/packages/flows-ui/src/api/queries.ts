@@ -8,6 +8,18 @@ import type { DimensionName, ExportRequest, FlowsResponse, SankeyRequest, SavedQ
 import { FLOWS_PAGE, type FlowsRequest } from '../lib/flows'
 import { routingLinks } from '../lib/links'
 
+/** A refusal from flow-api: its sentence, and the code it files it under. */
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    readonly code?: string,
+  ) {
+    super(message)
+  }
+}
+
+export const errorCode = (e: unknown) => (e instanceof ApiError ? e.code : undefined)
+
 /**
  * A generated operation's result as data, or a thrown Error carrying
  * flow-api's own sentence.
@@ -23,7 +35,7 @@ export function unwrap<T>(res: { data?: T; error?: unknown }): T {
     const e = res.error as { error?: { code?: string; message?: string }; message?: string } | string | undefined
     const message =
       typeof e === 'string' ? e : (e?.error?.message ?? e?.message ?? 'flow-api returned no data and no error message')
-    throw new Error(message)
+    throw new ApiError(message, typeof e === 'string' ? undefined : e?.error?.code)
   }
   return res.data
 }

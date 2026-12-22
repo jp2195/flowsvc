@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { DataTable, SankeyChart, type Column } from '@jp2195/ui-kit'
+import { DataTable, SankeyChart, vScrollable, type Column } from '@jp2195/ui-kit'
 import type { SankeyResponse } from '../../api/generated'
 import { dimensionLabel, valueLabel } from '../../lib/dimensions'
+import { emptyText } from '../../lib/explorer'
 import { formatValue } from '../../lib/format'
 
 /**
@@ -10,7 +11,7 @@ import { formatValue } from '../../lib/format'
  * paths between them as bands. The paths are listed below, for reading the
  * numbers and for anyone not reading the chart.
  */
-const props = defineProps<{ answer: SankeyResponse }>()
+const props = defineProps<{ answer: SankeyResponse; filtered?: boolean }>()
 
 const dims = computed(() => props.answer.meta.dimensions)
 const fmt = (v: number) => formatValue(v, props.answer.meta.metric)
@@ -39,8 +40,8 @@ const columns = computed<Column<Row>[]>(() => [
 
 <template>
   <div class="paths">
-    <p v-if="answer.data.links.length === 0" class="none" data-no-traffic>No traffic matched in this range.</p>
-    <div v-else class="scroll">
+    <p v-if="answer.data.links.length === 0" class="none" data-no-traffic>{{ emptyText(!!filtered) }}</p>
+    <div v-else v-scrollable class="scroll scroll-shade">
       <SankeyChart
         :nodes="nodes"
         :links="answer.data.links"
@@ -50,7 +51,7 @@ const columns = computed<Column<Row>[]>(() => [
         :label="`${answer.meta.metric} from ${dims.map(dimensionLabel).join(' to ')}`"
       />
     </div>
-    <DataTable :columns="columns" :rows="rows" :partial="answer.data.other !== null" min-width="560px" empty-hint="Nothing was sent in this range.">
+    <DataTable v-if="answer.data.links.length" :columns="columns" :rows="rows" :partial="answer.data.other !== null" min-width="560px">
       <template #cell-value="{ row }">{{ fmt(row.value) }}</template>
       <template #footer>
         {{ answer.data.links.length }} {{ answer.data.links.length === 1 ? 'path' : 'paths' }} drawn<template v-if="answer.data.other !== null">;

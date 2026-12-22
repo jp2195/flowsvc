@@ -154,10 +154,11 @@ describe('InterfacesView', () => {
     expect(w.text()).toContain('hiding 3 rows')
   })
 
-  it("says flow-api's sentence when the exporter sent nothing", async () => {
+  it("says an exporter sent nothing as an answer, not as a failure", async () => {
     silent = true
     const { w } = await screen()
-    expect(w.find('[data-error]').text()).toContain('sent no flows in the window')
+    expect(w.find('[data-error]').exists()).toBe(false)
+    expect(w.find('[data-absent]').text()).toContain('No flow from 192.0.2.1 in the last hour')
     expect(w.find('[data-interfaces]').exists()).toBe(false)
   })
 })

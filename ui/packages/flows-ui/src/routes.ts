@@ -1,17 +1,17 @@
-import type { RouteRecordRaw } from 'vue-router'
+import type { RouteLocationNormalized, RouteRecordRaw } from 'vue-router'
 import type { NavGroup } from '@jp2195/ui-kit'
 
 // Every screen lives under /flows: the prefix the cross-module URL contract
 // links to (/flows/explore?q=...), whichever host mounts the module.
 export const routes: RouteRecordRaw[] = [
   { path: '/flows', redirect: '/flows/explore' },
-  { path: '/flows/explore', name: 'flows-explore', component: () => import('./views/explorer/ExplorerView.vue') },
-  { path: '/flows/search', name: 'flows-search', component: () => import('./views/FlowSearchView.vue') },
-  { path: '/flows/sites', name: 'flows-sites', component: () => import('./views/SitesView.vue') },
-  { path: '/flows/exporters', name: 'flows-exporters', component: () => import('./views/ExportersView.vue') },
-  { path: '/flows/exporters/:ip', name: 'flows-exporter', component: () => import('./views/InterfacesView.vue') },
-  { path: '/flows/saved', name: 'flows-saved', component: () => import('./views/SavedView.vue') },
-  { path: '/flows/about', name: 'flows-about', component: () => import('./views/AboutView.vue') },
+  { path: '/flows/explore', name: 'flows-explore', component: () => import('./views/explorer/ExplorerView.vue'), meta: { title: 'Explorer' } },
+  { path: '/flows/search', name: 'flows-search', component: () => import('./views/FlowSearchView.vue'), meta: { title: 'Flow search' } },
+  { path: '/flows/sites', name: 'flows-sites', component: () => import('./views/SitesView.vue'), meta: { title: 'Site to site' } },
+  { path: '/flows/exporters', name: 'flows-exporters', component: () => import('./views/ExportersView.vue'), meta: { title: 'Exporters' } },
+  { path: '/flows/exporters/:ip', name: 'flows-exporter', component: () => import('./views/InterfacesView.vue'), meta: { title: (r: RouteLocationNormalized) => `${String(r.params.ip)} · Exporters` } },
+  { path: '/flows/saved', name: 'flows-saved', component: () => import('./views/SavedView.vue'), meta: { title: 'Saved queries' } },
+  { path: '/flows/about', name: 'flows-about', component: () => import('./views/AboutView.vue'), meta: { title: 'About' } },
 ]
 
 export const nav: NavGroup[] = [

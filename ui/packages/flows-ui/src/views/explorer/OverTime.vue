@@ -2,7 +2,9 @@
 import { computed } from 'vue'
 import { DataTable, StackedAreaChart, type Column } from '@jp2195/ui-kit'
 import type { Metric, TimeseriesResponse } from '../../api/generated'
-import { keyLabel, seriesColor } from '../../lib/dimensions'
+import { SERIES_COLORS, keyLabel, seriesColor } from '../../lib/dimensions'
+import { firstWhole } from '../../lib/complete'
+import { emptyText } from '../../lib/explorer'
 import { formatValue, utcClock } from '../../lib/format'
 
 /**
@@ -11,7 +13,7 @@ import { formatValue, utcClock } from '../../lib/format'
  * average and peak; a count (bytes, packets, flows) as its total and its
  * busiest bucket.
  */
-const props = defineProps<{ answer: TimeseriesResponse }>()
+const props = defineProps<{ answer: TimeseriesResponse; filtered?: boolean }>()
 
 const metric = computed<Metric>(() => props.answer.meta.metric)
 const rate = computed(() => metric.value === 'bps' || metric.value === 'pps')
@@ -19,24 +21,44 @@ const times = computed(() => props.answer.data.timestamps.map((t) => Date.parse(
 
 const series = computed(() =>
   props.answer.data.series.map((s, i) => ({
+    other: s.other,
     label: s.other ? 'Other' : keyLabel(s.key, props.answer.meta.dimensions) || 'Total',
     color: s.other ? 'var(--s-other)' : seriesColor(i),
     values: s.values,
   })),
 )
 
-type Row = { label: string; color: string; avg: number; peak: number; sum: number; share: number }
+/** Keys past the last color, which the chart adds to its Other band. */
+const undrawn = computed(() => series.value.filter((s, i) => !s.other && i >= SERIES_COLORS).length)
+const bands = computed(() => {
+  if (!undrawn.value) return series.value
+  const own = series.value.filter((s, i) => !s.other && i < SERIES_COLORS)
+  const rest = series.value.filter((s) => !own.includes(s))
+  const values = times.value.map((_, i) => rest.reduce((sum, s) => sum + (s.values[i] ?? 0), 0))
+  return [...own, { other: true, label: 'Other', color: 'var(--s-other)', values }]
+})
+
+type Row = { other: boolean; label: string; color: string; avg: number; peak: number; sum: number; share: number }
+/**
+ * Largest first over the buckets shown, which the API's ranking, made over
+ * the whole range, need not match; Other last. An average counts from the
+ * first bucket with its flows stored.
+ */
 const rows = computed<Row[]>(() => {
+  const first = firstWhole(props.answer)
+  const avg = (v: number[]) => (v.length > first ? v.slice(first).reduce((a, b) => a + b, 0) / (v.length - first) : 0)
   const sums = series.value.map((s) => s.values.reduce((a, b) => a + b, 0))
   const all = sums.reduce((a, b) => a + b, 0)
-  return series.value.map((s, i) => ({
+  const out = series.value.map((s, i) => ({
+    other: s.other,
     label: s.label,
     color: s.color,
-    avg: s.values.length ? sums[i] / s.values.length : 0,
+    avg: avg(s.values),
     peak: Math.max(0, ...s.values),
     sum: sums[i],
     share: all ? sums[i] / all : 0,
   }))
+  return out.sort((a, b) => Number(a.other) - Number(b.other) || b.sum - a.sum)
 })
 
 const columns = computed<Column<Row>[]>(() => [
@@ -55,20 +77,23 @@ const empty = computed(() => series.value.every((s) => s.values.every((v) => v =
 
 <template>
   <div class="over-time">
-    <p v-if="empty" class="none" data-no-traffic>No traffic matched in this range.</p>
+    <p v-if="empty" class="none" data-no-traffic>{{ emptyText(!!filtered) }}</p>
     <template v-else>
       <ul class="legend" aria-label="Keys">
-        <li v-for="(s, i) in series" :key="i"><span class="swatch" :style="{ background: s.color }"></span><span class="mono">{{ s.label }}</span></li>
+        <li v-for="(s, i) in bands" :key="i"><span class="swatch" :style="{ background: s.color }"></span><span class="mono">{{ s.label }}</span></li>
       </ul>
       <StackedAreaChart
         :times="times"
-        :series="series"
+        :series="bands"
         :format-value="fmt"
         :format-time="utcClock"
         :label="`${metric} over time, split by ${answer.meta.dimensions.join(' and ') || 'nothing'}`"
       />
+      <p v-if="undrawn" class="folded" data-folded>
+        The chart draws the busiest {{ SERIES_COLORS }}. The next {{ undrawn }} are in its Other band, and each has its own row below.
+      </p>
     </template>
-    <DataTable :columns="columns" :rows="rows" min-width="640px" empty-hint="Nothing was sent in this range.">
+    <DataTable v-if="!empty" :columns="columns" :rows="rows" min-width="640px">
       <template #cell-label="{ row }">
         <span class="key"><span class="swatch" :style="{ background: row.color }"></span>{{ row.label }}</span>
       </template>
@@ -96,5 +121,6 @@ const empty = computed(() => series.value.every((s) => s.values.every((v) => v =
 .bar { flex: 1; height: 6px; background: var(--divider); border-radius: 3px; overflow: hidden; }
 .bar span { display: block; height: 100%; }
 .pct { width: 48px; text-align: right; }
+.folded { margin: 0; color: var(--muted); font: 400 var(--text-sm) var(--font-ui); }
 .none { margin: 0; padding: 48px 0; text-align: center; color: var(--muted); font: 400 var(--text-body) var(--font-ui); }
 </style>

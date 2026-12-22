@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { Catalog, DimensionName, FilterCondition } from '../../api/generated'
 import { useDimensionValues } from '../../api/queries'
 import { dimensionLabel, valueLabel } from '../../lib/dimensions'
@@ -13,6 +13,10 @@ import { parseValue } from '../../lib/values'
  */
 const props = defineProps<{ catalog?: Catalog }>()
 const emit = defineEmits<{ (e: 'add', c: FilterCondition): void; (e: 'cancel'): void }>()
+
+// Opened to be filled in, so it takes the focus from the button that opened it.
+const first = ref<HTMLSelectElement | null>(null)
+onMounted(() => first.value?.focus())
 
 const dim = ref<DimensionName | ''>('')
 const op = ref<FilterCondition['op']>('in')
@@ -83,7 +87,7 @@ function add() {
 
 <template>
   <form class="editor" data-filter-editor @submit.prevent="add" @keydown.esc="emit('cancel')">
-    <select v-model="dim" aria-label="Dimension" data-dim required>
+    <select ref="first" v-model="dim" aria-label="Dimension" data-dim required>
       <option value="" disabled>Dimension…</option>
       <option v-for="d in catalog?.dimensions ?? []" :key="d.name" :value="d.name">{{ dimensionLabel(d.name) }}</option>
     </select>
@@ -138,7 +142,7 @@ function add() {
   display: inline-flex; align-items: center; gap: 2px; padding: 0 2px 0 8px; min-height: 24px;
   border-radius: var(--radius-sm); background: var(--info-tint); color: var(--ink); font-size: var(--text-sm);
 }
-.value button { border: 0; background: none; color: var(--muted); cursor: pointer; width: 20px; height: 20px; }
+.value button { border: 0; background: none; color: var(--muted); cursor: pointer; width: 24px; height: 24px; padding: 0; }
 .problem { flex-basis: 100%; margin: 0; color: var(--bad-2); font: 400 var(--text-sm) var(--font-ui); }
 .picks { flex-basis: 100%; margin: 0; padding: 0; list-style: none; display: flex; flex-wrap: wrap; gap: 4px; }
 .pick {

@@ -26,7 +26,9 @@ export function settled(answer: TimeseriesResponse, now: Date): TimeseriesRespon
 }
 
 /** Which flows of the range are missing from the answer, or undefined when none are. */
-export function missing(meta: { time_range: TimeRange; complete_range: TimeRange }, now: Date): string | undefined {
+export function missing(meta: { time_range: TimeRange; complete_range?: TimeRange }, now: Date): string | undefined {
+  // An older flow-api does not say: nothing is known to be missing.
+  if (!meta.complete_range) return undefined
   const [from, to] = [Date.parse(meta.time_range.from), Date.parse(meta.time_range.to)]
   const [first, last] = [Date.parse(meta.complete_range.from), Date.parse(meta.complete_range.to)]
   if (first >= to) return 'No flow from this range is stored: they have expired, or none had been collected yet.'
@@ -40,4 +42,15 @@ export function missing(meta: { time_range: TimeRange; complete_range: TimeRange
     )
   }
   return parts.join(' ') || undefined
+}
+
+/**
+ * The first bucket that began with its flows being stored. The ones before
+ * it hold nothing or a part, and would pull an average down.
+ */
+export function firstWhole(answer: TimeseriesResponse): number {
+  const from = Date.parse(answer.meta.complete_range?.from ?? '')
+  if (isNaN(from)) return 0
+  const i = answer.data.timestamps.findIndex((t) => Date.parse(t) >= from)
+  return i < 0 ? 0 : i
 }

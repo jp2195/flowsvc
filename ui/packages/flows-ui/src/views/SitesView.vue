@@ -1,13 +1,13 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Notice, ScreenHeader, WindowPicker } from '@jp2195/ui-kit'
+import { Notice, ScreenHeader, WindowPicker, vScrollable } from '@jp2195/ui-kit'
 import { useCatalog, useTopN } from '../api/queries'
 import type { Filter, Metric } from '../api/generated'
-import { METRICS, WINDOWS, decode, encode, rangeOf, type ExplorerQuery, type Window } from '../lib/explorer'
+import { METRICS, WINDOWS, decode, encode, rangeOf, emptyText, type ExplorerQuery, type Window } from '../lib/explorer'
 import { formatValue, utcRange } from '../lib/format'
 import { missing } from '../lib/complete'
-import { OTHER_SITES, cellKey, drillable, matrixOf, pairFilter, pickedOf, shade, siteLabel, siteRequest } from '../lib/sites'
+import { OTHER_SITES, cellKey, drillable, matrixOf, pairFilter, pickedOf, shade, siteLabel, siteRequest, tintPercent } from '../lib/sites'
 import FilterLine from '../components/FilterLine.vue'
 import SaveView from '../components/SaveView.vue'
 
@@ -52,7 +52,7 @@ const known = computed(() => matrix.value?.sources.some((s) => s !== '' && s !==
 const value = (src: string, dst: string) => matrix.value?.cells.get(cellKey(src, dst))
 const tint = (src: string, dst: string) => {
   const f = shade(value(src, dst), matrix.value?.scale ?? 0)
-  return f ? { background: `color-mix(in srgb, var(--s1) ${Math.round(8 + 72 * f)}%, transparent)` } : {}
+  return f ? { background: `color-mix(in srgb, var(--s1) ${tintPercent(f)}%, transparent)` } : {}
 }
 const label = (src: string, dst: string) => {
   const v = value(src, dst)
@@ -117,14 +117,14 @@ const pct = (f: number) => `${(100 * f).toFixed(1)}%`
     <Notice v-if="answer.error.value" tone="bad" data-problem>{{ answer.error.value.message }}</Notice>
     <p v-else-if="!matrix" class="muted" data-loading>Counting traffic between sites…</p>
     <template v-else>
-      <Notice v-if="!matrix.sources.length" tone="info" data-empty>Nothing was sent in this range.</Notice>
+      <Notice v-if="!matrix.sources.length" tone="info" data-empty>{{ emptyText(!!query.filter) }}</Notice>
       <Notice v-else-if="!known" tone="info" data-no-sites>
         No flow in this range came from or went to a known site. Sites come from the prefixes in flow-api's reference data, loaded from NetBox or
         set by hand; an address no prefix covers counts as No site.
       </Notice>
 
       <section v-if="matrix.sources.length" class="query-card grid" aria-label="Traffic between sites">
-        <div class="scroll">
+        <div v-scrollable class="scroll">
           <table class="matrix" data-matrix>
             <thead>
               <tr>
@@ -166,7 +166,8 @@ const pct = (f: number) => `${(100 * f).toFixed(1)}%`
           </table>
         </div>
         <p class="foot" data-matrix-note>
-          A full shade is {{ fmt(matrix.scale) }}, the busiest pair{{ known ? ' of two known sites' : '' }}; busier cells are full too.
+          The darkest shade is {{ fmt(matrix.scale) }}, the busiest pair{{ known ? ' of two known sites' : '' }}<template v-if="known">; traffic with
+          no site can be more, and has the same shade</template>.
           <template v-if="matrix.folded.sources || matrix.folded.dests">
             The quietest {{ matrix.folded.sources || matrix.folded.dests }} sites are summed as Other sites; filter on a site to see it on its own.
           </template>

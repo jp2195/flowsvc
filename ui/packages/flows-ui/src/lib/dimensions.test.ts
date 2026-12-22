@@ -23,6 +23,6 @@ describe('keyLabel', () => {
   })
 })
 
-it('colors series by rank, repeating the six', () => {
-  expect([0, 5, 6].map(seriesColor)).toEqual(['var(--s1)', 'var(--s6)', 'var(--s1)'])
+it('colors series by rank, and never two alike', () => {
+  expect([0, 7, 8, 49].map(seriesColor)).toEqual(['var(--s1)', 'var(--s8)', 'var(--s-other)', 'var(--s-other)'])
 })

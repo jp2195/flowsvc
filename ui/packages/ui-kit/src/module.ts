@@ -49,7 +49,8 @@ export interface ModuleDefinition {
   title: string
   /**
    * Every screen, each under the module's own prefix (/flows/...), the
-   * prefix the cross-module URL contract links to.
+   * prefix the cross-module URL contract links to. A route's `meta.title`
+   * names its browser tab: a string, or a function of the route.
    */
   routes: RouteRecordRaw[]
   nav: NavGroup[]

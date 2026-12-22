@@ -44,7 +44,8 @@ defineProps<{
 
 <style scoped>
 .head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: var(--space-4); }
-.titles { display: flex; flex-direction: column; gap: var(--space-1); }
+/* It gives way to the actions beside it: the lede wraps before they do. */
+.titles { flex: 1 1 300px; min-width: 0; display: flex; flex-direction: column; gap: var(--space-1); }
 /* The label scale, the same one DataTable's column headers and StatTile's
    labels use, so a scope and a column read as the same kind of text. In the
    UI face: set in the data face it was the one label on the page that

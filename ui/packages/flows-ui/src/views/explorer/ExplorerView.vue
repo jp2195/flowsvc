@@ -223,9 +223,9 @@ async function copyLink() {
         <p v-else-if="active.error.value" class="error" role="alert" data-error>{{ active.error.value.message }}</p>
         <p v-else-if="active.isPending.value" class="loading" role="status">Asking flow-api…</p>
         <template v-else>
-          <OverTime v-if="view === 'time' && overTime" :answer="overTime" />
-          <TopKeys v-else-if="view === 'top' && top.data.value" :answer="top.data.value" />
-          <Paths v-else-if="view === 'sankey' && sankey.data.value" :answer="sankey.data.value" />
+          <OverTime v-if="view === 'time' && overTime" :answer="overTime" :filtered="!!query.filter" />
+          <TopKeys v-else-if="view === 'top' && top.data.value" :answer="top.data.value" :filtered="!!query.filter" />
+          <Paths v-else-if="view === 'sankey' && sankey.data.value" :answer="sankey.data.value" :filtered="!!query.filter" />
         </template>
       </div>
     </section>
@@ -234,7 +234,8 @@ async function copyLink() {
 
 <style scoped>
 .page { padding: var(--page-y) var(--page-x); display: flex; flex-direction: column; gap: var(--space-4); min-width: 0; }
-.custom { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); padding: 10px 14px; }
+/* A row: .query-card stacks what it holds. */
+.custom { display: flex; flex-direction: row; flex-wrap: wrap; align-items: center; gap: var(--space-2); padding: 10px 14px; }
 .custom label { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font: 400 var(--text-sm) var(--font-ui); }
 .utc { color: var(--muted); font: 500 var(--text-sm) var(--font-data); }
 .problem { flex-basis: 100%; margin: 0; color: var(--bad-2); font: 400 var(--text-sm) var(--font-ui); }
@@ -246,6 +247,8 @@ async function copyLink() {
 }
 .tabbar { padding: 0 16px; border-bottom: 1px solid var(--line); }
 .source { margin: 0; padding: 12px 16px 0; display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; color: var(--muted); font: 400 var(--text-sm) / 1.5 var(--font-ui); }
+/* As tall as a target, on a line no taller than its text. */
+.source a { padding-block: 4px; margin-block: -4px; }
 .badge { padding: 2px 10px; border-radius: 999px; font-weight: 500; border: 1px solid var(--line); background: var(--surface-2); color: var(--ink-2); }
 .badge.raw { background: var(--info-tint); border-color: var(--info-line); color: var(--info); }
 .gap { margin: 12px 16px 0; }

@@ -63,3 +63,13 @@ describe('layoutSankey', () => {
     expect(empty.nodes.every((x) => x.h === 0)).toBe(true)
   })
 })
+
+it('gives every node room for its label, and keeps the column inside the chart', () => {
+  const many = [{ column: 0, label: 'a' }, ...[...Array(5).keys()].map((i) => ({ column: 1, label: `t${i}` }))]
+  const values = [1000, 1, 1, 1, 1]
+  const { nodes: n } = layoutSankey(many, values.map((value, i) => ({ source: 0, target: i + 1, value })), { ...o, height: 200, pitch: 24 })
+  const mid = n.slice(1).map((x) => x.y + x.h / 2)
+  for (let i = 1; i < mid.length; i++) expect(mid[i] - mid[i - 1]).toBeGreaterThanOrEqual(23.99)
+  expect(Math.min(...n.map((x) => x.y))).toBeGreaterThanOrEqual(-0.01)
+  expect(Math.max(...n.map((x) => x.y + x.h))).toBeLessThanOrEqual(200.01)
+})

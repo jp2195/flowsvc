@@ -40,6 +40,8 @@ export interface SankeyOptions {
   gap: number
   /** Room left and right of the outer columns, for labels. */
   padX: number
+  /** The least room a node takes with its gap, so that its label fits. */
+  pitch?: number
 }
 
 /**
@@ -67,26 +69,38 @@ export function layoutSankey(
   nodes.forEach((n, i) => byColumn[n.column].push(i))
   for (const col of byColumn) col.sort((a, b) => nodes[b].value - nodes[a].value || a - b)
 
+  const pitch = o.pitch ?? 0
+  const slot = (h: number) => Math.max(h + o.gap, pitch)
   const scale = Math.min(
     ...byColumn.map((col) => {
-      const total = col.reduce((s, i) => s + nodes[i].value, 0)
-      const room = o.height - o.gap * Math.max(0, col.length - 1)
-      return total > 0 ? room / total : Infinity
+      // A node drawn smaller than its label takes the pitch instead, which
+      // leaves less for the rest: settle the two against each other.
+      let sized = col
+      for (;;) {
+        const total = sized.reduce((s, i) => s + nodes[i].value, 0)
+        if (total <= 0) return Infinity
+        const small = col.length - sized.length
+        const room = o.height + o.gap - small * pitch - sized.length * o.gap
+        const kk = Math.max(0, room) / total
+        const next = sized.filter((i) => nodes[i].value * kk + o.gap >= pitch)
+        if (next.length === sized.length || next.length === 0) return kk
+        sized = next
+      }
     }),
   )
   const k = Number.isFinite(scale) ? scale : 0
   const span = o.width - 2 * o.padX - o.nodeWidth
   byColumn.forEach((col, c) => {
     const x = o.padX + (columns > 1 ? (c * span) / (columns - 1) : span / 2)
-    const used = col.reduce((s, i) => s + nodes[i].value * k, 0) + o.gap * Math.max(0, col.length - 1)
+    const used = col.reduce((s, i) => s + slot(nodes[i].value * k), 0) - (col.length ? o.gap : 0)
     let y = (o.height - used) / 2
     col.forEach((i, rank) => {
       const n = nodes[i]
       n.rank = rank
       n.x = x
-      n.y = y
       n.h = n.value * k
-      y += n.h + o.gap
+      n.y = y + (slot(n.h) - o.gap - n.h) / 2
+      y += slot(n.h)
     })
   })
 
