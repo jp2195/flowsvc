@@ -24,8 +24,8 @@ type Config struct {
 	NatsTLS natstls.Config `yaml:"nats_tls"`
 
 	// ClickHouseDSN is clickhouse://user:password@host:port/database, for
-	// a user holding the flow_read role: flow-events reads every tenant's
-	// flows and writes nothing.
+	// a user holding the flow_read role: flow-events reads flows
+	// and writes nothing.
 	ClickHouseDSN secret.ClickHouseDSN `yaml:"clickhouse_dsn"`
 	// ClickHousePasswordFile, if set, holds the password instead of the
 	// DSN. Trailing newlines are dropped.

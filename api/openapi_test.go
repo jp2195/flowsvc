@@ -40,7 +40,7 @@ func newTestServer(t *testing.T) *Server {
 	s, err := NewServer(Options{Reference: fakeRef{},
 		Tokens:       []Token{{Name: "test", Token: apiToken(testToken), Role: RoleEditor}},
 		Version:      "v0.0.0-test",
-		Tenants:      map[string]Tenant{DefaultTenant: {Query: fakeQuerier{}}},
+		Query:        fakeQuerier{},
 		Exports:      testExports(newFakeJobs()),
 		SavedQueries: stickySaved(),
 	})
@@ -339,7 +339,7 @@ func goldens() map[string][]any {
 			ErrorResponse{Error: ErrorBody{Code: ErrForbidden, Message: "this token may read but not change reference data"}},
 			ErrorResponse{Error: ErrorBody{Code: ErrNotFound, Message: "no flows from 198.51.100.77 in the last 1h; a longer window may find it"}},
 			ErrorResponse{Error: ErrorBody{Code: ErrInternal, Message: "internal error; the server log records the cause under ref=0123456789abcdef"}},
-			ErrorResponse{Error: ErrorBody{Code: ErrNotFound, Message: "this tenant has no export with that id"}},
+			ErrorResponse{Error: ErrorBody{Code: ErrNotFound, Message: "no export with that id"}},
 			ErrorResponse{Error: ErrorBody{Code: ErrUnavailable, Message: "this server has no export storage configured"}},
 		},
 	}
@@ -907,7 +907,7 @@ func TestQueryErrorsAreDocumented(t *testing.T) {
 	checked := 0
 	for kind, ferr := range failures {
 		s, err := NewServer(Options{Reference: fakeRef{}, Tokens: []Token{{Name: "t", Token: apiToken(testToken)}},
-			Tenants: map[string]Tenant{DefaultTenant: {Query: errQuerier{ferr}}}, Logger: slog.New(slog.DiscardHandler),
+			Query: errQuerier{ferr}, Logger: slog.New(slog.DiscardHandler),
 			Exports: testExports(newFakeJobs())})
 		if err != nil {
 			t.Fatal(err)

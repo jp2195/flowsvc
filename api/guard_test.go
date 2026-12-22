@@ -44,24 +44,18 @@ func send(s *Server, token, method, path, body string) *httptest.ResponseRecorde
 }
 
 func TestRateLimit(t *testing.T) {
-	s, err := NewServer(Options{Reference: fakeRef{},
+	s, err := NewServer(Options{Reference: fakeRef{}, Query: fakeQuerier{}, RequestsPerSecond: 0.01, Burst: 2,
 		Tokens: []Token{
-			{Name: "a", Token: apiToken("a-token"), Tenant: "slow"},
-			{Name: "b", Token: apiToken("b-token"), Tenant: "slow"},
-			{Name: "c", Token: apiToken("c-token")},
-		},
-		Tenants: map[string]Tenant{
-			"slow":        {Query: fakeQuerier{}, RequestsPerSecond: 0.01, Burst: 2},
-			DefaultTenant: {Query: fakeQuerier{}},
+			{Name: "dashboard", Token: apiToken("a-token")},
+			{Name: "alice", Token: apiToken("b-token")},
 		},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	body := validBody + "}"
-	// The burst is the tenant's, shared by its tokens.
-	for i, token := range []string{"a-token", "b-token"} {
-		if rec := send(s, token, "POST", "/v1/query/timeseries", body); rec.Code != 200 {
+	for i := range 2 {
+		if rec := send(s, "a-token", "POST", "/v1/query/timeseries", body); rec.Code != 200 {
 			t.Fatalf("request %d: %d", i+1, rec.Code)
 		}
 	}
@@ -78,26 +72,26 @@ func TestRateLimit(t *testing.T) {
 	if h := loadContract(t).Components.Responses["RateLimited"].Value.Headers["Retry-After"]; h == nil {
 		t.Error("the contract's RateLimited response does not document Retry-After")
 	}
-	// Another tenant, and routes that run no queries, are not limited.
-	if rec := send(s, "c-token", "POST", "/v1/query/timeseries", body); rec.Code != 200 {
-		t.Errorf("another tenant: %d", rec.Code)
+	// Another token has its own allowance, and routes that run no queries
+	// are not limited.
+	if rec := send(s, "b-token", "POST", "/v1/query/timeseries", body); rec.Code != 200 {
+		t.Errorf("another token: %d", rec.Code)
 	}
 	if rec := send(s, "a-token", "GET", "/v1/dimensions", ""); rec.Code != 200 {
 		t.Errorf("a route with no query: %d", rec.Code)
 	}
-	if got := testutil.ToFloat64(s.metrics.rejected.WithLabelValues("slow")); got != 1 {
-		t.Errorf("rate_limited_total{slow} = %v", got)
+	if got := testutil.ToFloat64(s.metrics.rejected.WithLabelValues("dashboard")); got != 1 {
+		t.Errorf("rate_limited_total{dashboard} = %v", got)
 	}
 }
 
 func TestBadLimitsAreRefused(t *testing.T) {
-	for name, tn := range map[string]Tenant{
-		"negative rate": {Query: fakeQuerier{}, RequestsPerSecond: -1, Burst: 1},
-		"no burst":      {Query: fakeQuerier{}, RequestsPerSecond: 1},
+	for name, o := range map[string]Options{
+		"negative rate": {RequestsPerSecond: -1, Burst: 1},
+		"no burst":      {RequestsPerSecond: 1},
 	} {
-		_, err := NewServer(Options{Reference: fakeRef{}, Tokens: []Token{{Name: "a", Token: apiToken("t")}},
-			Tenants: map[string]Tenant{DefaultTenant: tn}})
-		if err == nil {
+		o.Reference, o.Query, o.Tokens = fakeRef{}, fakeQuerier{}, []Token{{Name: "a", Token: apiToken("t")}}
+		if _, err := NewServer(o); err == nil {
 			t.Errorf("%s: accepted", name)
 		}
 	}
@@ -109,12 +103,8 @@ func TestCache(t *testing.T) {
 		Tokens: []Token{
 			{Name: "a", Token: apiToken("a-token")},
 			{Name: "b", Token: apiToken("b-token")},
-			{Name: "c", Token: apiToken("c-token"), Tenant: "other"},
 		},
-		Tenants: map[string]Tenant{
-			DefaultTenant: {Query: countingQuerier{n: &n}},
-			"other":       {Query: countingQuerier{n: &n}},
-		},
+		Query:    countingQuerier{n: &n},
 		CacheTTL: 30 * time.Second,
 	})
 	if err != nil {
@@ -138,11 +128,10 @@ func TestCache(t *testing.T) {
 	}{
 		{"first", "a-token", "/v1/query/timeseries", q, 1},
 		{"again", "a-token", "/v1/query/timeseries", q, 0},
-		{"another token, same tenant", "b-token", "/v1/query/timeseries", q, 0},
+		{"another token", "b-token", "/v1/query/timeseries", q, 0},
 		{"the same, written differently", "a-token", "/v1/query/timeseries", same, 0},
 		{"seconds apart, the same buckets", "a-token", "/v1/query/timeseries",
 			strings.NewReplacer("00:00:00Z", "00:00:07Z", "01:00:00Z", "00:58:07Z").Replace(q), 0},
-		{"another tenant", "c-token", "/v1/query/timeseries", q, 1},
 		{"another endpoint", "a-token", "/v1/query/topn", `{"time_range": {"from": "2026-11-30T00:00:00Z", "to": "2026-11-30T01:00:00Z"}, "metric": "bytes", "dimensions": ["src_as"]}`, 1},
 		{"another request", "a-token", "/v1/query/timeseries", strings.Replace(q, "5m", "1m", 1), 1},
 		{"a failure", "a-token", "/v1/query/timeseries", strings.Replace(q, `"bytes"`, `"bytes", "limit": 50`, 1), 1},
@@ -214,13 +203,13 @@ func TestCacheBytes(t *testing.T) {
 }
 
 // TestLimitedRoutesDocument429: every route behind the request limit
-// answers 429 once its tenant is over it, and the contract documents that
+// answers 429 once its token is over it, and the contract documents that
 // 429 with Retry-After; no other route documents one it cannot send.
 func TestLimitedRoutesDocument429(t *testing.T) {
 	doc := loadContract(t)
 	s, err := NewServer(Options{Reference: fakeRef{},
-		Tokens:  []Token{{Name: "a", Token: apiToken(testToken)}},
-		Tenants: map[string]Tenant{DefaultTenant: {Query: fakeQuerier{}, RequestsPerSecond: 0.001, Burst: 1}}})
+		Tokens: []Token{{Name: "a", Token: apiToken(testToken)}},
+		Query:  fakeQuerier{}, RequestsPerSecond: 0.001, Burst: 1})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -239,9 +228,9 @@ func TestLimitedRoutesDocument429(t *testing.T) {
 		if !documents {
 			t.Errorf("%s is limited but documents no 429", rt.pattern)
 		}
-		// Spend the tenant's whole bucket, then ask again.
+		// Spend the token's whole bucket, then ask again.
 		s, _ = NewServer(Options{Reference: fakeRef{}, Tokens: []Token{{Name: "a", Token: apiToken(testToken)}},
-			Tenants: map[string]Tenant{DefaultTenant: {Query: fakeQuerier{}, RequestsPerSecond: 0.001, Burst: 1}}})
+			Query: fakeQuerier{}, RequestsPerSecond: 0.001, Burst: 1})
 		send(s, testToken, method, concrete(t, path), "")
 		if rec := send(s, testToken, method, concrete(t, path), ""); rec.Code != 429 || rec.Header().Get("Retry-After") == "" {
 			t.Errorf("%s over the limit: %d, Retry-After %q", rt.pattern, rec.Code, rec.Header().Get("Retry-After"))

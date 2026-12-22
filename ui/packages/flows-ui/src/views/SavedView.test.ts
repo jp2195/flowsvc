@@ -139,7 +139,7 @@ describe('SaveView', () => {
   })
 
   it('says when this view is already saved, and shows why saving failed', async () => {
-    refuse = 'this tenant keeps 500 saved queries, the most it may; delete one first'
+    refuse = 'there are 500 saved queries, the most there may be; delete one first'
     const { w } = await mountAt(SaveView, '/flows/sites')
     expect(w.get('[data-save-view]').text()).toBe('Saved')
     await w.get('[data-save-view]').trigger('click')

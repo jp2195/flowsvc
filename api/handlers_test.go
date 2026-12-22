@@ -75,7 +75,7 @@ func TestCheckDuplicateKeys(t *testing.T) {
 	}
 }
 
-// TestLimitsAndQuotas: a query stopped at a tenant's limit answers 422, and
+// TestLimitsAndQuotas: a query stopped at a limit answers 422, and
 // one refused by its quota 429; neither carries ClickHouse's text.
 func TestLimitsAndQuotas(t *testing.T) {
 	s := newTestServer(t)
@@ -100,8 +100,8 @@ func TestLimitsAndQuotas(t *testing.T) {
 func TestInternalErrorsGoToTheLog(t *testing.T) {
 	var log bytes.Buffer
 	s, err := NewServer(Options{Reference: fakeRef{},
-		Tokens:  []Token{{Name: "ops", Token: apiToken(testToken)}},
-		Tenants: map[string]Tenant{DefaultTenant: {Query: fakeQuerier{}}}, Logger: slog.New(slog.NewTextHandler(&log, nil)),
+		Tokens: []Token{{Name: "ops", Token: apiToken(testToken)}},
+		Query:  fakeQuerier{}, Logger: slog.New(slog.NewTextHandler(&log, nil)),
 	})
 	if err != nil {
 		t.Fatal(err)

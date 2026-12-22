@@ -34,7 +34,7 @@ CREATE DATABASE IF NOT EXISTS flows;
 
 -- schema_version lets flow-writer refuse to start against a shape it does
 -- not expect, rather than insert into the wrong columns quietly. This file
--- is version 8; it must equal clickhouse.ExpectedSchemaVersion, and
+-- is version 9; it must equal clickhouse.ExpectedSchemaVersion, and
 -- TestSchemaVersionMatches fails if either moves alone.
 CREATE TABLE IF NOT EXISTS flows.schema_version
 (
@@ -44,7 +44,7 @@ CREATE TABLE IF NOT EXISTS flows.schema_version
 ENGINE = MergeTree ORDER BY version;
 
 INSERT INTO flows.schema_version (version)
-SELECT 8 WHERE (SELECT count() FROM flows.schema_version) = 0;
+SELECT 9 WHERE (SELECT count() FROM flows.schema_version) = 0;
 
 -- ingest is the one table flow-writer writes. Its columns are flow.v1's, one
 -- for one, plus the batch fields every record of a batch shares.
@@ -514,9 +514,9 @@ FROM
 -- flow-api runs: one row per state a job passes through (queued, running,
 -- then done or failed), each a whole copy of the job, so the newest
 -- updated_at is the job. flow-api writes it through its reference
--- connection (flow_ref); a tenant's own user never reads it. The file
--- itself is written by ClickHouse, as the tenant's user, to a named
--- collection flow-api refers to by name (docs/exports.md).
+-- connection (flow_ref); the user its queries run as never reads it. The
+-- file itself is written by ClickHouse, as that user, to a named collection
+-- flow-api refers to by name (docs/exports.md).
 --
 -- deadline is when the job must be over. A job still queued or running a
 -- minute past it was left behind by a flow-api that stopped, and reads as
@@ -524,7 +524,6 @@ FROM
 -- are kept 30 days; the files are the bucket's to expire.
 CREATE TABLE IF NOT EXISTS flows.export_jobs
 (
-    tenant       LowCardinality(String),
     id           String,
     created_by   LowCardinality(String),
     state        Enum8('queued' = 1, 'running' = 2, 'done' = 3, 'failed' = 4),
@@ -543,20 +542,19 @@ CREATE TABLE IF NOT EXISTS flows.export_jobs
     updated_at   DateTime64(9, 'UTC')
 )
 ENGINE = ReplacingMergeTree(updated_at)
-ORDER BY (tenant, id)
+ORDER BY id
 TTL toDateTime(created_at) + INTERVAL 30 DAY;
 
 -- SAVED QUERIES
 --
--- saved_queries keeps each tenant's saved views of the flow UI: a name and
+-- saved_queries keeps the saved views of the flow UI: a name and
 -- the link that opens the view, a path under /flows/ and its query string.
 -- Every change is a whole new row, so the newest updated_at is the query;
 -- deleting one writes a row with deleted = 1, which FINAL drops. flow-api
 -- writes it through its reference connection (flow_ref), the same as
--- export_jobs; a tenant's own user never reads it.
+-- export_jobs; the user its queries run as never reads it.
 CREATE TABLE IF NOT EXISTS flows.saved_queries
 (
-    tenant       LowCardinality(String),
     id           String,
     name         String,
     link         String,
@@ -567,4 +565,4 @@ CREATE TABLE IF NOT EXISTS flows.saved_queries
     deleted      UInt8
 )
 ENGINE = ReplacingMergeTree(updated_at, deleted)
-ORDER BY (tenant, id);
+ORDER BY id;

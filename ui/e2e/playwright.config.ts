@@ -9,7 +9,7 @@ export const BASE_URL = process.env.FLOWSVC_E2E_URL ?? 'http://127.0.0.1:9482'
 export default defineConfig({
   testDir: '.',
   globalSetup: './setup.ts',
-  // Saved queries are per tenant, so tests that write them would see each
+  // Saved queries are shared, so tests that write them would see each
   // other's: one worker keeps the run in order.
   workers: 1,
   fullyParallel: false,

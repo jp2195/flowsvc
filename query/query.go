@@ -230,7 +230,7 @@ type Q struct {
 // identifier; it is written into SQL.
 func New(pool *chpool.Pool, db string) *Q { return &Q{pool: pool, db: db} }
 
-// do runs query, turning ClickHouse's refusals under a tenant's settings
+// do runs query, turning ClickHouse's refusals under its user's settings
 // profile or quota into LimitError and QuotaError.
 func (q *Q) do(ctx context.Context, query ch.Query) error {
 	err := q.pool.Do(ctx, query)

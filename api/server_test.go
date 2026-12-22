@@ -1,7 +1,6 @@
 package api
 
 import (
-	"context"
 	"encoding/json"
 	"go/ast"
 	"go/parser"
@@ -16,8 +15,6 @@ import (
 	"github.com/prometheus/client_golang/prometheus/testutil"
 
 	"github.com/jp2195/netkit/secret"
-
-	"github.com/jp2195/flowsvc/query"
 )
 
 func apiToken(s string) secret.APIToken { return secret.NewAPIToken(s) }
@@ -43,7 +40,7 @@ func TestNewServerRefusesBadTokens(t *testing.T) {
 		"unknown role":   {{Name: "a", Token: apiToken("s3cr3t-1"), Role: "admin"}},
 	} {
 		// Everything else valid, so a refusal can only be the tokens'.
-		_, err := NewServer(Options{Reference: fakeRef{}, Tokens: tokens, Tenants: map[string]Tenant{DefaultTenant: {Query: fakeQuerier{}}}})
+		_, err := NewServer(Options{Reference: fakeRef{}, Tokens: tokens, Query: fakeQuerier{}})
 		if err == nil {
 			t.Errorf("%s: accepted", name)
 		} else if strings.Contains(err.Error(), "s3cr3t") {
@@ -51,67 +48,21 @@ func TestNewServerRefusesBadTokens(t *testing.T) {
 		}
 	}
 	// The control: the same server with sound tokens of both roles starts.
-	if _, err := NewServer(Options{Reference: fakeRef{}, Tenants: map[string]Tenant{DefaultTenant: {Query: fakeQuerier{}}},
+	if _, err := NewServer(Options{Reference: fakeRef{}, Query: fakeQuerier{},
 		Tokens: []Token{{Name: "a", Token: apiToken("s3cr3t-1")}, {Name: "b", Token: apiToken("s3cr3t-2"), Role: RoleEditor},
 			{Name: "c", Token: apiToken("s3cr3t-3"), Role: RoleReader}}}); err != nil {
 		t.Errorf("sound tokens refused: %v", err)
 	}
 }
 
-func TestNewServerRequiresEachTokensTenant(t *testing.T) {
-	for name, opts := range map[string]Options{
-		"no tenants":     {Tokens: []Token{{Name: "a", Token: apiToken("t")}}},
-		"unknown tenant": {Tokens: []Token{{Name: "a", Token: apiToken("t"), Tenant: "noc"}}, Tenants: map[string]Tenant{DefaultTenant: {Query: fakeQuerier{}}}},
-		"no default":     {Tokens: []Token{{Name: "a", Token: apiToken("t")}}, Tenants: map[string]Tenant{"noc": {Query: fakeQuerier{}}}},
-	} {
-		if _, err := NewServer(opts); err == nil {
-			t.Errorf("%s: accepted", name)
-		}
-	}
-}
-
-// recordingQuerier remembers that it was asked.
-type recordingQuerier struct {
-	fakeQuerier
-	asked *string
-	name  string
-}
-
-func (q recordingQuerier) Timeseries(ctx context.Context, r query.TimeseriesRequest) (*query.Timeseries, error) {
-	*q.asked = q.name
-	return q.fakeQuerier.Timeseries(ctx, r)
-}
-
-// TestTokensQueryAsTheirTenant: each token's queries go to its tenant.
-func TestTokensQueryAsTheirTenant(t *testing.T) {
-	var asked string
-	s, err := NewServer(Options{Reference: fakeRef{},
-		Tokens: []Token{
-			{Name: "ops", Token: apiToken("ops-token")},
-			{Name: "grafana", Token: apiToken("grafana-token"), Tenant: "noc"},
-		},
-		Tenants: map[string]Tenant{
-			DefaultTenant: {Query: recordingQuerier{asked: &asked, name: DefaultTenant}},
-			"noc":         {Query: recordingQuerier{asked: &asked, name: "noc"}},
-		},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	for token, want := range map[string]string{"ops-token": DefaultTenant, "grafana-token": "noc"} {
-		asked = ""
-		req := httptest.NewRequest("POST", "/v1/query/timeseries", strings.NewReader(validBody+"}"))
-		req.Header.Set("Authorization", "Bearer "+token)
-		rec := httptest.NewRecorder()
-		s.Handler().ServeHTTP(rec, req)
-		if rec.Code != 200 || asked != want {
-			t.Errorf("%s: %d, asked %q, want %q", token, rec.Code, asked, want)
-		}
+func TestNewServerRequiresAQuerier(t *testing.T) {
+	if _, err := NewServer(Options{Reference: fakeRef{}, Tokens: []Token{{Name: "a", Token: apiToken("t")}}}); err == nil {
+		t.Error("accepted no Querier")
 	}
 }
 
 func TestGate(t *testing.T) {
-	s, err := NewServer(Options{Reference: fakeRef{}, Tenants: map[string]Tenant{DefaultTenant: {Query: fakeQuerier{}}}, Tokens: []Token{
+	s, err := NewServer(Options{Reference: fakeRef{}, Query: fakeQuerier{}, Tokens: []Token{
 		{Name: "alpha", Token: apiToken("alpha-token")},
 		{Name: "beta", Token: apiToken("beta-token")},
 	}})

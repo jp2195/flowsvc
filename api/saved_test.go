@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -12,13 +13,11 @@ import (
 	"github.com/jp2195/flowsvc/savedqueries"
 )
 
-// Tokens of savedServer: two readers and an editor of the default tenant,
-// and a reader of another.
+// Tokens of savedServer: two readers and an editor.
 const (
 	aliceToken = "alice-token-0123456789"
 	bobToken   = "bob-token-0123456789"
 	leadToken  = "lead-token-0123456789"
-	carolToken = "carol-token-0123456789"
 )
 
 func savedServer(t *testing.T, saved SavedQueries) *Server {
@@ -28,9 +27,8 @@ func savedServer(t *testing.T, saved SavedQueries) *Server {
 			{Name: "alice", Token: apiToken(aliceToken)},
 			{Name: "bob", Token: apiToken(bobToken)},
 			{Name: "lead", Token: apiToken(leadToken), Role: RoleEditor},
-			{Name: "carol", Token: apiToken(carolToken), Tenant: "other"},
 		},
-		Tenants:      map[string]Tenant{DefaultTenant: {Query: fakeQuerier{}}, "other": {Query: fakeQuerier{}}},
+		Query:        fakeQuerier{},
 		SavedQueries: saved,
 	})
 	if err != nil {
@@ -117,7 +115,7 @@ func TestSavedQueryLifecycle(t *testing.T) {
 }
 
 // TestSavedQueryOwnership: its creator or an editor may change a saved
-// query; another reader gets 403, and another tenant does not find it.
+// query; another reader sees it and gets 403.
 func TestSavedQueryOwnership(t *testing.T) {
 	s := savedServer(t, newFakeSaved())
 	q := savedOf(t, send(s, aliceToken, "POST", "/v1/saved-queries", `{"name": "mine", "link": "/flows/explore"}`).Body.Bytes())
@@ -129,13 +127,9 @@ func TestSavedQueryOwnership(t *testing.T) {
 		if rec.Code != http.StatusForbidden || errorOf(t, rec).Code != ErrForbidden {
 			t.Errorf("%s by another reader: %d %s", method, rec.Code, rec.Body)
 		}
-		rec = send(s, carolToken, method, path, body)
-		if rec.Code != http.StatusNotFound || errorOf(t, rec).Code != ErrNotFound {
-			t.Errorf("%s by another tenant: %d %s", method, rec.Code, rec.Body)
-		}
 	}
-	if got := listOf(t, s, carolToken); len(got) != 0 {
-		t.Errorf("another tenant lists %q", got)
+	if got := listOf(t, s, bobToken); !slices.Contains(got, "mine") {
+		t.Errorf("another reader lists %q", got)
 	}
 	if rec := send(s, leadToken, "PUT", path, body); rec.Code != http.StatusOK || savedOf(t, rec.Body.Bytes()).UpdatedBy != "lead" {
 		t.Errorf("PUT by an editor: %d %s", rec.Code, rec.Body)
@@ -146,7 +140,7 @@ func TestSavedQueryOwnership(t *testing.T) {
 }
 
 // TestSavedQueryRefusals: a name or link that will not do, an unknown
-// field, the tenant's limit, and a server that keeps none.
+// field, the limit, and a server that keeps none.
 func TestSavedQueryRefusals(t *testing.T) {
 	s := savedServer(t, newFakeSaved())
 	for _, body := range []string{
@@ -172,17 +166,13 @@ func TestSavedQueryRefusals(t *testing.T) {
 	}
 
 	full := newFakeSaved()
-	for i := range savedqueries.MaxPerTenant - 1 {
-		_ = full.Put(t.Context(), savedqueries.Query{Tenant: DefaultTenant, ID: fmt.Sprintf("%032x", i+1), Name: "n", Link: "/flows/explore"})
+	for i := range savedqueries.Max - 1 {
+		_ = full.Put(t.Context(), savedqueries.Query{ID: fmt.Sprintf("%032x", i+1), Name: "n", Link: "/flows/explore"})
 	}
 	s = savedServer(t, full)
 	rec := send(s, aliceToken, "POST", "/v1/saved-queries", `{"name": "one more", "link": "/flows/explore"}`)
 	if rec.Code != http.StatusUnprocessableEntity || errorOf(t, rec).Code != ErrLimitExceeded {
 		t.Errorf("past the limit: %d %s", rec.Code, rec.Body)
-	}
-	// The limit is the tenant's own.
-	if rec := send(s, carolToken, "POST", "/v1/saved-queries", `{"name": "x", "link": "/flows/explore"}`); rec.Code != http.StatusCreated {
-		t.Errorf("another tenant: %d %s", rec.Code, rec.Body)
 	}
 
 	s = savedServer(t, nil)

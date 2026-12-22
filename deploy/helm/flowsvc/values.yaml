@@ -119,9 +119,9 @@ api:
   service:
     type: ClusterIP
     annotations: {}
-  # The callers it admits, at least one: {name, token, role, tenant}. A token
-  # is at least 16 bytes; make one with `openssl rand -hex 32`. They are kept in
-  # a Secret.
+  # The callers it admits, at least one: {name, token, role}. A token is at
+  # least 16 bytes; make one with `openssl rand -hex 32`. They are kept in a
+  # Secret.
   tokens: []
   # A Secret whose key api.yaml is flow-api's whole configuration, for tokens
   # kept out of values. tokens and config are then unused.

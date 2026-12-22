@@ -94,7 +94,7 @@ func TestReferenceRefusals(t *testing.T) {
 		}
 	}
 	broken, err := NewServer(Options{Reference: fakeRef{err: errors.New("dial tcp: refused")},
-		Tokens: []Token{{Name: "t", Token: apiToken(testToken)}}, Tenants: map[string]Tenant{DefaultTenant: {Query: fakeQuerier{}}}})
+		Tokens: []Token{{Name: "t", Token: apiToken(testToken)}}, Query: fakeQuerier{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,7 +118,7 @@ func TestImportsWireShape(t *testing.T) {
 
 func TestNewServerRequiresReference(t *testing.T) {
 	if _, err := NewServer(Options{Tokens: []Token{{Name: "a", Token: apiToken("t")}},
-		Tenants: map[string]Tenant{DefaultTenant: {Query: fakeQuerier{}}}}); err == nil {
+		Query: fakeQuerier{}}); err == nil {
 		t.Error("accepted no Reference")
 	}
 }

@@ -41,14 +41,13 @@ type Config struct {
 	LogLevel  string `yaml:"log_level"`
 	LogFormat string `yaml:"log_format"`
 
-	// RequestsPerSecond and Burst limit the default tenant's query
-	// requests: unset is 10 a second with a burst of 20, and 0 a second is
-	// no limit. Each tenant sets its own.
+	// RequestsPerSecond and Burst limit each token's query requests: unset
+	// is 10 a second with a burst of 20, and 0 a second is no limit.
 	RequestsPerSecond *float64 `yaml:"requests_per_second"`
 	Burst             int      `yaml:"burst"`
 
 	// QueryCacheTTL is how long a query answer is reused for the same
-	// tenant and request: unset is 30s, and 0 caches nothing.
+	// request: unset is 30s, and 0 caches nothing.
 	QueryCacheTTL *time.Duration `yaml:"query_cache_ttl"`
 
 	// ReferenceClickHouseDSN is the connection reference data is read and
@@ -65,10 +64,6 @@ type Config struct {
 	CollectorStatusURLs    []string       `yaml:"collector_status_urls"`
 	CollectorStatusTimeout *time.Duration `yaml:"collector_status_timeout"`
 
-	// Tenants are the tenants besides "default", which is the connection
-	// above. See docs/tenants.md.
-	Tenants []TenantConfig `yaml:"tenants"`
-
 	// ExportNamedCollection is the ClickHouse named collection holding the
 	// object storage exports are written to (docs/exports.md). flow-api
 	// names it and never holds its credentials. Unset, no export starts.
@@ -77,8 +72,7 @@ type Config struct {
 	// is 10m.
 	ExportTimeout time.Duration `yaml:"export_timeout"`
 	// ExportsRunning is how many exports this process runs at once, unset
-	// 2; ExportsWaiting how many more may wait for a slot, unset 8. Each
-	// tenant may use an equal share of both.
+	// 2; ExportsWaiting how many more may wait for a slot, unset 8.
 	ExportsRunning int `yaml:"exports_running"`
 	ExportsWaiting int `yaml:"exports_waiting"`
 
@@ -96,54 +90,6 @@ type Config struct {
 // minTokenBytes is the shortest bearer token LoadConfig accepts. Nothing
 // here slows down a guess, so a token short enough to enumerate is no gate.
 const minTokenBytes = 16
-
-// TenantConfig is one tenant: the ClickHouse user its queries run as.
-type TenantConfig struct {
-	Name                   string               `yaml:"name"`
-	ClickHouseDSN          secret.ClickHouseDSN `yaml:"clickhouse_dsn"`
-	ClickHousePasswordFile string               `yaml:"clickhouse_password_file"`
-	ClickHouseMaxConns     int                  `yaml:"clickhouse_max_conns"`
-	RequestsPerSecond      *float64             `yaml:"requests_per_second"`
-	Burst                  int                  `yaml:"burst"`
-	// Reference, unless false, lets the tenant's tokens read the reference
-	// data, which describes the whole network.
-	Reference *bool `yaml:"reference"`
-}
-
-// tenantConn is a tenant's connection settings, ready to dial, and its
-// request limit.
-type tenantConn struct {
-	name     string
-	opts     ch.Options
-	db       string
-	maxConns int
-	rps      float64
-	burst    int
-	noRef    bool
-}
-
-func (t TenantConfig) noReference() bool { return t.Reference != nil && !*t.Reference }
-
-// tenants returns every tenant's connection, the default first.
-func (c Config) tenants() ([]tenantConn, error) {
-	o, db, err := c.clickHouse()
-	if err != nil {
-		return nil, err
-	}
-	rps, burst := c.RequestsPerSecond, c.Burst
-	defaultLimit(&rps, &burst)
-	out := []tenantConn{{api.DefaultTenant, o, db, c.ClickHouseMaxConns, *rps, burst, false}}
-	for _, t := range c.Tenants {
-		o, db, err := chdsn.Options("tenants["+t.Name+"].clickhouse_dsn", t.ClickHouseDSN, t.ClickHousePasswordFile)
-		if err != nil {
-			return nil, err
-		}
-		rps, burst := t.RequestsPerSecond, t.Burst
-		defaultLimit(&rps, &burst)
-		out = append(out, tenantConn{t.Name, o, db, t.ClickHouseMaxConns, *rps, burst, t.noReference()})
-	}
-	return out, nil
-}
 
 // LoadConfig reads path (or nothing, for every default) and applies
 // defaults.
@@ -232,44 +178,10 @@ func LoadConfig(path string) (Config, error) {
 	if cfg.ExportsWaiting < 1 || cfg.ExportsWaiting > 1024 {
 		errs = append(errs, errors.New("exports_waiting: 1 to 1024"))
 	}
-	names := map[string]bool{api.DefaultTenant: true}
-	noRef := map[string]bool{}
-	for i := range cfg.Tenants {
-		t := &cfg.Tenants[i]
-		switch {
-		case t.Name == "":
-			errs = append(errs, fmt.Errorf("tenants[%d]: name is empty", i))
-		case t.Name == api.DefaultTenant:
-			errs = append(errs, fmt.Errorf("tenants[%d]: %q is the top-level clickhouse_dsn's tenant", i, t.Name))
-		case names[t.Name]:
-			errs = append(errs, fmt.Errorf("tenants[%d]: %q twice", i, t.Name))
-		}
-		names[t.Name] = true
-		noRef[t.Name] = t.noReference()
-		if t.ClickHouseDSN.Empty() {
-			errs = append(errs, fmt.Errorf("tenants[%d] (%q): clickhouse_dsn is required", i, t.Name))
-		}
-		if t.ClickHouseMaxConns == 0 {
-			t.ClickHouseMaxConns = 8
-		}
-		defaultLimit(&t.RequestsPerSecond, &t.Burst)
-		if err := checkLimit(*t.RequestsPerSecond, t.Burst); err != nil {
-			errs = append(errs, fmt.Errorf("tenants[%d] (%q): %w", i, t.Name, err))
-		}
-		if t.ClickHouseMaxConns < 1 || t.ClickHouseMaxConns > 256 {
-			errs = append(errs, fmt.Errorf("tenants[%d] (%q): clickhouse_max_conns: 1 to 256", i, t.Name))
-		}
-	}
 	for i, tok := range cfg.Tokens {
 		if n := len(tok.Token.RevealSecret()); n > 0 && n < minTokenBytes {
 			errs = append(errs, fmt.Errorf("tokens[%d] (%q): token is %d bytes, shorter than the %d-byte minimum; generate one with `openssl rand -hex 32`",
 				i, tok.Name, n, minTokenBytes))
-		}
-		if tok.Tenant != "" && !names[tok.Tenant] {
-			errs = append(errs, fmt.Errorf("tokens[%d] (%q): no tenant %q", i, tok.Name, tok.Tenant))
-		}
-		if tok.Role == api.RoleEditor && noRef[tok.Tenant] {
-			errs = append(errs, fmt.Errorf("tokens[%d] (%q): an editor changes reference data, which tenant %q may not read", i, tok.Name, tok.Tenant))
 		}
 	}
 	if len(cfg.Tokens) == 0 {

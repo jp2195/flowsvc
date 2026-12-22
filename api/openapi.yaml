@@ -277,7 +277,6 @@ paths:
                   meta: { $ref: "#/components/schemas/ListMeta" }
         "400": { $ref: "#/components/responses/InvalidParam" }
         "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
         "429": { $ref: "#/components/responses/RateLimited" }
         "500": { $ref: "#/components/responses/Internal" }
 
@@ -346,7 +345,6 @@ paths:
                   meta: { $ref: "#/components/schemas/ListMeta" }
         "400": { $ref: "#/components/responses/InvalidParam" }
         "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
         "429": { $ref: "#/components/responses/RateLimited" }
         "500": { $ref: "#/components/responses/Internal" }
 
@@ -415,7 +413,6 @@ paths:
                   meta: { $ref: "#/components/schemas/ListMeta" }
         "400": { $ref: "#/components/responses/InvalidParam" }
         "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
         "429": { $ref: "#/components/responses/RateLimited" }
         "500": { $ref: "#/components/responses/Internal" }
 
@@ -716,7 +713,6 @@ paths:
                     items: { $ref: "#/components/schemas/RefImport" }
         "400": { $ref: "#/components/responses/InvalidParam" }
         "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
         "429": { $ref: "#/components/responses/RateLimited" }
         "500": { $ref: "#/components/responses/Internal" }
 
@@ -731,8 +727,8 @@ paths:
         how many exporters and interfaces seen in traffic have a name. Over
         the last hour (from raw flows): the busiest /24s and /48s whose
         addresses had no site, as source or destination; adding a prefix
-        for one gives later flows a site. Runs as the caller's tenant, under
-        its limits, like a query.
+        for one gives later flows a site. Runs under the
+        same limits as a query.
       parameters:
         - name: hours
           in: query
@@ -764,8 +760,8 @@ paths:
         the last day of the hourly rollup for a dimension the rollups carry,
         from the last hour of raw flows otherwise. An integer or an address
         matches by prefix, any other string by any part, ignoring case; an
-        exporter also matches by its name. Runs as the caller's tenant,
-        under its limits, like a query.
+        exporter also matches by its name. Runs under the same
+        limits as a query.
       parameters:
         - name: dim
           in: path
@@ -804,8 +800,7 @@ paths:
         sampling rates it sent, and so its state. From the collectors
         flow-api is configured to ask: the templates it holds, its decode
         errors and its template misses, null when no answering collector
-        reports it. Runs as the caller's tenant, under its limits, like a
-        query.
+        reports it. Runs under the same limits as a query.
       parameters:
         - $ref: "#/components/parameters/window"
       responses:
@@ -883,9 +878,9 @@ paths:
         Every flow GET /v1/flows would page through for the same time range
         (at most a week) and filter, with the same fields, written oldest
         first to one Parquet or CSV file in the deployment's object storage.
-        The export runs in the background as the caller's tenant, under its
-        limits and quota like a query; follow it at the Location answered,
-        GET /v1/exports/{id}. Any token of the tenant may start one. When
+        The export runs in the background under the same limits and
+        quota as a query; follow it at the Location answered,
+        GET /v1/exports/{id}. Any token may start one. When
         the server has no export storage configured it answers 503, and
         /v1/module does not list the exports capability.
       requestBody:
@@ -923,10 +918,9 @@ paths:
     get:
       operationId: getExports
       tags: [exports]
-      summary: The caller's tenant's exports, newest first.
+      summary: Exports, newest first.
       description: >
-        Each export the tenant started in the last 30 days, by any of its
-        tokens, as GET /v1/exports/{id} shows it.
+        Each export started in the last 30 days, with any token, as GET /v1/exports/{id} shows it.
       parameters:
         - name: limit
           in: query
@@ -975,10 +969,10 @@ paths:
     get:
       operationId: getSavedQueries
       tags: [saved-queries]
-      summary: The caller's tenant's saved queries, by name.
+      summary: Saved queries, by name.
       description: >
-        Every view of the flow UI the tenant's tokens have saved, ordered by
-        name ignoring case. A tenant keeps at most 500.
+        Every saved view of the flow UI, whoever saved it, ordered by name
+        ignoring case. There are at most 500.
       responses:
         "200":
           description: The saved queries.
@@ -997,8 +991,8 @@ paths:
         A saved query is a name and the view's link, as the URL contract
         writes it: a path under /flows/ and its query string. Opening one is
         following its link, so any screen whose view round-trips through its
-        URL can be saved, and a window ending now stays one. Any token of
-        the tenant may save one. Names need not be unique.
+        URL can be saved, and a window ending now stays one. Any token
+        may save one. Names need not be unique.
       requestBody:
         required: true
         content:
@@ -1017,7 +1011,7 @@ paths:
         "400": { $ref: "#/components/responses/InvalidParam" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "422":
-          description: The tenant already keeps 500 saved queries, the most it may.
+          description: There are already 500 saved queries, the most there may be.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ErrorResponse" }
@@ -1132,8 +1126,7 @@ components:
       scheme: bearer
       description: >
         Static named tokens from flow-api's configuration. flow-api refuses
-        to start with none configured. Each token belongs to a tenant, whose
-        ClickHouse user, settings profile and quota its queries run under.
+        to start with none configured. Each token has its own request limit.
 
   parameters:
     refQ:
@@ -1198,7 +1191,7 @@ components:
           schema: { $ref: "#/components/schemas/ErrorResponse" }
     LimitExceeded:
       description: >
-        ClickHouse stopped the query at one of the tenant's limits (rows
+        ClickHouse stopped the query at one of its limits (rows
         read, execution time or memory); the message says which. A
         narrower time range or filter, or a coarser granularity, may fit.
       content:
@@ -1207,26 +1200,24 @@ components:
     NotFound:
       description: >
         Nothing by that path: an exporter that sent no flows in the window
-        (a longer window may find it), or an export or saved query the
-        caller's tenant does not have (another tenant's is not found
-        either).
+        (a longer window may find it), or an export or saved query with that
+        id.
       content:
         application/json:
           schema: { $ref: "#/components/schemas/ErrorResponse" }
     Forbidden:
       description: >
-        This token may not read reference data, because its tenant is
-        configured not to, or may read it and not change it, which takes a
+        This token may read reference data and not change it, which takes a
         token with role editor.
       content:
         application/json:
           schema: { $ref: "#/components/schemas/ErrorResponse" }
     RateLimited:
       description: >
-        The tenant may not run this query now: it is sending query requests
-        faster than its limit, its ClickHouse quota is used up, it has too
-        many queries running, or, starting an export, it or this server has
-        as many under way as it may.
+        The query may not run now: this token is sending query requests
+        faster than its limit, the ClickHouse quota is used up, too many
+        queries are running, or, starting an export, this server has as
+        many under way as it may.
       headers:
         Retry-After:
           description: >
@@ -2225,7 +2216,7 @@ components:
           type: [string, "null"]
           description: >
             Once done, the file's key under the deployment's export storage:
-            tenant/YYYY-MM-DD/id.parquet or .csv. Null until then.
+            YYYY-MM-DD/id.parquet or .csv. Null until then.
         rows:
           type: [integer, "null"]
           description: Once done, the flows written.
@@ -2235,7 +2226,7 @@ components:
         error:
           type: [string, "null"]
           description: >
-            Once failed, why: a time or tenant limit reached, a quota used
+            Once failed, why: a limit reached, a quota used
             up, missing grants, or "internal error; the server log records
             the cause under ref=" and 16 hex digits. Never driver or SQL
             text.

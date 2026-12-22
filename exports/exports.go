@@ -44,7 +44,6 @@ const Abandoned = "flow-api stopped before the export finished; start it again"
 
 // Job is one export.
 type Job struct {
-	Tenant    string
 	ID        string
 	CreatedBy string
 	State     State
@@ -76,8 +75,7 @@ func (j Job) At(now time.Time) Job {
 	return j
 }
 
-// NewID returns a random job id: 32 hex digits, 128 bits, so one tenant
-// cannot guess another's.
+// NewID returns a random job id: 32 hex digits, 128 bits.
 func NewID() string {
 	var b [16]byte
 	_, _ = rand.Read(b[:])
@@ -89,23 +87,9 @@ var idPattern = regexp.MustCompile(`^[0-9a-f]{32}$`)
 // ValidID reports whether id is shaped like one NewID returns.
 func ValidID(id string) bool { return idPattern.MatchString(id) }
 
-// ObjectKey is where job id of tenant, created at t, is written:
-// tenant/YYYY-MM-DD/id.ext. A tenant's name is used as it is when it is
-// only letters, digits, '-' and '_', and is otherwise written as '~' and
-// its bytes in hex: no name can climb out of its prefix or reach another
-// tenant's, and the key needs no escaping in a URL, where a store could
-// decode '%' or resolve "..".
-func ObjectKey(tenant string, t time.Time, id string, f query.ExportFormat) string {
-	return keySegment(tenant) + "/" + t.UTC().Format("2006-01-02") + "/" + id + "." + f.Extension()
-}
-
-var plainSegment = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
-
-func keySegment(s string) string {
-	if plainSegment.MatchString(s) {
-		return s
-	}
-	return "~" + hex.EncodeToString([]byte(s))
+// ObjectKey is where job id, created at t, is written: YYYY-MM-DD/id.ext.
+func ObjectKey(t time.Time, id string, f query.ExportFormat) string {
+	return t.UTC().Format("2006-01-02") + "/" + id + "." + f.Extension()
 }
 
 // Conn runs a query: a *ch.Client, or a *chpool.Pool shared by goroutines.
@@ -155,7 +139,6 @@ func (s *Store) Put(ctx context.Context, j Job) error {
 		return c
 	}
 	in := proto.Input{
-		{Name: "tenant", Data: lc(j.Tenant)},
 		{Name: "id", Data: str(j.ID)},
 		{Name: "created_by", Data: lc(j.CreatedBy)},
 		{Name: "state", Data: enum(string(j.State))},
@@ -180,37 +163,36 @@ func (s *Store) Put(ctx context.Context, j Job) error {
 	return nil
 }
 
-// Get returns tenant's job id, or nil when tenant has none of that id.
-func (s *Store) Get(ctx context.Context, tenant, id string) (*Job, error) {
+// Get returns job id, or nil when there is none.
+func (s *Store) Get(ctx context.Context, id string) (*Job, error) {
 	if !ValidID(id) {
 		return nil, nil
 	}
-	jobs, err := s.read(ctx, "tenant = {tenant:String} AND id = {id:String}", 1,
-		query.StringParam("tenant", tenant), query.StringParam("id", id))
+	jobs, err := s.read(ctx, "id = {id:String}", 1, query.StringParam("id", id))
 	if err != nil || len(jobs) == 0 {
 		return nil, err
 	}
 	return &jobs[0], nil
 }
 
-// List returns tenant's newest jobs, at most limit.
-func (s *Store) List(ctx context.Context, tenant string, limit int) ([]Job, error) {
-	return s.read(ctx, "tenant = {tenant:String}", limit, query.StringParam("tenant", tenant))
+// List returns the newest jobs, at most limit.
+func (s *Store) List(ctx context.Context, limit int) ([]Job, error) {
+	return s.read(ctx, "1", limit)
 }
 
 // read returns the jobs matching where, newest first. FINAL leaves each
 // job's newest row; the table holds a few rows per export, so it is small.
 func (s *Store) read(ctx context.Context, where string, limit int, ps ...proto.Parameter) ([]Job, error) {
 	var (
-		tenant, id, by, state, format proto.ColStr
-		filter, key, errText          proto.ColStr
-		from, to, created, started    proto.ColInt64
-		finished, deadline, updated   proto.ColInt64
-		rows, bytes                   proto.ColUInt64
-		out                           []Job
+		id, by, state, format       proto.ColStr
+		filter, key, errText        proto.ColStr
+		from, to, created, started  proto.ColInt64
+		finished, deadline, updated proto.ColInt64
+		rows, bytes                 proto.ColUInt64
+		out                         []Job
 	)
 	res := proto.Results{
-		{Name: "tenant", Data: &tenant}, {Name: "id", Data: &id}, {Name: "created_by", Data: &by},
+		{Name: "id", Data: &id}, {Name: "created_by", Data: &by},
 		{Name: "state", Data: &state}, {Name: "format", Data: &format},
 		{Name: "range_from", Data: &from}, {Name: "range_to", Data: &to}, {Name: "filter", Data: &filter},
 		{Name: "object_key", Data: &key}, {Name: "rows", Data: &rows}, {Name: "bytes", Data: &bytes},
@@ -224,7 +206,7 @@ func (s *Store) read(ctx context.Context, where string, limit int, ps ...proto.P
 		return time.Unix(0, c.Row(i)).UTC()
 	}
 	// The f_ aliases leave the columns themselves to WHERE and ORDER BY.
-	body := "SELECT CAST(tenant AS String) AS f_tenant, id AS f_id, CAST(created_by AS String) AS f_created_by, " +
+	body := "SELECT id AS f_id, CAST(created_by AS String) AS f_created_by, " +
 		"CAST(state AS String) AS f_state, CAST(format AS String) AS f_format, " +
 		"toUnixTimestamp64Nano(range_from) AS f_range_from, toUnixTimestamp64Nano(range_to) AS f_range_to, " +
 		"filter AS f_filter, object_key AS f_object_key, rows AS f_rows, bytes AS f_bytes, error AS f_error, " +
@@ -241,7 +223,7 @@ func (s *Store) read(ctx context.Context, where string, limit int, ps ...proto.P
 		OnResult: func(context.Context, proto.Block) error {
 			for i := range id.Rows() {
 				out = append(out, Job{
-					Tenant: tenant.Row(i), ID: id.Row(i), CreatedBy: by.Row(i),
+					ID: id.Row(i), CreatedBy: by.Row(i),
 					State: State(state.Row(i)), Format: query.ExportFormat(format.Row(i)),
 					From: time.Unix(0, from.Row(i)).UTC(), To: time.Unix(0, to.Row(i)).UTC(),
 					Filter: filter.Row(i), ObjectKey: key.Row(i), Rows: rows.Row(i), Bytes: bytes.Row(i), Error: errText.Row(i),

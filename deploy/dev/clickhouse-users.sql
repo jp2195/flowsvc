@@ -12,8 +12,8 @@ CREATE USER IF NOT EXISTS flowsvc_grafana IDENTIFIED BY 'flowsvc_grafana' SETTIN
 GRANT flow_read TO flowsvc_grafana;
 SET DEFAULT ROLE flow_read TO flowsvc_grafana;
 
--- flow-api's default tenant: it reads flows and writes no table. readonly = 2
--- rather than 1 so that it can write an export's file (docs/tenants.md),
+-- flow-api's queries: this user reads flows and writes no table. readonly = 2
+-- rather than 1 so that it can write an export's file (docs/api-access.md),
 -- which also takes the named collection docs/exports.md creates; this stack
 -- has none, so its exports fail until one is made.
 CREATE USER IF NOT EXISTS flowsvc_api IDENTIFIED BY 'flowsvc_api' SETTINGS readonly = 2;
@@ -25,7 +25,7 @@ CREATE USER IF NOT EXISTS flowsvc_ref IDENTIFIED BY 'flowsvc_ref';
 GRANT flow_ref TO flowsvc_ref;
 SET DEFAULT ROLE flow_ref TO flowsvc_ref;
 
--- flow-events: reads every tenant's flows to derive events, and writes no
+-- flow-events: reads flows to derive events, and writes no
 -- table. readonly = 2 so that a query may set its own limits.
 CREATE USER IF NOT EXISTS flowsvc_events IDENTIFIED BY 'flowsvc_events' SETTINGS readonly = 2;
 GRANT flow_read TO flowsvc_events;

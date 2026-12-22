@@ -1,4 +1,4 @@
-// Package savedqueries keeps each tenant's saved queries: a name and the
+// Package savedqueries keeps the saved queries: a name and the
 // link that opens the view, in the saved_queries table.
 //
 // A saved query is a view of the flow UI as its URL carries it, a path
@@ -28,10 +28,10 @@ import (
 	"github.com/jp2195/flowsvc/query"
 )
 
-// Limits on what a tenant may keep.
+// Limits on what may be kept.
 const (
-	// MaxPerTenant is how many saved queries one tenant may keep.
-	MaxPerTenant = 500
+	// Max is how many saved queries there may be.
+	Max = 500
 	// MaxNameRunes bounds a name, which a menu shows on one line.
 	MaxNameRunes = 120
 	// MaxLinkBytes bounds a link: a long filter is a long q.
@@ -44,9 +44,8 @@ const Prefix = "/flows/"
 
 // Query is one saved query.
 type Query struct {
-	Tenant string
-	ID     string
-	Name   string
+	ID   string
+	Name string
 	// Link is the view: a path under Prefix and its query string.
 	Link      string
 	CreatedBy string
@@ -58,8 +57,7 @@ type Query struct {
 	Deleted bool
 }
 
-// NewID returns a random id: 32 hex digits, 128 bits, so one tenant cannot
-// guess another's.
+// NewID returns a random id: 32 hex digits, 128 bits.
 func NewID() string {
 	var b [16]byte
 	_, _ = rand.Read(b[:])
@@ -158,7 +156,6 @@ func (s *Store) Put(ctx context.Context, q Query) error {
 		deleted.Append(0)
 	}
 	in := proto.Input{
-		{Name: "tenant", Data: lc(q.Tenant)},
 		{Name: "id", Data: str(q.ID)},
 		{Name: "name", Data: str(q.Name)},
 		{Name: "link", Data: str(q.Link)},
@@ -175,23 +172,22 @@ func (s *Store) Put(ctx context.Context, q Query) error {
 	return nil
 }
 
-// Get returns tenant's saved query id, or nil when tenant has none of that
-// id, a deleted one included.
-func (s *Store) Get(ctx context.Context, tenant, id string) (*Query, error) {
+// Get returns saved query id, or nil when there is none, a deleted one
+// included.
+func (s *Store) Get(ctx context.Context, id string) (*Query, error) {
 	if !ValidID(id) {
 		return nil, nil
 	}
-	qs, err := s.read(ctx, "tenant = {tenant:String} AND id = {id:String}", 1,
-		query.StringParam("tenant", tenant), query.StringParam("id", id))
+	qs, err := s.read(ctx, "id = {id:String}", 1, query.StringParam("id", id))
 	if err != nil || len(qs) == 0 {
 		return nil, err
 	}
 	return &qs[0], nil
 }
 
-// List returns tenant's saved queries by name, at most limit.
-func (s *Store) List(ctx context.Context, tenant string, limit int) ([]Query, error) {
-	return s.read(ctx, "tenant = {tenant:String}", limit, query.StringParam("tenant", tenant))
+// List returns the saved queries by name, at most limit.
+func (s *Store) List(ctx context.Context, limit int) ([]Query, error) {
+	return s.read(ctx, "1", limit)
 }
 
 // read returns the live queries matching where, by name. FINAL leaves each
@@ -200,17 +196,17 @@ func (s *Store) List(ctx context.Context, tenant string, limit int) ([]Query, er
 // the same again, for a server that reads is_deleted rows.
 func (s *Store) read(ctx context.Context, where string, limit int, ps ...proto.Parameter) ([]Query, error) {
 	var (
-		tenant, id, name, link, cby, uby proto.ColStr
-		created, updated                 proto.ColInt64
-		out                              []Query
+		id, name, link, cby, uby proto.ColStr
+		created, updated         proto.ColInt64
+		out                      []Query
 	)
 	res := proto.Results{
-		{Name: "f_tenant", Data: &tenant}, {Name: "f_id", Data: &id}, {Name: "f_name", Data: &name},
+		{Name: "f_id", Data: &id}, {Name: "f_name", Data: &name},
 		{Name: "f_link", Data: &link}, {Name: "f_created_by", Data: &cby}, {Name: "f_created_at", Data: &created},
 		{Name: "f_updated_by", Data: &uby}, {Name: "f_updated_at", Data: &updated},
 	}
 	// The f_ aliases leave the columns themselves to WHERE and ORDER BY.
-	body := "SELECT CAST(tenant AS String) AS f_tenant, id AS f_id, name AS f_name, link AS f_link, " +
+	body := "SELECT id AS f_id, name AS f_name, link AS f_link, " +
 		"CAST(created_by AS String) AS f_created_by, toUnixTimestamp64Nano(created_at) AS f_created_at, " +
 		"CAST(updated_by AS String) AS f_updated_by, toUnixTimestamp64Nano(updated_at) AS f_updated_at " +
 		"FROM " + s.db + ".saved_queries FINAL WHERE " + where + " AND deleted = 0" +
@@ -220,7 +216,7 @@ func (s *Store) read(ctx context.Context, where string, limit int, ps ...proto.P
 		OnResult: func(context.Context, proto.Block) error {
 			for i := range id.Rows() {
 				out = append(out, Query{
-					Tenant: tenant.Row(i), ID: id.Row(i), Name: name.Row(i), Link: link.Row(i),
+					ID: id.Row(i), Name: name.Row(i), Link: link.Row(i),
 					CreatedBy: cby.Row(i), CreatedAt: time.Unix(0, created.Row(i)).UTC(),
 					UpdatedBy: uby.Row(i), UpdatedAt: time.Unix(0, updated.Row(i)).UTC(),
 				})

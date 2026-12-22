@@ -55,17 +55,15 @@ func TestLoadConfig(t *testing.T) {
 		len(cfg.Tokens) != 1 || cfg.Tokens[0].Name != "ops" || cfg.Tokens[0].Token.RevealSecret() != opsToken {
 		t.Errorf("defaults = %+v", cfg)
 	}
-	limits, err := LoadConfig(writeFile(t, "a.yaml", oneToken+"requests_per_second: 0\nquery_cache_ttl: 0s\n"+
-		"tenants:\n  - {name: noc, clickhouse_dsn: clickhouse://u@h/flows, requests_per_second: 2.5}\n"))
-	if err != nil {
-		t.Fatal(err)
+	limits, err := LoadConfig(writeFile(t, "a.yaml", oneToken+"requests_per_second: 2.5\nquery_cache_ttl: 0s\n"))
+	if err != nil || *limits.RequestsPerSecond != 2.5 || limits.Burst != 5 || limits.cacheTTL() != 0 {
+		t.Errorf("limits: %+v, %v", limits, err)
 	}
-	conns, err := limits.tenants()
-	if err != nil || len(conns) != 2 || conns[0].rps != 0 || conns[1].rps != 2.5 || conns[1].burst != 5 || limits.cacheTTL() != 0 {
-		t.Errorf("limits: %+v %v, ttl %s", conns, err, limits.cacheTTL())
+	if off, err := LoadConfig(writeFile(t, "a.yaml", oneToken+"requests_per_second: 0\n")); err != nil || *off.RequestsPerSecond != 0 {
+		t.Errorf("no request limit: %+v, %v", off, err)
 	}
-	if conns, _ := cfg.tenants(); conns[0].rps != 10 || conns[0].burst != 20 || cfg.cacheTTL() != 30*time.Second {
-		t.Errorf("default limits: %+v, ttl %s", conns[0], cfg.cacheTTL())
+	if *cfg.RequestsPerSecond != 10 || cfg.Burst != 20 || cfg.cacheTTL() != 30*time.Second {
+		t.Errorf("default limits: %g, burst %d, ttl %s", *cfg.RequestsPerSecond, cfg.Burst, cfg.cacheTTL())
 	}
 	if len(cfg.CollectorStatusURLs) != 0 || cfg.collectorTimeout() != 2*time.Second {
 		t.Errorf("collectors: %v, timeout %s", cfg.CollectorStatusURLs, cfg.collectorTimeout())
@@ -76,38 +74,32 @@ func TestLoadConfig(t *testing.T) {
 		t.Errorf("collectors: %+v, %v", colls.CollectorStatusURLs, err)
 	}
 	for name, body := range map[string]string{
-		"no tokens":                "",
-		"empty list":               "tokens: []\n",
-		"misspelt key":             oneToken + "listn: :1\n",
-		"bad log level":            oneToken + "log_level: loud\n",
-		"no connections":           oneToken + "clickhouse_max_conns: -1\n",
-		"unknown tenant":           "tokens:\n  - {name: a, token: " + opsToken + ", tenant: noc}\n",
-		"short token":              "tokens:\n  - {name: a, token: 0123456789abcde}\n",
-		"negative rate":            oneToken + "requests_per_second: -1\n",
-		"no burst":                 oneToken + "requests_per_second: 5\nburst: -1\n",
-		"negative ttl":             oneToken + "query_cache_ttl: -1s\n",
-		"tenant rate":              oneToken + "tenants:\n  - {name: noc, clickhouse_dsn: clickhouse://u@h/flows, requests_per_second: -2}\n",
-		"default tenant":           oneToken + "tenants:\n  - {name: default, clickhouse_dsn: clickhouse://u@h/flows}\n",
-		"editor without reference": "tenants:\n  - {name: noc, clickhouse_dsn: clickhouse://u@h/flows, reference: false}\ntokens:\n  - {name: a, token: " + opsToken + ", tenant: noc, role: editor}\n",
-		"tenant twice":             oneToken + "tenants:\n  - {name: noc, clickhouse_dsn: clickhouse://u@h/flows}\n  - {name: noc, clickhouse_dsn: clickhouse://u@h/flows}\n",
-		"tenant no dsn":            oneToken + "tenants:\n  - {name: noc}\n",
-		"tenant unnamed":           oneToken + "tenants:\n  - {clickhouse_dsn: clickhouse://u@h/flows}\n",
-		"collector path":           oneToken + "collector_status_urls: [collector:9480/status]\n",
-		"collector ftp":            oneToken + "collector_status_urls: ['ftp://collector/status']\n",
-		"collector user":           oneToken + "collector_status_urls: ['http://u:p@collector:9480/status']\n",
-		"collector dup":            oneToken + "collector_status_urls: [http://c:9480/status, http://c:9480/status]\n",
-		"zero timeout":             oneToken + "collector_status_timeout: 0s\n",
-		"collection sql":           oneToken + "export_named_collection: \"x, url = 'http://example.com/'\"\n",
-		"collection dot":           oneToken + "export_named_collection: flows.x\n",
-		"short timeout":            oneToken + "export_timeout: 10ms\n",
-		"long timeout":             oneToken + "export_timeout: 25h\n",
-		"no running":               oneToken + "exports_running: -1\n",
-		"many running":             oneToken + "exports_running: 65\n",
-		"many waiting":             oneToken + "exports_waiting: 1025\n",
-		"link no id":               oneToken + "linked_modules:\n  - {url: https://vantage.example.com}\n",
-		"link slash":               oneToken + "linked_modules:\n  - {id: routing, url: https://vantage.example.com/}\n",
-		"link self":                oneToken + "linked_modules:\n  - {id: flows, url: https://vantage.example.com}\n",
-		"link twice":               oneToken + "linked_modules:\n  - {id: routing, url: https://a.example}\n  - {id: routing, url: https://b.example}\n",
+		"no tokens":      "",
+		"empty list":     "tokens: []\n",
+		"tenants":        oneToken + "tenants: []\n",
+		"misspelt key":   oneToken + "listn: :1\n",
+		"bad log level":  oneToken + "log_level: loud\n",
+		"no connections": oneToken + "clickhouse_max_conns: -1\n",
+		"short token":    "tokens:\n  - {name: a, token: 0123456789abcde}\n",
+		"negative rate":  oneToken + "requests_per_second: -1\n",
+		"no burst":       oneToken + "requests_per_second: 5\nburst: -1\n",
+		"negative ttl":   oneToken + "query_cache_ttl: -1s\n",
+		"collector path": oneToken + "collector_status_urls: [collector:9480/status]\n",
+		"collector ftp":  oneToken + "collector_status_urls: ['ftp://collector/status']\n",
+		"collector user": oneToken + "collector_status_urls: ['http://u:p@collector:9480/status']\n",
+		"collector dup":  oneToken + "collector_status_urls: [http://c:9480/status, http://c:9480/status]\n",
+		"zero timeout":   oneToken + "collector_status_timeout: 0s\n",
+		"collection sql": oneToken + "export_named_collection: \"x, url = 'http://example.com/'\"\n",
+		"collection dot": oneToken + "export_named_collection: flows.x\n",
+		"short timeout":  oneToken + "export_timeout: 10ms\n",
+		"long timeout":   oneToken + "export_timeout: 25h\n",
+		"no running":     oneToken + "exports_running: -1\n",
+		"many running":   oneToken + "exports_running: 65\n",
+		"many waiting":   oneToken + "exports_waiting: 1025\n",
+		"link no id":     oneToken + "linked_modules:\n  - {url: https://vantage.example.com}\n",
+		"link slash":     oneToken + "linked_modules:\n  - {id: routing, url: https://vantage.example.com/}\n",
+		"link self":      oneToken + "linked_modules:\n  - {id: flows, url: https://vantage.example.com}\n",
+		"link twice":     oneToken + "linked_modules:\n  - {id: routing, url: https://a.example}\n  - {id: routing, url: https://b.example}\n",
 	} {
 		if _, err := LoadConfig(writeFile(t, "a.yaml", body)); err == nil {
 			t.Errorf("%s: accepted", name)
@@ -319,20 +311,20 @@ func TestRun(t *testing.T) {
 	if _, body := get(t, base+"/v1/reference/prefixes?q=198.51.100.1", opsToken); strings.Contains(body, "198.51.100.0/24") {
 		t.Errorf("after the delete: %s", body)
 	}
-	// Coverage reads rollups, raw and two dictionaries as the tenant's
-	// flow_read user: an empty database answers zeros.
+	// Coverage reads rollups, raw and two dictionaries as the flow_read
+	// user: an empty database answers zeros.
 	if code, body := get(t, base+"/v1/reference/coverage?hours=1", opsToken); code != 200 ||
 		!strings.Contains(body, `"bytes":0,"src_site_known":null`) || !strings.Contains(body, `"blocks":[]`) {
 		t.Errorf("/v1/reference/coverage = %d %s", code, body)
 	}
 	// Autocomplete reads the rollup with the devices dictionary, and raw,
-	// as the tenant's flow_read user.
+	// as the flow_read user.
 	for _, dim := range []string{"exporter_ip", "src_port"} {
 		if code, body := get(t, base+"/v1/dimensions/"+dim+"/values?q=1", opsToken); code != 200 || !strings.Contains(body, `"data":[]`) {
 			t.Errorf("/v1/dimensions/%s/values = %d %s", dim, code, body)
 		}
 	}
-	// Exporters: traffic from ClickHouse as the tenant's flow_read user,
+	// Exporters: traffic from ClickHouse as the flow_read user,
 	// joined to what the configured collector says of each exporter; an
 	// exporter the collector does not report has null collector fields.
 	recent := time.Now().UTC().Add(-time.Minute).Format("2006-01-02 15:04:05")
@@ -417,34 +409,33 @@ func TestRunChecksTokensFirst(t *testing.T) {
 	}
 }
 
-// createTenant applies docs/tenants.md's SQL as an operator would, with the
-// tenant's name, password and limits substituted, and returns its DSN.
-func createTenant(t *testing.T, c *ch.Client, db, name string, limits map[string]string) secret.ClickHouseDSN {
+// queryUser applies docs/api-access.md's SQL as an operator would, with the
+// user's name, password and limits substituted, and returns its DSN.
+func queryUser(t *testing.T, c *ch.Client, db string, limits map[string]string) secret.ClickHouseDSN {
 	t.Helper()
-	doc, err := os.ReadFile("../../docs/tenants.md")
+	doc, err := os.ReadFile("../../docs/api-access.md")
 	if err != nil {
 		t.Fatal(err)
 	}
 	_, block, ok := strings.Cut(string(doc), "```sql\n")
 	block, _, ok2 := strings.Cut(block, "```")
 	if !ok || !ok2 {
-		t.Fatal("docs/tenants.md has no sql block")
+		t.Fatal("docs/api-access.md has no sql block")
 	}
 	var b [6]byte
 	_, _ = rand.Read(b[:])
-	pass := hex.EncodeToString(b[:]) + "Aa1!"
+	name, pass := "fq_"+hex.EncodeToString(b[:]), hex.EncodeToString(b[:])+"Aa1!"
 	block = strings.ReplaceAll(block, "CHANGE-ME", pass)
-	block = strings.ReplaceAll(block, "_noc", "_"+name)
+	block = strings.ReplaceAll(block, "flowsvc_api", name)
 	for from, to := range limits {
 		if !strings.Contains(block, from) {
-			t.Fatalf("docs/tenants.md no longer sets %q", from)
+			t.Fatalf("docs/api-access.md no longer sets %q", from)
 		}
 		block = strings.ReplaceAll(block, from, to)
 	}
 	t.Cleanup(func() {
 		if c2, err := ch.Dial(context.Background(), chtest.Options()); err == nil {
-			for _, q := range []string{"DROP QUOTA IF EXISTS flowsvc_tenant_" + name, "DROP USER IF EXISTS flowsvc_" + name,
-				"DROP SETTINGS PROFILE IF EXISTS flowsvc_tenant_" + name} {
+			for _, q := range []string{"DROP QUOTA IF EXISTS " + name, "DROP USER IF EXISTS " + name, "DROP SETTINGS PROFILE IF EXISTS " + name} {
 				_ = c2.Do(context.Background(), ch.Query{Body: q})
 			}
 			c2.Close()
@@ -455,155 +446,94 @@ func createTenant(t *testing.T, c *ch.Client, db, name string, limits map[string
 			chtest.Exec(t, c, stmt)
 		}
 	}
-	o := chtest.Options()
-	return secret.NewClickHouseDSN("clickhouse://flowsvc_" + name + ":" + pass + "@" + o.Address + "/" + db)
+	return secret.NewClickHouseDSN("clickhouse://" + name + ":" + pass + "@" + chtest.Options().Address + "/" + db)
 }
 
-// TestTenants: each token's queries run as its tenant's ClickHouse user,
-// so the tenant's profile and quota apply; a limit answers 422 and a used-up
-// quota 429, while the default tenant is unaffected.
-func TestTenants(t *testing.T) {
-	cfg, c, db := liveConfig(t)
-	// Ten raw flows, so a raw query reads more than a five-row limit.
-	now := time.Now().UTC().Truncate(time.Hour)
+// serveAPI runs flow-api with cfg until the test ends, which checks that it
+// stops cleanly, and returns its base URL.
+func serveAPI(t *testing.T, cfg Config) string {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	ready := make(chan string, 1)
+	done := make(chan error, 1)
+	go func() { done <- run(ctx, cfg, func(a, _ string) { ready <- a }) }()
+	select {
+	case a := <-ready:
+		t.Cleanup(func() {
+			cancel()
+			select {
+			case err := <-done:
+				if err != nil {
+					t.Errorf("run after cancel: %v", err)
+				}
+			case <-time.After(10 * time.Second):
+				t.Error("run did not return after cancel")
+			}
+		})
+		return "http://" + a
+	case err := <-done:
+		cancel()
+		t.Fatalf("run returned before listening: %v", err)
+	case <-time.After(15 * time.Second):
+		cancel()
+		t.Fatal("run did not start listening")
+	}
+	return ""
+}
+
+// tenFlows inserts ten raw flows a minute apart from from, with source ports
+// 1000 to 1009.
+func tenFlows(t *testing.T, c *ch.Client, db string, from time.Time) {
+	t.Helper()
 	var rows []string
 	for i := range 10 {
 		rows = append(rows, fmt.Sprintf("(toDateTime64('%s', 9, 'UTC'), toIPv6('192.0.2.1'), 'ipfix', 100, 1, %d)",
-			now.Add(time.Duration(i)*time.Minute).Format("2006-01-02 15:04:05"), 1000+i))
+			from.Add(time.Duration(i)*time.Minute).Format("2006-01-02 15:04:05"), 1000+i))
 	}
 	chtest.Exec(t, c, "INSERT INTO "+db+".ingest (ts, exporter_ip, flow_type, bytes, packets, src_port) VALUES "+strings.Join(rows, ", "))
+}
 
-	var b [4]byte
-	_, _ = rand.Read(b[:])
-	id := hex.EncodeToString(b[:])
-	cfg.Tenants = []TenantConfig{
-		{Name: "small", ClickHouseMaxConns: 2, ClickHouseDSN: createTenant(t, c, db, "small"+id,
-			map[string]string{"max_rows_to_read = 2000000000": "max_rows_to_read = 5"})},
-		// Three queries an hour: the startup schema check is the first.
-		{Name: "metered", ClickHouseMaxConns: 2, ClickHouseDSN: createTenant(t, c, db, "metered"+id,
-			map[string]string{"MAX queries = 3600": "MAX queries = 3"})},
-	}
-	cfg.Tokens = append(cfg.Tokens,
-		api.Token{Name: "small-token", Token: secret.NewAPIToken("small-token"), Tenant: "small"},
-		api.Token{Name: "metered-token", Token: secret.NewAPIToken("metered-token"), Tenant: "metered"})
-
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	ready := make(chan string, 1)
-	done := make(chan error, 1)
-	go func() { done <- run(ctx, cfg, func(a, _ string) { ready <- a }) }()
-	var base string
-	select {
-	case a := <-ready:
-		base = "http://" + a
-	case err := <-done:
-		t.Fatalf("run returned before listening: %v", err)
-	case <-time.After(15 * time.Second):
-		t.Fatal("run did not start listening")
-	}
-
+// TestQueryLimits: queries run under docs/api-access.md's profile and quota:
+// a limit answers 422 and a used-up quota 429, while a cached answer needs
+// neither.
+func TestQueryLimits(t *testing.T) {
+	cfg, c, db := liveConfig(t)
+	now := time.Now().UTC().Truncate(time.Hour)
+	tenFlows(t, c, db, now)
 	// By source port, so the query reads raw: all ten rows.
 	q := fmt.Sprintf(`{"time_range": {"from": %q, "to": %q}, "granularity": "1m", "metric": "flows", "dimensions": ["src_port"]}`,
 		now.Format(time.RFC3339), now.Add(time.Hour).Format(time.RFC3339))
-	if code, body := post(t, base+"/v1/query/timeseries", opsToken, q); code != 200 {
-		t.Errorf("default tenant: %d %s", code, body)
-	}
-	if code, body := post(t, base+"/v1/query/timeseries", "small-token", q); code != 422 || !strings.Contains(body, "rows read") {
+
+	small := cfg
+	small.ClickHouseDSN = queryUser(t, c, db, map[string]string{"max_rows_to_read = 2000000000": "max_rows_to_read = 5"})
+	if code, body := post(t, serveAPI(t, small)+"/v1/query/timeseries", opsToken, q); code != 422 || !strings.Contains(body, "rows read") {
 		t.Errorf("over the rows limit: %d %s", code, body)
 	}
+
+	// Three queries an hour: the startup schema check is the first.
+	metered := cfg
+	metered.ClickHouseDSN = queryUser(t, c, db, map[string]string{"MAX read_rows": "MAX queries = 3, read_rows"})
+	base := serveAPI(t, metered)
 	// Three different queries, so none is answered from the cache.
+	limited := func(n int) string {
+		return strings.Replace(q, `"metric": "flows"`, fmt.Sprintf(`"metric": "flows", "limit": %d`, n), 1)
+	}
 	for i, want := range []int{200, 200, 429} {
-		qi := strings.Replace(q, `"metric": "flows"`, fmt.Sprintf(`"metric": "flows", "limit": %d`, i+1), 1)
-		if code, body := post(t, base+"/v1/query/timeseries", "metered-token", qi); code != want {
+		if code, body := post(t, base+"/v1/query/timeseries", opsToken, limited(i+1)); code != want {
 			t.Errorf("metered query %d: %d %s, want %d", i+1, code, body, want)
 		}
 	}
-	// The first of them again: answered from the cache, so the used-up
-	// quota does not matter.
-	q1 := strings.Replace(q, `"metric": "flows"`, `"metric": "flows", "limit": 1`, 1)
-	if code, body := post(t, base+"/v1/query/timeseries", "metered-token", q1); code != 200 {
+	if code, body := post(t, base+"/v1/query/timeseries", opsToken, limited(1)); code != 200 {
 		t.Errorf("a cached answer after the quota ran out: %d %s", code, body)
 	}
-	if code, body := post(t, base+"/v1/query/timeseries", opsToken, q); code != 200 {
-		t.Errorf("default tenant after the others: %d %s", code, body)
-	}
 }
 
-// TestTenantRowPolicy: with docs/tenants.md's row policy a tenant sees the
-// flows of its site in raw and in the rollups, and every other user still
-// sees all of them.
-func TestTenantRowPolicy(t *testing.T) {
-	cfg, c, db := liveConfig(t)
-	doc, err := os.ReadFile("../../docs/tenants.md")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var policy string
-	for _, part := range strings.Split(string(doc), "```sql\n")[1:] {
-		if b, _, _ := strings.Cut(part, "```"); strings.Contains(b, "CREATE ROW POLICY") {
-			policy = b
-		}
-	}
-	if policy == "" {
-		t.Fatal("docs/tenants.md has no sql block creating a row policy")
-	}
-	var b [4]byte
-	_, _ = rand.Read(b[:])
-	name := "scoped" + hex.EncodeToString(b[:])
-	cfg.Tenants = []TenantConfig{{Name: "scoped", ClickHouseMaxConns: 2, Reference: new(false), ClickHouseDSN: createTenant(t, c, db, name, nil)}}
-	cfg.Tokens = append(cfg.Tokens, api.Token{Name: "scoped", Token: secret.NewAPIToken("scoped-token"), Tenant: "scoped"})
-	chtest.Exec(t, c, strings.NewReplacer("flows.", db+".", "_noc", "_"+name, ";", "").Replace(policy))
-
-	now := time.Now().UTC().Truncate(time.Hour)
-	chtest.Exec(t, c, "INSERT INTO "+db+".raw (ts, exporter_ip, flow_type, bytes, packets, src_port, src_site, dst_site) SELECT toDateTime64("+
-		fmt.Sprint(now.Unix())+", 9), toIPv6('192.0.2.1'), 'ipfix', 1, 1, 1000 + number, ['ams1', 'fra1', 'lon1'][number + 1], ['fra1', 'ams1', 'fra1'][number + 1] FROM numbers(3)")
-
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	ready := make(chan string, 1)
-	done := make(chan error, 1)
-	go func() { done <- run(ctx, cfg, func(a, _ string) { ready <- a }) }()
-	var base string
-	select {
-	case a := <-ready:
-		base = "http://" + a
-	case err := <-done:
-		t.Fatalf("run returned before listening: %v", err)
-	case <-time.After(15 * time.Second):
-		t.Fatal("run did not start listening")
-	}
-	// By source port the query reads raw, by site a rollup.
-	for _, dim := range []string{"src_port", "src_site"} {
-		q := fmt.Sprintf(`{"time_range": {"from": %q, "to": %q}, "metric": "flows", "dimensions": [%q]}`,
-			now.Add(-6*time.Hour).Format(time.RFC3339), now.Add(time.Hour).Format(time.RFC3339), dim)
-		for token, want := range map[string]int{opsToken: 3, "scoped-token": 2} {
-			code, body := post(t, base+"/v1/query/topn", token, q)
-			var got struct {
-				Data struct {
-					Rows []struct {
-						Other bool `json:"other"`
-					} `json:"rows"`
-				} `json:"data"`
-			}
-			if err := json.Unmarshal([]byte(body), &got); err != nil || code != 200 || len(got.Data.Rows) != want {
-				t.Errorf("%s by %s: %d %s; want %d rows", token, dim, code, body, want)
-			}
-		}
-	}
-	if code, body := get(t, base+"/v1/reference/devices", "scoped-token"); code != 403 {
-		t.Errorf("reference data for the scoped tenant: %d %s, want 403", code, body)
-	}
-}
-
-// TestTenantUsersCannotWrite: a tenant's user as docs/tenants.md creates it
-// may write an export's file (TestExports) but no table, and cannot raise
-// the limits its profile sets, although readonly = 2 lets it change other
-// settings.
-func TestTenantUsersCannotWrite(t *testing.T) {
+// TestQueryUserCannotWrite: the user docs/api-access.md creates may write an
+// export's file (TestExports) but no table, and cannot raise the limits its
+// profile sets, although readonly = 2 lets it change other settings.
+func TestQueryUserCannotWrite(t *testing.T) {
 	_, c, db := liveConfig(t)
-	var b [4]byte
-	_, _ = rand.Read(b[:])
-	o, _, err := chdsn.Options("tenant", createTenant(t, c, db, "w"+hex.EncodeToString(b[:]), nil), "")
+	o, _, err := chdsn.Options("clickhouse_dsn", queryUser(t, c, db, nil), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -620,12 +550,12 @@ func TestTenantUsersCannotWrite(t *testing.T) {
 	}
 	for _, setting := range []string{"max_execution_time = 3600", "max_memory_usage = 0", "max_rows_to_read = 0", "readonly = 0"} {
 		if err := one("SELECT 1 SETTINGS " + setting); err == nil {
-			t.Errorf("the tenant's user set %s", setting)
+			t.Errorf("the user set %s", setting)
 		}
 	}
 	for _, q := range []string{
 		"INSERT INTO " + db + ".ingest (ts, exporter_ip, flow_type, bytes, packets) VALUES (now64(9), toIPv6('192.0.2.1'), 'ipfix', 1, 1)",
-		"INSERT INTO " + db + ".export_jobs (tenant, id) VALUES ('x', 'y')",
+		"INSERT INTO " + db + ".export_jobs (id) VALUES ('x')",
 		"CREATE TABLE " + db + ".mine (x UInt8) ENGINE = Memory",
 	} {
 		if err := u.Do(context.Background(), ch.Query{Body: q}); !ch.IsErr(err, proto.ErrAccessDenied, proto.ErrReadonly) {
@@ -688,46 +618,19 @@ func exportCollection(t *testing.T, c *ch.Client, db string, s3 *chtest.S3) stri
 	return nc
 }
 
-// TestExports: a tenant set up as docs/tenants.md and docs/exports.md say
-// exports raw flows, and ClickHouse writes the file to object storage under
-// the tenant's key; the job is the tenant's alone. The default tenant,
-// whose user is read-only and lacks flow_export, gets an export that fails
+// TestExports: set up as docs/api-access.md and docs/exports.md say, an
+// export of raw flows is written by ClickHouse to object storage, under a
+// dated key, and every token sees the job. Without the grants it fails
 // saying so.
 func TestExports(t *testing.T) {
 	cfg, c, db := liveConfig(t)
 	chtest.RequireNamedCollections(t, c)
 	s3 := chtest.NewS3(t, c)
 	cfg.ExportNamedCollection = exportCollection(t, c, db, s3)
+	cfg.Tokens = append(cfg.Tokens, api.Token{Name: "noc", Token: secret.NewAPIToken("noc-token")})
 	now := time.Now().UTC().Truncate(time.Hour)
-	var rows []string
-	for i := range 10 {
-		rows = append(rows, fmt.Sprintf("(toDateTime64('%s', 9, 'UTC'), toIPv6('192.0.2.1'), 'ipfix', 100, 1, %d)",
-			now.Add(time.Duration(i)*time.Minute).Format("2006-01-02 15:04:05"), 1000+i))
-	}
-	chtest.Exec(t, c, "INSERT INTO "+db+".ingest (ts, exporter_ip, flow_type, bytes, packets, src_port) VALUES "+strings.Join(rows, ", "))
-	var b [4]byte
-	_, _ = rand.Read(b[:])
-	cfg.Tenants = []TenantConfig{{Name: "noc", ClickHouseMaxConns: 2, ClickHouseDSN: createTenant(t, c, db, "noc"+hex.EncodeToString(b[:]), nil)}}
-	cfg.Tokens = append(cfg.Tokens, api.Token{Name: "noc-token", Token: secret.NewAPIToken("noc-token"), Tenant: "noc"})
-
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	ready := make(chan string, 1)
-	done := make(chan error, 1)
-	go func() { done <- run(ctx, cfg, func(a, _ string) { ready <- a }) }()
-	var base string
-	select {
-	case a := <-ready:
-		base = "http://" + a
-	case err := <-done:
-		t.Fatalf("run returned before listening: %v", err)
-	case <-time.After(15 * time.Second):
-		t.Fatal("run did not start listening")
-	}
-	if _, body := get(t, base+"/v1/module", "noc-token"); !strings.Contains(body, `"capabilities":["exports"]`) {
-		t.Errorf("/v1/module: %s", body)
-	}
-	start := func(token string) string {
+	tenFlows(t, c, db, now)
+	start := func(base, token string) string {
 		t.Helper()
 		body := fmt.Sprintf(`{"time_range": {"from": %q, "to": %q}, "format": "csv", "filter": {"dimension": "src_port", "op": "not_in", "values": [1009]}}`,
 			now.Format(time.RFC3339), now.Add(time.Hour).Format(time.RFC3339))
@@ -738,7 +641,7 @@ func TestExports(t *testing.T) {
 		}
 		return r.Data.ID
 	}
-	wait := func(token, id string) api.WireExport {
+	wait := func(base, token, id string) api.WireExport {
 		t.Helper()
 		for range 200 {
 			code, resp := get(t, base+"/v1/exports/"+id, token)
@@ -755,10 +658,22 @@ func TestExports(t *testing.T) {
 		return api.WireExport{}
 	}
 
-	id := start("noc-token")
-	j := wait("noc-token", id)
-	key := "noc/" + time.Now().UTC().Format("2006-01-02") + "/" + id + ".csv"
-	if j.State != "done" || j.ObjectKey == nil || *j.ObjectKey != key || *j.Rows != 9 || j.CreatedBy != "noc-token" {
+	// liveConfig's user is read-only and lacks flow_export.
+	base := serveAPI(t, cfg)
+	denied := wait(base, opsToken, start(base, opsToken))
+	if denied.State != "failed" || denied.Error == nil || !strings.Contains(*denied.Error, "may not write exports") {
+		t.Errorf("without the grants: %+v", denied)
+	}
+
+	cfg.ClickHouseDSN = queryUser(t, c, db, nil)
+	base = serveAPI(t, cfg)
+	if _, body := get(t, base+"/v1/module", opsToken); !strings.Contains(body, `"capabilities":["exports"]`) {
+		t.Errorf("/v1/module: %s", body)
+	}
+	id := start(base, "noc-token")
+	j := wait(base, opsToken, id) // another token's job
+	key := time.Now().UTC().Format("2006-01-02") + "/" + id + ".csv"
+	if j.State != "done" || j.ObjectKey == nil || *j.ObjectKey != key || *j.Rows != 9 || j.CreatedBy != "noc" {
 		t.Fatalf("export: %+v (error %v)", j, j.Error)
 	}
 	file, ok := s3.Object(key)
@@ -766,46 +681,23 @@ func TestExports(t *testing.T) {
 		!strings.Contains(lines[1], `"192.0.2.1","","","ipfix"`) {
 		t.Errorf("the file at %s (%v): %d bytes, %q", key, s3.Keys(), len(file), file)
 	}
-	if code, _ := get(t, base+"/v1/exports/"+id, opsToken); code != 404 {
-		t.Errorf("another tenant's GET: %d", code)
-	}
-	if _, body := get(t, base+"/v1/exports", "noc-token"); !strings.Contains(body, `"id":"`+id+`"`) {
-		t.Errorf("noc's list: %s", body)
-	}
-	if _, body := get(t, base+"/v1/exports", opsToken); body != "{\"data\":[]}\n" {
-		t.Errorf("default's list: %s", body)
-	}
-
-	denied := wait(opsToken, start(opsToken))
-	if denied.State != "failed" || denied.Error == nil || !strings.Contains(*denied.Error, "may not write exports") {
-		t.Errorf("the default tenant's export: %+v", denied)
+	if _, body := get(t, base+"/v1/exports", opsToken); !strings.Contains(body, `"id":"`+id+`"`) || !strings.Contains(body, denied.ID) {
+		t.Errorf("the list: %s", body)
 	}
 	if keys := s3.Keys(); len(keys) != 1 {
-		t.Errorf("objects %v, want only noc's", keys)
-	}
-
-	cancel()
-	select {
-	case err := <-done:
-		if err != nil {
-			t.Errorf("run after cancel: %v", err)
-		}
-	case <-time.After(10 * time.Second):
-		t.Error("run did not return after cancel")
+		t.Errorf("objects %v, want only the finished export's", keys)
 	}
 }
 
-// TestRunRefusesABrokenTenant: a tenant whose user cannot connect stops
-// flow-api at startup.
-func TestRunRefusesABrokenTenant(t *testing.T) {
+// TestRunRefusesABrokenConnection: a user that cannot connect stops flow-api
+// at startup.
+func TestRunRefusesABrokenConnection(t *testing.T) {
 	cfg, _, db := liveConfig(t)
-	o := chtest.Options()
-	cfg.Tenants = []TenantConfig{{Name: "noc", ClickHouseMaxConns: 1,
-		ClickHouseDSN: secret.NewClickHouseDSN("clickhouse://nobody:wrong@" + o.Address + "/" + db)}}
+	cfg.ClickHouseDSN = secret.NewClickHouseDSN("clickhouse://nobody:wrong@" + chtest.Options().Address + "/" + db)
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	if err := run(ctx, cfg, nil); err == nil || !strings.Contains(err.Error(), "tenant noc") {
-		t.Errorf("run = %v, want the noc tenant's failure", err)
+	if err := run(ctx, cfg, nil); err == nil || strings.Contains(err.Error(), "wrong") {
+		t.Errorf("run = %v, want the connection's failure without its password", err)
 	}
 }
 

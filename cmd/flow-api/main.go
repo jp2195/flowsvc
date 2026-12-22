@@ -87,28 +87,23 @@ func run(ctx context.Context, cfg Config, onListen func(apiAddr, metricsAddr str
 	if err := api.CheckTokens(cfg.Tokens); err != nil {
 		return fmt.Errorf("api: %w", err)
 	}
-	conns, err := cfg.tenants()
+	defaultLimit(&cfg.RequestsPerSecond, &cfg.Burst)
+	opts, db, err := cfg.clickHouse()
 	if err != nil {
 		return err
 	}
-	// A pool per tenant, each checked before anything listens: a wrong
-	// password or missing grant fails here, not on a tenant's first query.
-	tenants := map[string]api.Tenant{}
-	var pings []health.Check
-	for _, tc := range conns {
-		pool, err := chpool.New(ctx, chpool.Options{ClientOptions: tc.opts, MaxConns: int32(tc.maxConns)})
-		if err != nil {
-			return fmt.Errorf("tenant %s: connect clickhouse: %w", tc.name, redact.Err(err))
-		}
-		defer pool.Close()
-		if err := checkSchema(ctx, pool, tc.db); err != nil {
-			return fmt.Errorf("tenant %s: %w", tc.name, err)
-		}
-		tenants[tc.name] = api.Tenant{Query: query.New(pool, tc.db), RequestsPerSecond: tc.rps, Burst: tc.burst, NoReference: tc.noRef}
-		pings = append(pings, func(ctx context.Context) error { return redact.Err(pool.Ping(ctx)) })
+	// Checked before anything listens: a wrong password or missing grant
+	// fails here, not on the first query.
+	pool, err := chpool.New(ctx, chpool.Options{ClientOptions: opts, MaxConns: int32(cfg.ClickHouseMaxConns)})
+	if err != nil {
+		return fmt.Errorf("connect clickhouse: %w", redact.Err(err))
 	}
-	// Reference data has a connection of its own, as a flow_ref user:
-	// tenants' users read flows and nothing else.
+	defer pool.Close()
+	if err := checkSchema(ctx, pool, db); err != nil {
+		return err
+	}
+	// Reference data has a connection of its own, as a flow_ref user: the
+	// user queries run as reads flows and nothing else.
 	refOpts, refDB, err := cfg.reference()
 	if err != nil {
 		return err
@@ -121,12 +116,15 @@ func run(ctx context.Context, cfg Config, onListen func(apiAddr, metricsAddr str
 	if err := checkSchema(ctx, refPool, refDB); err != nil {
 		return fmt.Errorf("reference: %w", err)
 	}
-	pings = append(pings, func(ctx context.Context) error { return redact.Err(refPool.Ping(ctx)) })
+	ready := health.All(
+		func(ctx context.Context) error { return redact.Err(pool.Ping(ctx)) },
+		func(ctx context.Context) error { return redact.Err(refPool.Ping(ctx)) })
 
 	// Export jobs are recorded through the reference connection too; the
-	// files are written by each tenant's own user.
+	// files are written by the user queries run as.
 	srv, err := api.NewServer(api.Options{
-		Tokens: cfg.Tokens, Version: buildinfo.Version, Tenants: tenants, CacheTTL: cfg.cacheTTL(),
+		Tokens: cfg.Tokens, Version: buildinfo.Version, Query: query.New(pool, db), CacheTTL: cfg.cacheTTL(),
+		RequestsPerSecond: *cfg.RequestsPerSecond, Burst: cfg.Burst,
 		Collectors: cfg.CollectorStatusURLs, CollectorTimeout: cfg.collectorTimeout(),
 		Reference: api.StoreReference(refdata.NewStore(refPool, refDB)), Logger: slog.Default(),
 		SavedQueries: savedqueries.NewStore(refPool, refDB), LinkedModules: cfg.LinkedModules,
@@ -143,9 +141,9 @@ func run(ctx context.Context, cfg Config, onListen func(apiAddr, metricsAddr str
 	// a link to one that is off is never drawn.
 	go srv.RunLinks(ctx)
 
-	// /readyz reports whether ClickHouse answers every tenant, at most
-	// once per cache period.
-	metricsMux, err := health.MetricsMux("flowsvc", "api", health.Cached(health.All(pings...)), srv.Metrics())
+	// /readyz reports whether ClickHouse answers on both connections, at
+	// most once per cache period.
+	metricsMux, err := health.MetricsMux("flowsvc", "api", health.Cached(ready), srv.Metrics())
 	if err != nil {
 		return fmt.Errorf("metrics: %w", err)
 	}
@@ -172,7 +170,7 @@ func run(ctx context.Context, cfg Config, onListen func(apiAddr, metricsAddr str
 	}()
 	apiErr := make(chan error, 1)
 	go func() { apiErr <- apiSrv.Serve(apiLn) }()
-	slog.Info("listening", "api", apiLn.Addr().String(), "metrics", metricsLn.Addr().String(), "tenants", len(tenants))
+	slog.Info("listening", "api", apiLn.Addr().String(), "metrics", metricsLn.Addr().String())
 	if onListen != nil {
 		onListen(apiLn.Addr().String(), metricsLn.Addr().String())
 	}

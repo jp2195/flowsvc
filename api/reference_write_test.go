@@ -17,7 +17,7 @@ func writeServer(t *testing.T, rec *recWriter) *Server {
 			{Name: "viewer", Token: apiToken(testToken)},
 			{Name: "ops-alice", Token: apiToken(editorToken), Role: RoleEditor},
 		},
-		Tenants: map[string]Tenant{DefaultTenant: {Query: fakeQuerier{}}}})
+		Query: fakeQuerier{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -27,8 +27,7 @@ func writeServer(t *testing.T, rec *recWriter) *Server {
 // TestEditRoutesAreEditorsOnly: a reader gets 403 from every route that
 // changes data, which the contract documents; an editor gets past it; no
 // other route documents a 403 it cannot send. An owned route's 403 is
-// driven by TestSavedQueryOwnership, a reference listing's by
-// TestTenantWithoutReference.
+// driven by TestSavedQueryOwnership.
 func TestEditRoutesAreEditorsOnly(t *testing.T) {
 	doc := loadContract(t)
 	s := writeServer(t, &recWriter{})
@@ -38,8 +37,8 @@ func TestEditRoutesAreEditorsOnly(t *testing.T) {
 		op := doc.Paths.Find(path).GetOperation(method)
 		documents := op.Responses.Status(403) != nil
 		if !rt.edits {
-			if documents != (rt.owned || rt.reference) {
-				t.Errorf("%s: documents a 403 %v, but can answer one %v", rt.pattern, documents, rt.owned || rt.reference)
+			if documents != rt.owned {
+				t.Errorf("%s: documents a 403 %v, but can answer one %v", rt.pattern, documents, rt.owned)
 			}
 			continue
 		}
@@ -62,32 +61,6 @@ func TestEditRoutesAreEditorsOnly(t *testing.T) {
 	}
 	if edits != 9 {
 		t.Errorf("%d edit routes, want 9", edits)
-	}
-}
-
-// TestTenantWithoutReference: a tenant refused reference data gets a 403 from
-// every route that reads or changes it, and from no other.
-func TestTenantWithoutReference(t *testing.T) {
-	s, err := NewServer(Options{
-		Tokens: []Token{
-			{Name: "all", Token: apiToken(testToken)},
-			{Name: "scoped", Token: apiToken("scoped-token"), Tenant: "scoped"}},
-		Tenants:   map[string]Tenant{DefaultTenant: {Query: fakeQuerier{}}, "scoped": {Query: fakeQuerier{}, NoReference: true}},
-		Reference: fakeRef{},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	for path, want := range map[string]int{
-		"/v1/reference/prefixes": 403, "/v1/reference/devices": 403, "/v1/reference/interfaces": 403,
-		"/v1/reference/imports": 403, "/v1/reference/coverage": 200, "/v1/dimensions": 200,
-	} {
-		if rec := send(s, "scoped-token", "GET", path, ""); rec.Code != want {
-			t.Errorf("%s: %d %s, want %d", path, rec.Code, rec.Body, want)
-		}
-		if rec := send(s, testToken, "GET", path, ""); rec.Code != 200 {
-			t.Errorf("%s for another tenant: %d %s", path, rec.Code, rec.Body)
-		}
 	}
 }
 

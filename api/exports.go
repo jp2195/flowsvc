@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
-	"slices"
 	"sync"
 	"time"
 
@@ -22,9 +21,9 @@ import (
 // ExportJobs records export jobs; *exports.Store is the real one.
 type ExportJobs interface {
 	Put(ctx context.Context, j exports.Job) error
-	// Get returns tenant's job id, or nil when tenant has none of that id.
-	Get(ctx context.Context, tenant, id string) (*exports.Job, error)
-	List(ctx context.Context, tenant string, limit int) ([]exports.Job, error)
+	// Get returns job id, or nil when there is none.
+	Get(ctx context.Context, id string) (*exports.Job, error)
+	List(ctx context.Context, limit int) ([]exports.Job, error)
 }
 
 // ExportOptions configures exports of raw flows to object storage.
@@ -41,9 +40,6 @@ type ExportOptions struct {
 	// Running is how many exports this process runs at once, and Waiting
 	// how many more may wait for one of those slots; past that a request
 	// is refused. 0 means DefaultExportsRunning and DefaultExportsWaiting.
-	// Each tenant may use an equal share of both, and always one: a share
-	// others leave idle stays free, so no tenant waits for another's
-	// exports to end while there are slots to go around.
 	Running, Waiting int
 }
 
@@ -67,7 +63,8 @@ const (
 // /v1/exports/{id} takes none.
 var exportsParams = []string{"limit"}
 
-// exporter runs exports in the background, a bounded number at once.
+// exporter runs exports in the background, a bounded number at once, in the
+// order they came.
 type exporter struct {
 	ExportOptions
 	logger *slog.Logger
@@ -78,25 +75,15 @@ type exporter struct {
 	stop context.CancelFunc
 	wg   sync.WaitGroup
 
-	// maxRunning and maxInFlight are one tenant's share of Running and of
-	// Running and Waiting together.
-	maxRunning, maxInFlight int
+	// slots holds one value for each export running. Waiting sends are
+	// served in order.
+	slots chan struct{}
 
 	mu       sync.Mutex
-	inFlight int
-	of       map[string]int // inFlight by tenant
-	running  map[string]int // exports holding a slot, by tenant
-	free     int            // slots no export holds
-	waiting  []*waiter      // oldest first
+	inFlight int // running and waiting
 }
 
-// waiter is an export waiting for a slot; got is closed when it has one.
-type waiter struct {
-	tenant string
-	got    chan struct{}
-}
-
-func newExporter(o ExportOptions, tenants int, logger *slog.Logger) *exporter {
+func newExporter(o ExportOptions, logger *slog.Logger) *exporter {
 	if o.Timeout <= 0 {
 		o.Timeout = DefaultExportTimeout
 	}
@@ -107,109 +94,54 @@ func newExporter(o ExportOptions, tenants int, logger *slog.Logger) *exporter {
 		o.Waiting = DefaultExportsWaiting
 	}
 	ctx, stop := context.WithCancel(context.Background())
-	share := func(n int) int { return max(1, n/max(1, tenants)) }
 	return &exporter{ExportOptions: o, logger: logger, now: time.Now, ctx: ctx, stop: stop,
-		maxRunning: share(o.Running), maxInFlight: share(o.Running + o.Waiting),
-		of: map[string]int{}, running: map[string]int{}, free: o.Running}
+		slots: make(chan struct{}, o.Running)}
 }
 
 // enabled reports whether an export may start.
 func (e *exporter) enabled() bool { return e.Jobs != nil && e.Collection != "" }
 
-// reserve takes a place for one more export of tenant's, or says why there
-// is none: this process has none left, tenant holds its share, or the
-// server is closing. Under mu, as close stops under it: no place is taken
-// once close waits.
-func (e *exporter) reserve(tenant string) (refused string) {
+// reserve takes a place for one more export, or reports that there is none
+// left or the server is closing. Under mu, as close stops under it: no place
+// is taken once close waits.
+func (e *exporter) reserve() bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	switch {
-	case e.inFlight >= e.Running+e.Waiting || e.ctx.Err() != nil:
-		return "this server is running as many exports as it can; try again later"
-	case e.of[tenant] >= e.maxInFlight:
-		return fmt.Sprintf("this tenant has %d exports running or waiting, which is as many as it may; try again when one is done", e.of[tenant])
+	if e.inFlight >= e.Running+e.Waiting || e.ctx.Err() != nil {
+		return false
 	}
 	e.inFlight++
-	e.of[tenant]++
 	e.wg.Add(1)
-	return ""
+	return true
 }
 
 // release gives back a place reserve took.
-func (e *exporter) release(tenant string) {
+func (e *exporter) release() {
 	e.mu.Lock()
 	e.inFlight--
-	if e.of[tenant]--; e.of[tenant] == 0 {
-		delete(e.of, tenant)
-	}
 	e.mu.Unlock()
 	e.wg.Done()
 }
 
-// acquire waits for a slot for one of tenant's exports, until ctx ends. The
-// caller gives it back with leave when acquire returns nil.
-func (e *exporter) acquire(ctx context.Context, tenant string) error {
-	w := &waiter{tenant: tenant, got: make(chan struct{})}
-	e.mu.Lock()
-	e.waiting = append(e.waiting, w)
-	e.dispatch()
-	e.mu.Unlock()
+// acquire waits for a slot until ctx ends. The caller gives it back with
+// leave when acquire returns nil.
+func (e *exporter) acquire(ctx context.Context) error {
 	select {
-	case <-w.got:
-	case <-ctx.Done():
-	}
-	if ctx.Err() == nil {
+	case e.slots <- struct{}{}:
+		// The slot may have come as the deadline passed: the export spent
+		// its time waiting all the same.
+		if err := ctx.Err(); err != nil {
+			e.leave()
+			return err
+		}
 		return nil
+	case <-ctx.Done():
+		return ctx.Err()
 	}
-	// The slot may have come as the deadline passed: the export spent its
-	// time waiting all the same.
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	if i := slices.Index(e.waiting, w); i >= 0 {
-		e.waiting = slices.Delete(e.waiting, i, i+1)
-	} else {
-		e.vacate(tenant)
-	}
-	return ctx.Err()
 }
 
 // leave gives back a slot acquire took.
-func (e *exporter) leave(tenant string) {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	e.vacate(tenant)
-}
-
-// vacate frees tenant's slot for the next export. Call it with mu held.
-func (e *exporter) vacate(tenant string) {
-	e.free++
-	if e.running[tenant]--; e.running[tenant] == 0 {
-		delete(e.running, tenant)
-	}
-	e.dispatch()
-}
-
-// dispatch gives each free slot to the export that has waited longest among
-// the tenants with the fewest running, passing over tenants at their share.
-// Call it with mu held.
-func (e *exporter) dispatch() {
-	for e.free > 0 {
-		next := -1
-		for i, w := range e.waiting {
-			if n := e.running[w.tenant]; n < e.maxRunning && (next < 0 || n < e.running[e.waiting[next].tenant]) {
-				next = i
-			}
-		}
-		if next < 0 {
-			return
-		}
-		w := e.waiting[next]
-		e.waiting = slices.Delete(e.waiting, next, next+1)
-		e.free--
-		e.running[w.tenant]++
-		close(w.got)
-	}
-}
+func (e *exporter) leave() { <-e.slots }
 
 // stamp sets j's updated_at to now, and past its previous one: a job's
 // rows are ordered by it, so each must be newer than the last.
@@ -228,21 +160,21 @@ func (e *exporter) record(j *exports.Job) {
 	ctx, cancel := context.WithTimeout(context.Background(), recordTimeout)
 	defer cancel()
 	if err := e.Jobs.Put(ctx, *j); err != nil {
-		e.logger.Error("export: record job state", "id", j.ID, "tenant", j.Tenant, "state", j.State, "err", redact.Err(err))
+		e.logger.Error("export: record job state", "id", j.ID, "state", j.State, "err", redact.Err(err))
 	}
 }
 
 // run carries out job, already recorded as queued and holding a place
-// from reserve, as tenant's Querier.
+// from reserve.
 func (e *exporter) run(j exports.Job, q Querier, req query.ExportRequest) {
-	defer e.release(j.Tenant)
+	defer e.release()
 	ctx, cancel := context.WithDeadline(e.ctx, j.Deadline)
 	defer cancel()
-	if err := e.acquire(ctx, j.Tenant); err != nil {
+	if err := e.acquire(ctx); err != nil {
 		e.fail(ctx, &j, err, "waiting for a free export slot")
 		return
 	}
-	defer e.leave(j.Tenant)
+	defer e.leave()
 	j.State, j.StartedAt = exports.Running, e.now().UTC()
 	e.record(&j)
 	res, err := q.Export(ctx, req)
@@ -254,9 +186,8 @@ func (e *exporter) run(j exports.Job, q Querier, req query.ExportRequest) {
 	e.record(&j)
 }
 
-// fail records j as failed for err, with a reason fit to show its tenant:
-// never ClickHouse's text. Anything not the request's or the tenant's
-// limits' doing is logged under a ref the reason names.
+// fail records j as failed for err, with a reason fit to show the caller:
+// never ClickHouse's text. Anything not the request's or a limit's doing is logged under a ref the reason names.
 func (e *exporter) fail(ctx context.Context, j *exports.Job, err error, waiting string) {
 	var limit *query.LimitError
 	var quota *query.QuotaError
@@ -272,16 +203,16 @@ func (e *exporter) fail(ctx context.Context, j *exports.Job, err error, waiting 
 	case query.IsInvalid(err):
 		reason = err.Error()
 	case errors.As(err, &limit):
-		reason = "the export exceeded this tenant's " + limit.Limit + " limit; narrow its time range or filter"
+		reason = "the export exceeded the " + limit.Limit + " limit; narrow its time range or filter"
 	case errors.As(err, &quota):
-		reason = "this tenant's query quota was used up, or it had too many queries running; try again later"
+		reason = "the query quota was used up, or too many queries were running; try again later"
 	case errors.As(err, &denied):
-		reason = "this tenant's ClickHouse user may not write exports: it needs the flow_export role and the export storage's grants"
+		reason = "flow-api's ClickHouse user may not write exports: it needs the flow_export role and the export storage's grants"
 	default:
 		var b [8]byte
 		_, _ = rand.Read(b[:])
 		ref := hex.EncodeToString(b[:])
-		e.logger.Error("export failed", "ref", ref, "id", j.ID, "tenant", j.Tenant, "caller", j.CreatedBy, "err", redact.Err(err))
+		e.logger.Error("export failed", "ref", ref, "id", j.ID, "caller", j.CreatedBy, "err", redact.Err(err))
 		reason = "internal error; the server log records the cause under ref=" + ref
 	}
 	j.State, j.Error, j.FinishedAt = exports.Failed, reason, e.now().UTC()
@@ -338,38 +269,36 @@ func (s *Server) handleStartExport(w http.ResponseWriter, r *http.Request) {
 		s.writeQueryError(w, r, err)
 		return
 	}
-	tenant, q := s.tenant(r)
-	if refused := e.reserve(tenant); refused != "" {
-		writeError(w, http.StatusTooManyRequests, ErrRateLimited, refused)
+	if !e.reserve() {
+		writeError(w, http.StatusTooManyRequests, ErrRateLimited, "this server is running as many exports as it can; try again later")
 		return
 	}
 	now := e.now().UTC()
 	j := exports.Job{
-		Tenant: tenant, ID: exports.NewID(), CreatedBy: Caller(r.Context()), State: exports.Queued, Format: body.Format,
+		ID: exports.NewID(), CreatedBy: Caller(r.Context()), State: exports.Queued, Format: body.Format,
 		From: body.TimeRange.From.UTC(), To: body.TimeRange.To.UTC(), CreatedAt: now, Deadline: now.Add(e.Timeout),
 	}
 	if body.Filter != nil {
 		b, _ := json.Marshal(body.Filter)
 		j.Filter = string(b)
 	}
-	j.ObjectKey = exports.ObjectKey(tenant, now, j.ID, j.Format)
+	j.ObjectKey = exports.ObjectKey(now, j.ID, j.Format)
 	e.stamp(&j)
 	ctx, cancel := context.WithTimeout(r.Context(), queryTimeout)
 	defer cancel()
 	if err := e.Jobs.Put(ctx, j); err != nil {
-		e.release(tenant)
+		e.release()
 		s.writeQueryError(w, r, err)
 		return
 	}
 	req := query.ExportRequest{TimeRange: body.TimeRange, Filter: body.Filter, Format: body.Format,
 		Collection: e.Collection, Key: j.ObjectKey}
-	go e.run(j, q, req)
+	go e.run(j, s.opts.Query, req)
 	w.Header().Set("Location", "/v1/exports/"+j.ID)
 	writeJSON(w, http.StatusAccepted, ExportResponse{Data: newWireExport(j)})
 }
 
-// handleExport answers GET /v1/exports/{id}. Another tenant's job is not
-// found, the same as one that does not exist.
+// handleExport answers GET /v1/exports/{id}.
 func (s *Server) handleExport(w http.ResponseWriter, r *http.Request) {
 	if _, err := params(r, nil); err != nil {
 		writeError(w, http.StatusBadRequest, ErrInvalidParam, err.Error())
@@ -378,23 +307,22 @@ func (s *Server) handleExport(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	var j *exports.Job
 	if s.exports.Jobs != nil && exports.ValidID(id) {
-		tenant, _ := s.tenant(r)
 		ctx, cancel := context.WithTimeout(r.Context(), queryTimeout)
 		defer cancel()
 		var err error
-		if j, err = s.exports.Jobs.Get(ctx, tenant, id); err != nil {
+		if j, err = s.exports.Jobs.Get(ctx, id); err != nil {
 			s.writeQueryError(w, r, err)
 			return
 		}
 	}
 	if j == nil {
-		writeError(w, http.StatusNotFound, ErrNotFound, "this tenant has no export with that id")
+		writeError(w, http.StatusNotFound, ErrNotFound, "no export with that id")
 		return
 	}
 	writeJSON(w, http.StatusOK, ExportResponse{Data: newWireExport(j.At(s.exports.now()))})
 }
 
-// handleExports answers GET /v1/exports: the tenant's newest exports.
+// handleExports answers GET /v1/exports: the newest exports.
 func (s *Server) handleExports(w http.ResponseWriter, r *http.Request) {
 	q, err := params(r, exportsParams)
 	var limit int
@@ -407,10 +335,9 @@ func (s *Server) handleExports(w http.ResponseWriter, r *http.Request) {
 	}
 	out := ExportsResponse{Data: []WireExport{}}
 	if s.exports.Jobs != nil {
-		tenant, _ := s.tenant(r)
 		ctx, cancel := context.WithTimeout(r.Context(), queryTimeout)
 		defer cancel()
-		jobs, err := s.exports.Jobs.List(ctx, tenant, limit)
+		jobs, err := s.exports.Jobs.List(ctx, limit)
 		if err != nil {
 			s.writeQueryError(w, r, err)
 			return

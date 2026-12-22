@@ -14,9 +14,9 @@ answers time-series, top-N and Sankey queries (`POST /v1/query/timeseries`,
 and raw flows where they must, and pages through raw flows
 (`GET /v1/flows`); `GET /v1/dimensions` lists what a query may ask for (and
 `/v1/dimensions/{dim}/values` completes a value as it is typed), and
-`/v1/openapi.yaml` is the contract. Each token belongs to a tenant whose
-queries run as its own ClickHouse user, under that user's settings profile
-and quota: see [docs/tenants.md](docs/tenants.md). `/v1/reference/*` lists
+`/v1/openapi.yaml` is the contract. Each token has its own
+request limit, and queries run as one read-only ClickHouse user under its
+settings profile and quota: see [docs/api-access.md](docs/api-access.md). `/v1/reference/*` lists
 reference data and its import history, and lets a token with `role:
 editor` add, change, remove and import it, each change recorded under the
 token's name; it uses a connection of its own as a `flow_ref` user
@@ -32,7 +32,7 @@ flow-api's `collector_status_urls`.
 `POST /v1/exports` has ClickHouse write a search's raw flows, up to a week,
 to a Parquet or CSV file in object storage in the background, followed at
 `GET /v1/exports/{id}`: see [docs/exports.md](docs/exports.md).
-`/v1/saved-queries` keeps each tenant's saved views of the flow UI, a name
+`/v1/saved-queries` keeps saved views of the flow UI for everyone, a name
 and the view's link, in `flows.saved_queries` through the same reference
 connection; any token may save one, and its creator or an editor change or
 delete it.

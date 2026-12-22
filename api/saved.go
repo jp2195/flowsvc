@@ -9,15 +9,15 @@ import (
 	"github.com/jp2195/flowsvc/savedqueries"
 )
 
-// SavedQueries keeps tenants' saved queries; *savedqueries.Store is the
-// real one.
+// SavedQueries keeps the saved queries; *savedqueries.Store is the real
+// one.
 type SavedQueries interface {
 	Put(ctx context.Context, q savedqueries.Query) error
-	// Get returns tenant's saved query id, or nil when tenant has none of
-	// that id, a deleted one included.
-	Get(ctx context.Context, tenant, id string) (*savedqueries.Query, error)
-	// List returns tenant's saved queries by name, at most limit.
-	List(ctx context.Context, tenant string, limit int) ([]savedqueries.Query, error)
+	// Get returns saved query id, or nil when there is none, a deleted one
+	// included.
+	Get(ctx context.Context, id string) (*savedqueries.Query, error)
+	// List returns the saved queries by name, at most limit.
+	List(ctx context.Context, limit int) ([]savedqueries.Query, error)
 }
 
 // savedQueryRequest is the body POST /v1/saved-queries and PUT
@@ -81,8 +81,8 @@ func checkSavedQuery(w http.ResponseWriter, body *savedQueryRequest) bool {
 	return true
 }
 
-// handleSavedQueries answers GET /v1/saved-queries: every saved query of
-// the caller's tenant, by name.
+// handleSavedQueries answers GET /v1/saved-queries: every saved query,
+// by name.
 func (s *Server) handleSavedQueries(w http.ResponseWriter, r *http.Request) {
 	if _, err := params(r, nil); err != nil {
 		writeError(w, http.StatusBadRequest, ErrInvalidParam, err.Error())
@@ -90,10 +90,9 @@ func (s *Server) handleSavedQueries(w http.ResponseWriter, r *http.Request) {
 	}
 	out := SavedQueriesResponse{Data: []WireSavedQuery{}}
 	if s.opts.SavedQueries != nil {
-		tenant, _ := s.tenant(r)
 		ctx, cancel := context.WithTimeout(r.Context(), queryTimeout)
 		defer cancel()
-		qs, err := s.opts.SavedQueries.List(ctx, tenant, savedqueries.MaxPerTenant)
+		qs, err := s.opts.SavedQueries.List(ctx, savedqueries.Max)
 		if err != nil {
 			s.writeQueryError(w, r, err)
 			return
@@ -105,8 +104,8 @@ func (s *Server) handleSavedQueries(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
-// handleSaveQuery answers POST /v1/saved-queries. Any token of the tenant
-// may save one, up to the tenant's limit.
+// handleSaveQuery answers POST /v1/saved-queries. Any token may
+// save one, up to savedqueries.Max.
 func (s *Server) handleSaveQuery(w http.ResponseWriter, r *http.Request) {
 	if s.savedOff(w) {
 		return
@@ -115,22 +114,21 @@ func (s *Server) handleSaveQuery(w http.ResponseWriter, r *http.Request) {
 	if !s.decode(w, r, &body) || !checkSavedQuery(w, &body) {
 		return
 	}
-	tenant, _ := s.tenant(r)
 	ctx, cancel := context.WithTimeout(r.Context(), queryTimeout)
 	defer cancel()
-	existing, err := s.opts.SavedQueries.List(ctx, tenant, savedqueries.MaxPerTenant)
+	existing, err := s.opts.SavedQueries.List(ctx, savedqueries.Max)
 	if err != nil {
 		s.writeQueryError(w, r, err)
 		return
 	}
-	if len(existing) >= savedqueries.MaxPerTenant {
+	if len(existing) >= savedqueries.Max {
 		writeError(w, http.StatusUnprocessableEntity, ErrLimitExceeded,
-			fmt.Sprintf("this tenant keeps %d saved queries, the most it may; delete one first", savedqueries.MaxPerTenant))
+			fmt.Sprintf("there are %d saved queries, the most there may be; delete one first", savedqueries.Max))
 		return
 	}
 	now, by := s.now().UTC(), Caller(r.Context())
 	q := savedqueries.Query{
-		Tenant: tenant, ID: savedqueries.NewID(), Name: body.Name, Link: body.Link,
+		ID: savedqueries.NewID(), Name: body.Name, Link: body.Link,
 		CreatedBy: by, CreatedAt: now, UpdatedBy: by, UpdatedAt: now,
 	}
 	if err := s.opts.SavedQueries.Put(ctx, q); err != nil {
@@ -141,23 +139,21 @@ func (s *Server) handleSaveQuery(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, SavedQueryResponse{Data: newWireSavedQuery(q)})
 }
 
-// ownSavedQuery returns the tenant's saved query the path names, when the
-// caller may change it: its creator, or an editor. It answers 404 for one
-// the tenant does not have (another tenant's included) and 403 for one the
-// caller may not change, and then returns nil.
+// ownSavedQuery returns the saved query the path names, when the caller
+// may change it: its creator, or an editor. It answers 404 when there is
+// none and 403 for one the caller may not change, and then returns nil.
 func (s *Server) ownSavedQuery(ctx context.Context, w http.ResponseWriter, r *http.Request) *savedqueries.Query {
 	id := r.PathValue("id")
 	var q *savedqueries.Query
 	if s.opts.SavedQueries != nil && savedqueries.ValidID(id) {
-		tenant, _ := s.tenant(r)
 		var err error
-		if q, err = s.opts.SavedQueries.Get(ctx, tenant, id); err != nil {
+		if q, err = s.opts.SavedQueries.Get(ctx, id); err != nil {
 			s.writeQueryError(w, r, err)
 			return nil
 		}
 	}
 	if q == nil {
-		writeError(w, http.StatusNotFound, ErrNotFound, "this tenant has no saved query with that id")
+		writeError(w, http.StatusNotFound, ErrNotFound, "no saved query with that id")
 		return nil
 	}
 	caller := Caller(r.Context())

@@ -25,3 +25,4 @@ may recreate `ingest_mv`, and a block inserted in between is lost.
 | `005-export-jobs.sql` | 5 to 6 | export_jobs, the state of each export of raw flows |
 | `006-saved-queries.sql` | 6 to 7 | saved_queries, each tenant's saved views of the flow UI |
 | `007-flow-direction.sql` | 7 to 8 | the rollups keep flow_direction, and ingress_metered tells which flows are reported twice |
+| `008-one-organization.sql` | 8 to 9 | export_jobs and saved_queries lose their tenant column |

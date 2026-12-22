@@ -14,7 +14,7 @@ func TestSchemaApply(t *testing.T) {
 	_, db := chtest.Require(t)
 	o := chtest.Options()
 	dsn := "clickhouse://" + o.User + ":" + o.Password + "@" + o.Address + "/" + db
-	for _, want := range []string{"(new)", "(was 8)"} {
+	for _, want := range []string{"(new)", "(was 9)"} {
 		var out bytes.Buffer
 		if code := run([]string{"schema", "apply", "-clickhouse", dsn}, &out, &out); code != 0 || !strings.Contains(out.String(), want) {
 			t.Fatalf("exit %d: %s; want %s", code, out.String(), want)

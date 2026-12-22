@@ -324,7 +324,7 @@ export const getReferenceImports = <ThrowOnError extends boolean = false>(option
 /**
  * How much traffic reference data describes.
  *
- * Over the last hours (from the hourly rollup, the current hour included): the bytes whose source and destination had a site, and how many exporters and interfaces seen in traffic have a name. Over the last hour (from raw flows): the busiest /24s and /48s whose addresses had no site, as source or destination; adding a prefix for one gives later flows a site. Runs as the caller's tenant, under its limits, like a query.
+ * Over the last hours (from the hourly rollup, the current hour included): the bytes whose source and destination had a site, and how many exporters and interfaces seen in traffic have a name. Over the last hour (from raw flows): the busiest /24s and /48s whose addresses had no site, as source or destination; adding a prefix for one gives later flows a site. Runs under the same limits as a query.
  *
  */
 export const getReferenceCoverage = <ThrowOnError extends boolean = false>(options?: Options<GetReferenceCoverageData, ThrowOnError>): RequestResult<GetReferenceCoverageResponses, GetReferenceCoverageErrors, ThrowOnError> => (options?.client ?? client).get<GetReferenceCoverageResponses, GetReferenceCoverageErrors, ThrowOnError>({
@@ -336,7 +336,7 @@ export const getReferenceCoverage = <ThrowOnError extends boolean = false>(optio
 /**
  * A dimension's values that saw traffic, for autocomplete.
  *
- * The busiest values of a dimension that match what was typed: from the last day of the hourly rollup for a dimension the rollups carry, from the last hour of raw flows otherwise. An integer or an address matches by prefix, any other string by any part, ignoring case; an exporter also matches by its name. Runs as the caller's tenant, under its limits, like a query.
+ * The busiest values of a dimension that match what was typed: from the last day of the hourly rollup for a dimension the rollups carry, from the last hour of raw flows otherwise. An integer or an address matches by prefix, any other string by any part, ignoring case; an exporter also matches by its name. Runs under the same limits as a query.
  *
  */
 export const getDimensionValues = <ThrowOnError extends boolean = false>(options: Options<GetDimensionValuesData, ThrowOnError>): RequestResult<GetDimensionValuesResponses, GetDimensionValuesErrors, ThrowOnError> => (options.client ?? client).get<GetDimensionValuesResponses, GetDimensionValuesErrors, ThrowOnError>({
@@ -348,7 +348,7 @@ export const getDimensionValues = <ThrowOnError extends boolean = false>(options
 /**
  * Every exporter seen in traffic, and whether its flows can be counted on.
  *
- * Each exporter with flows in the window, by address: its name and site from reference data, its flows and bytes per second over the window, and its last flow. From raw flows over the recent window (meta.recent_range, the last 10 minutes): the export protocols and sampling rates it sent, and so its state. From the collectors flow-api is configured to ask: the templates it holds, its decode errors and its template misses, null when no answering collector reports it. Runs as the caller's tenant, under its limits, like a query.
+ * Each exporter with flows in the window, by address: its name and site from reference data, its flows and bytes per second over the window, and its last flow. From raw flows over the recent window (meta.recent_range, the last 10 minutes): the export protocols and sampling rates it sent, and so its state. From the collectors flow-api is configured to ask: the templates it holds, its decode errors and its template misses, null when no answering collector reports it. Runs under the same limits as a query.
  *
  */
 export const getExporters = <ThrowOnError extends boolean = false>(options?: Options<GetExportersData, ThrowOnError>): RequestResult<GetExportersResponses, GetExportersErrors, ThrowOnError> => (options?.client ?? client).get<GetExportersResponses, GetExportersErrors, ThrowOnError>({
@@ -382,9 +382,9 @@ export const getExporterInterfaces = <ThrowOnError extends boolean = false>(opti
 });
 
 /**
- * The caller's tenant's exports, newest first.
+ * Exports, newest first.
  *
- * Each export the tenant started in the last 30 days, by any of its tokens, as GET /v1/exports/{id} shows it.
+ * Each export started in the last 30 days, with any token, as GET /v1/exports/{id} shows it.
  *
  */
 export const getExports = <ThrowOnError extends boolean = false>(options?: Options<GetExportsData, ThrowOnError>): RequestResult<GetExportsResponses, GetExportsErrors, ThrowOnError> => (options?.client ?? client).get<GetExportsResponses, GetExportsErrors, ThrowOnError>({
@@ -396,7 +396,7 @@ export const getExports = <ThrowOnError extends boolean = false>(options?: Optio
 /**
  * Start writing raw flows to a file in object storage.
  *
- * Every flow GET /v1/flows would page through for the same time range (at most a week) and filter, with the same fields, written oldest first to one Parquet or CSV file in the deployment's object storage. The export runs in the background as the caller's tenant, under its limits and quota like a query; follow it at the Location answered, GET /v1/exports/{id}. Any token of the tenant may start one. When the server has no export storage configured it answers 503, and /v1/module does not list the exports capability.
+ * Every flow GET /v1/flows would page through for the same time range (at most a week) and filter, with the same fields, written oldest first to one Parquet or CSV file in the deployment's object storage. The export runs in the background under the same limits and quota as a query; follow it at the Location answered, GET /v1/exports/{id}. Any token may start one. When the server has no export storage configured it answers 503, and /v1/module does not list the exports capability.
  *
  */
 export const startExport = <ThrowOnError extends boolean = false>(options: Options<StartExportData, ThrowOnError>): RequestResult<StartExportResponses, StartExportErrors, ThrowOnError> => (options.client ?? client).post<StartExportResponses, StartExportErrors, ThrowOnError>({
@@ -422,9 +422,9 @@ export const getExport = <ThrowOnError extends boolean = false>(options: Options
 });
 
 /**
- * The caller's tenant's saved queries, by name.
+ * Saved queries, by name.
  *
- * Every view of the flow UI the tenant's tokens have saved, ordered by name ignoring case. A tenant keeps at most 500.
+ * Every saved view of the flow UI, whoever saved it, ordered by name ignoring case. There are at most 500.
  *
  */
 export const getSavedQueries = <ThrowOnError extends boolean = false>(options?: Options<GetSavedQueriesData, ThrowOnError>): RequestResult<GetSavedQueriesResponses, GetSavedQueriesErrors, ThrowOnError> => (options?.client ?? client).get<GetSavedQueriesResponses, GetSavedQueriesErrors, ThrowOnError>({
@@ -436,7 +436,7 @@ export const getSavedQueries = <ThrowOnError extends boolean = false>(options?: 
 /**
  * Save a view of the flow UI under a name.
  *
- * A saved query is a name and the view's link, as the URL contract writes it: a path under /flows/ and its query string. Opening one is following its link, so any screen whose view round-trips through its URL can be saved, and a window ending now stays one. Any token of the tenant may save one. Names need not be unique.
+ * A saved query is a name and the view's link, as the URL contract writes it: a path under /flows/ and its query string. Opening one is following its link, so any screen whose view round-trips through its URL can be saved, and a window ending now stays one. Any token may save one. Names need not be unique.
  *
  */
 export const saveQuery = <ThrowOnError extends boolean = false>(options: Options<SaveQueryData, ThrowOnError>): RequestResult<SaveQueryResponses, SaveQueryErrors, ThrowOnError> => (options.client ?? client).post<SaveQueryResponses, SaveQueryErrors, ThrowOnError>({
