@@ -50,7 +50,9 @@ ClickHouse's to enforce:
   it uses and how many rows it reads;
 - a **quota** caps all of them together over time.
 
-Run this as an administrator, after `schema.sql` and `roles.sql`. Replace
+The [Helm chart's guide](../deploy/helm/README.md) creates this user and its
+profile, and there only the quota below is left to add. Otherwise run this
+as an administrator, after `schema.sql` and `roles.sql`. Replace
 `CHANGE-ME` with the password and choose the limits; the ones below are a
 starting point. The tests apply it as it stands, with only names, password
 and limits substituted.

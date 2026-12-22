@@ -20,13 +20,22 @@ CREATE ROLE IF NOT EXISTS flow_ref;
 
 CREATE USER flowsvc_writer IDENTIFIED BY 'CHANGE-ME-writer';
 GRANT flow_writer TO flowsvc_writer;
-CREATE USER flowsvc_api IDENTIFIED BY 'CHANGE-ME-api' SETTINGS readonly = 2;
+CREATE SETTINGS PROFILE flowsvc_api SETTINGS
+    readonly = 2,
+    max_execution_time = 30 CONST,
+    max_memory_usage = 4000000000 CONST,
+    max_rows_to_read = 2000000000 CONST;
+CREATE USER flowsvc_api IDENTIFIED BY 'CHANGE-ME-api' SETTINGS PROFILE 'flowsvc_api';
 GRANT flow_read, flow_export TO flowsvc_api;
 CREATE USER flowsvc_ref IDENTIFIED BY 'CHANGE-ME-ref';
 GRANT flow_ref TO flowsvc_ref;
 CREATE USER flowsvc_events IDENTIFIED BY 'CHANGE-ME-events' SETTINGS readonly = 2;
 GRANT flow_read TO flowsvc_events;
 ```
+
+The profile bounds what one query from the API or the UI may cost; choose the
+limits to suit your server. [API access and limits](../../docs/api-access.md)
+explains them and adds an hourly quota.
 
 The schema Job gives the roles their rights. It connects as a fifth user,
 `clickhouse.users.admin`, which must be able to create databases, users and
