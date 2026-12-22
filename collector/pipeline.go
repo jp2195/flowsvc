@@ -28,7 +28,8 @@ type Config struct {
 	// anywhere else are dropped before they are decoded, so they can reach
 	// neither the template and sampling stores nor the registry.
 	Allow []netip.Prefix
-	// MaxRecords flushes a batch at this many records. Default 1000.
+	// MaxRecords flushes a batch at this many records, or one more when the
+	// last is a bidirectional record's other half. Default 1000.
 	MaxRecords int
 	// MaxAge flushes a batch this long after its first record. Default
 	// 200ms.
@@ -50,6 +51,7 @@ const (
 	DropDecodeError         = "decode_error"
 	DropPublishBackpressure = "publish_backpressure"
 	DropPublishError        = "publish_error"
+	DropAckFailed           = "ack_failed"
 )
 
 // Collector holds the shared state of one collector process and its
@@ -63,6 +65,8 @@ type Collector struct {
 	publishErrorBatches, publishErrorFlows atomic.Uint64
 	openLimitFlushes                       atomic.Uint64
 	decodeErrorsBy                         [decode.ProtocolSFlowV5 + 1]atomic.Uint64
+	templatesRejected, ratesRejected       atomic.Uint64
+	flags                                  map[string]*atomic.Uint64 // by parse flag; fixed once made
 }
 
 // New returns a Collector.
@@ -82,7 +86,11 @@ func New(cfg Config) *Collector {
 	for i, p := range cfg.Allow {
 		cfg.Allow[i] = p.Masked()
 	}
-	return &Collector{cfg: cfg}
+	c := &Collector{cfg: cfg, flags: map[string]*atomic.Uint64{}}
+	for _, f := range mapping.Flags {
+		c.flags[f] = new(atomic.Uint64)
+	}
+	return c
 }
 
 // Stats are a collector's counters since it started.
@@ -100,6 +108,11 @@ type Stats struct {
 	// DecodeErrorsBy splits DecodeErrors by the protocol whose decoder
 	// rejected the datagram (decode.ProtocolUnknown: none would take it).
 	DecodeErrorsBy map[decode.Protocol]uint64
+	// TemplatesRejected and SamplingRatesRejected count what exporters
+	// announced and the stores had no room for.
+	TemplatesRejected, SamplingRatesRejected uint64
+	// ParseFlags counts records by each flag the mapper set on them.
+	ParseFlags map[string]uint64
 }
 
 // Stats returns the counters.
@@ -111,6 +124,12 @@ func (c *Collector) Stats() Stats {
 		PublishErrorBatches: c.publishErrorBatches.Load(), PublishErrorFlows: c.publishErrorFlows.Load(),
 		OpenLimitFlushes: c.openLimitFlushes.Load(),
 		DecodeErrorsBy:   map[decode.Protocol]uint64{},
+
+		TemplatesRejected: c.templatesRejected.Load(), SamplingRatesRejected: c.ratesRejected.Load(),
+		ParseFlags: map[string]uint64{},
+	}
+	for f, n := range c.flags {
+		s.ParseFlags[f] = n.Load()
 	}
 	for p := range c.decodeErrorsBy {
 		s.DecodeErrorsBy[decode.Protocol(p)] = c.decodeErrorsBy[p].Load()
@@ -211,8 +230,13 @@ func (p *Pipeline) Handle(d Datagram) {
 			e.lastTemplateMiss.Store(d.Received.UnixNano())
 		}
 	}
+	if pkt.TemplatesRejected > 0 {
+		c.templatesRejected.Add(uint64(pkt.TemplatesRejected))
+	}
 	if len(pkt.Options) > 0 {
-		c.cfg.Sampling.Learn(src, pkt.ObservationDomain, pkt.Options)
+		if n := c.cfg.Sampling.Learn(src, pkt.ObservationDomain, pkt.Options); n > 0 {
+			c.ratesRejected.Add(uint64(n))
+		}
 	}
 	if len(pkt.Records) == 0 {
 		return
@@ -221,26 +245,47 @@ func (p *Pipeline) Handle(d Datagram) {
 	recv := uint64(d.Received.UnixNano())
 	var ob *openBatch
 	var rate uint32
+	var flows uint64
 	for i := range pkt.Records {
+		rec := &pkt.Records[i]
 		if ob == nil {
 			ob = p.batch(key, d.Received)
 		}
-		if ob.n == len(ob.b.Records) {
-			ob.b.Records = append(ob.b.Records, new(flowv1.FlowRecord))
-		}
-		r := ob.b.Records[ob.n]
-		p.mapper.Map(r, pkt, &pkt.Records[i], src, recv)
+		r := ob.next()
+		p.mapper.Map(r, pkt, rec, src, recv)
 		rate = r.SamplingRate
+		p.countFlags(r)
 		ob.n++
+		flows++
+		// Before a flush: the reverse is read from r.
+		if back := ob.next(); p.mapper.MapReverse(back, r, rec) {
+			p.countFlags(back)
+			ob.n++
+			flows++
+		}
 		if ob.n >= c.cfg.MaxRecords {
 			p.flush(ob, d.Received)
 			ob = nil
 		}
 	}
-	c.flows.Add(uint64(len(pkt.Records)))
+	c.flows.Add(flows)
 	if e != nil {
-		e.flows.Add(uint64(len(pkt.Records)))
+		e.flows.Add(flows)
 		e.samplingRate.Store(rate)
+	}
+}
+
+// next is the first record of ob not in use.
+func (ob *openBatch) next() *flowv1.FlowRecord {
+	if ob.n == len(ob.b.Records) {
+		ob.b.Records = append(ob.b.Records, new(flowv1.FlowRecord))
+	}
+	return ob.b.Records[ob.n]
+}
+
+func (p *Pipeline) countFlags(r *flowv1.FlowRecord) {
+	for _, f := range r.ParseFlags {
+		p.c.flags[f].Add(1)
 	}
 }
 

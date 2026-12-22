@@ -44,7 +44,7 @@ func TestLoadConfig(t *testing.T) {
 	if len(cfg.Listeners) != 3 || cfg.Listeners[0].Addr != ":2055" || cfg.Listeners[2].Addr != ":6343" ||
 		cfg.Listeners[0].Sockets != runtime.NumCPU() || cfg.MetricsListen != "0.0.0.0:9480" ||
 		cfg.BatchRecords != 1000 || cfg.BatchMaxAge != 200*time.Millisecond || cfg.RecvBuffer != 32<<20 ||
-		cfg.TemplateExpiry != 30*time.Minute || cfg.SamplingExpiry != time.Hour {
+		cfg.TemplateExpiry != 6*time.Hour || cfg.SamplingExpiry != 6*time.Hour {
 		t.Errorf("defaults = %+v", cfg)
 	}
 	cfg, err = LoadConfig(writeFile(t, `collector_id: edge-1
@@ -144,17 +144,19 @@ func flows(n int) []flowgen.Flow {
 // sendFlows sends an exporter's templates, then n flows, to the collector.
 func (l *live) sendFlows(t *testing.T, e *flowgen.Exporter, n int) {
 	t.Helper()
+	l.send(t, e.Templates(time.Now()))
+	time.Sleep(20 * time.Millisecond)
+	l.send(t, e.Data(time.Now(), flows(n), 25)...)
+}
+
+func (l *live) send(t *testing.T, datagrams ...[]byte) {
+	t.Helper()
 	c, err := net.DialUDP("udp4", nil, net.UDPAddrFromAddrPort(l.ready.Listeners[0]))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer c.Close()
-	now := time.Now()
-	if _, err := c.Write(e.Templates(now)); err != nil {
-		t.Fatal(err)
-	}
-	time.Sleep(20 * time.Millisecond)
-	for _, dg := range e.Data(now, flows(n), 25) {
+	for _, dg := range datagrams {
 		if _, err := c.Write(dg); err != nil {
 			t.Fatal(err)
 		}
@@ -306,6 +308,33 @@ func TestShutdownFlushes(t *testing.T) {
 	if rs := l.records(t); len(rs) != 30 {
 		t.Errorf("%d records after shutdown, want the 30 held", len(rs))
 	}
+}
+
+// TestStateSurvivesRestart: a restarted collector decodes an exporter that
+// has not resent its templates, at the rate it announced before.
+func TestStateSurvivesRestart(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "state.json")
+	exp := &flowgen.Exporter{Protocol: flowgen.IPFIX, SamplingInterval: 50}
+	first := startLive(t, func(c *Config) { c.StateFile = file })
+	first.sendFlows(t, exp, 10)
+	if n := len(first.waitRecords(t, 10)); n != 10 {
+		t.Fatalf("%d records before the restart, want 10", n)
+	}
+	first.stop(t)
+
+	second := startLive(t, func(c *Config) { c.StateFile = file })
+	second.send(t, exp.Data(time.Now(), flows(10), 25)...)
+	rs := second.waitRecords(t, 10)
+	if len(rs) != 10 || rs[0].SamplingRate != 50 {
+		t.Fatalf("%d records after the restart, first %v; want 10 at 1 in 50", len(rs), rs)
+	}
+	second.stop(t)
+
+	// A damaged file costs the wait for templates, not the collector.
+	if err := os.WriteFile(file, []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	startLive(t, func(c *Config) { c.StateFile = file })
 }
 
 func grep(s, pattern string) string {

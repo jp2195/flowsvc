@@ -83,6 +83,25 @@ Tested in `TestMap` ("ICMP in the destination port").
 Exporters fill a next hop they do not know with 0.0.0.0 or ::. `mapping`
 treats an all-zero address as absent and leaves the field empty.
 
+### Which element a byte count is read from
+
+Exporters count bytes in different elements. `mapping` takes the first of
+these a record has, and the packet element beside it: octetDeltaCount (1),
+octetTotalCount (85), layer2OctetDeltaCount (352) and its total (353),
+initiatorOctets (231), then the counts after the exporter's own changes,
+postOctetDeltaCount (23) and its total (171), which are all an egress
+NetFlow v9 record may have. A record with none is stored with 0 bytes and
+flagged `no_byte_count`. Tested by `TestCounters`.
+
+### A bidirectional record is stored as two flows
+
+Firewalls export one record for both directions of a connection, counted in
+initiatorOctets and responderOctets (231, 232), and RFC 5103 exporters
+repeat an element under enterprise number 29305 for the reverse direction.
+`mapping` stores the reverse as a flow of its own, ends exchanged, flagged
+`biflow_reverse`. A connection with nothing sent back is one flow.
+Tested by `TestMapReverse`.
+
 ### Uptime-relative times wrap every 49.7 days
 
 NetFlow v5 and v9 give flow times as milliseconds since the exporter

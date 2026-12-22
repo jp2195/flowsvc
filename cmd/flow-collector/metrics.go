@@ -52,8 +52,11 @@ var (
 	dFlows        = desc("flows_total", "Flow records decoded and batched.")
 	dBatches      = desc("batches_total", "FlowBatches published.")
 	dDropped      = desc("dropped_datagrams_total", "Datagrams dropped, by reason.", "reason")
-	dDroppedFlows = desc("dropped_flows_total", "Flow records dropped with their batch, by reason.", "reason")
+	dDroppedFlows = desc("dropped_flows_total", "Flow records dropped with their batch, by reason. ack_failed: JetStream did not confirm the batch, and may or may not have it.", "reason")
 	dDecodeErrs   = desc("decode_errors_total", "Datagrams that did not decode, by the protocol that rejected them.", "protocol")
+	dFlags        = desc("parse_flags_total", "Flow records stored with each parse flag.", "flag")
+	dTplRejected  = desc("templates_rejected_total", "Templates not kept because a limit on the template store was reached. Their exporters' flows do not decode.")
+	dRateRejected = desc("sampling_rates_rejected_total", "Sampling rates not kept because a limit on them was reached. Flows that need one are stored unscaled.")
 	dOpenLimit    = desc("open_batch_limit_flushes_total", "Times a pipeline reached its open-batch bound and flushed early.")
 	dUntracked    = desc("untracked_datagrams_total", "Datagrams from sources the exporter registry had no room for.")
 	dTemplates    = desc("templates", "NetFlow v9 and IPFIX templates held.")
@@ -77,7 +80,7 @@ var (
 
 func (s *sources) Describe(ch chan<- *prometheus.Desc) {
 	for _, d := range []*prometheus.Desc{
-		dDatagrams, dFlows, dBatches, dDropped, dDroppedFlows, dDecodeErrs, dOpenLimit, dUntracked,
+		dDatagrams, dFlows, dBatches, dDropped, dDroppedFlows, dDecodeErrs, dFlags, dTplRejected, dRateRejected, dOpenLimit, dUntracked,
 		dTemplates, dRates, dPending, dPubFailed, dPubDup,
 		dSockPackets, dSockTrunc, dSockDrops, dRecvBuf,
 		dExpPackets, dExpFlows, dExpErrors, dExpMissing, dExpLastSeen, dExpRate,
@@ -105,12 +108,18 @@ func (s *sources) Collect(ch chan<- prometheus.Metric) {
 	for p, n := range st.DecodeErrorsBy {
 		counter(dDecodeErrs, n, p.String())
 	}
+	for f, n := range st.ParseFlags {
+		counter(dFlags, n, f)
+	}
+	counter(dTplRejected, st.TemplatesRejected)
+	counter(dRateRejected, st.SamplingRatesRejected)
 	counter(dOpenLimit, st.OpenLimitFlushes)
 	counter(dUntracked, s.registry.Untracked())
 	gauge(dTemplates, float64(s.templates.Len()))
 	gauge(dRates, float64(s.sampling.Len()))
 	ps := s.publisher.Stats()
 	gauge(dPending, float64(s.publisher.Pending()))
+	counter(dDroppedFlows, ps.FailedFlows, collector.DropAckFailed)
 	counter(dPubFailed, ps.Failed)
 	counter(dPubDup, ps.Duplicates)
 

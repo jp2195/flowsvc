@@ -217,17 +217,22 @@ func TestMap(t *testing.T) {
 				Bytes: 1000, Packets: 2, ParseFlags: []string{FlagSamplingUnknown}},
 		},
 		{
-			name:   "scaling past 64 bits clamps and is flagged",
+			name:   "more than one flow can carry is not counted, and is flagged",
 			packet: &decode.Packet{Protocol: decode.ProtocolIPFIX},
 			fields: []decode.Field{u64(ieOctetDeltaCount, 1<<62), u32(ieSamplingInterval, 8)},
 			want: &flowv1.FlowRecord{FlowType: flowv1.FlowType_FLOW_TYPE_IPFIX, TimeReceivedNs: received,
-				Bytes: ^uint64(0), SamplingRate: 8, ParseFlags: []string{FlagCounterOverflow}},
+				SamplingRate: 8, ParseFlags: []string{FlagCounterOverflow}},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			m := New(NewSampling(nil))
 			var got flowv1.FlowRecord
-			m.Map(&got, tc.packet, &decode.Record{Fields: tc.fields, Flags: tc.flags}, exporter, received)
+			// Most cases are about something else than the counters.
+			fields := append([]decode.Field{u32(ieOctetDeltaCount, 0)}, tc.fields...)
+			if slices.ContainsFunc(tc.fields, func(f decode.Field) bool { return f.ID == ieOctetDeltaCount }) {
+				fields = tc.fields
+			}
+			m.Map(&got, tc.packet, &decode.Record{Fields: fields, Flags: tc.flags}, exporter, received)
 			if !proto.Equal(&got, tc.want) {
 				t.Errorf("got  %v\nwant %v", &got, tc.want)
 			}
@@ -245,7 +250,7 @@ func TestMapResetsReusedRecord(t *testing.T) {
 		ip(ieSrcIPv6, "2001:db8::1"), ip(ieDstIPv6, "2001:db8::2"), ip(ieNextHopIPv4, "192.0.2.254"),
 		ip(ieBGPNextHopIPv4, "192.0.2.253"), u32(ieOctetDeltaCount, 1), u16(ieSrcPort, 1),
 	}}, exporter, received)
-	m.Map(&out, p, &decode.Record{Fields: []decode.Field{u32(ieSamplingInterval, 1)}}, exporter, received)
+	m.Map(&out, p, &decode.Record{Fields: []decode.Field{u32(ieSamplingInterval, 1), u32(ieOctetDeltaCount, 0)}}, exporter, received)
 	want := &flowv1.FlowRecord{FlowType: flowv1.FlowType_FLOW_TYPE_IPFIX, TimeReceivedNs: received, SamplingRate: 1}
 	if !proto.Equal(&out, want) {
 		t.Errorf("after reuse: %v", &out)
@@ -386,5 +391,108 @@ func TestSamplingLearnIsBounded(t *testing.T) {
 	}
 	if d := s.Learn(other, 0, opts(7, 8, 9)); d != 0 || s.Len() != 4 {
 		t.Errorf("after expiry: dropped = %d, Len = %d; want 0, 4", d, s.Len())
+	}
+}
+
+// TestCounters: bytes and packets come from whichever element an exporter
+// counts them in, and a record with none says so.
+func TestCounters(t *testing.T) {
+	p := &decode.Packet{Protocol: decode.ProtocolIPFIX}
+	m := New(NewSampling(map[netip.Addr]uint32{exporter: 10}))
+	for _, tc := range []struct {
+		name           string
+		fields         []decode.Field
+		bytes, packets uint64
+		flags          []string
+	}{
+		{"deltas", []decode.Field{u32(iePostOctetDeltaCount, 90), u32(ieOctetDeltaCount, 100), u32(iePacketDeltaCount, 1)}, 1000, 10, nil},
+		{"totals", []decode.Field{u64(ieOctetTotalCount, 100), u64(iePacketTotalCount, 1)}, 1000, 10, nil},
+		{"egress counts", []decode.Field{u32(iePostOctetDeltaCount, 100), u32(iePostPacketDeltaCount, 1)}, 1000, 10, nil},
+		{"layer 2 counts", []decode.Field{u64(ieLayer2OctetDeltaCount, 100), u64(iePacketDeltaCount, 1)}, 1000, 10, nil},
+		{"initiator counts", []decode.Field{u64(ieInitiatorOctets, 100), u64(ieInitiatorPackets, 1), u64(ieResponderOctets, 7)}, 1000, 10, nil},
+		{"none", []decode.Field{u32(iePacketDeltaCount, 1)}, 0, 10, []string{FlagNoByteCount}},
+		{"the most one flow carries", []decode.Field{u64(ieOctetDeltaCount, maxCount/10)}, maxCount / 10 * 10, 0, nil},
+		{"one more", []decode.Field{u64(ieOctetDeltaCount, maxCount/10+1), u64(iePacketDeltaCount, 1)}, 0, 10, []string{FlagCounterOverflow}},
+	} {
+		var got flowv1.FlowRecord
+		m.Map(&got, p, &decode.Record{Fields: tc.fields}, exporter, received)
+		if got.Bytes != tc.bytes || got.Packets != tc.packets || !slices.Equal(got.ParseFlags, tc.flags) {
+			t.Errorf("%s: %d bytes, %d packets, flags %v; want %d, %d, %v",
+				tc.name, got.Bytes, got.Packets, got.ParseFlags, tc.bytes, tc.packets, tc.flags)
+		}
+	}
+}
+
+func TestMapReverse(t *testing.T) {
+	p := &decode.Packet{Protocol: decode.ProtocolIPFIX}
+	m := New(NewSampling(map[netip.Addr]uint32{exporter: 2}))
+	ends := []decode.Field{
+		ip(ieSrcIPv4, "198.51.100.7"), ip(ieDstIPv4, "203.0.113.9"), u16(ieSrcPort, 50000), u16(ieDstPort, 443),
+		u8(ieProtocolIdentifier, 6), u32(ieIngressInterface, 1), u32(ieEgressInterface, 2),
+	}
+	rev := func(f decode.Field) decode.Field { f.Enterprise = penReverse; return f }
+	want := &flowv1.FlowRecord{
+		FlowType: flowv1.FlowType_FLOW_TYPE_IPFIX, TimeReceivedNs: received,
+		SrcAddr: mapped("::ffff:203.0.113.9"), DstAddr: mapped("::ffff:198.51.100.7"), SrcPort: 443, DstPort: 50000,
+		Proto: 6, InIf: 2, OutIf: 1, Etype: 0x0800, SamplingRate: 2, Bytes: 9000, Packets: 8, ParseFlags: []string{FlagReverse},
+	}
+	for _, tc := range []struct {
+		name   string
+		counts []decode.Field
+		want   *flowv1.FlowRecord
+	}{
+		{"initiator and responder", []decode.Field{u64(ieInitiatorOctets, 100), u64(ieResponderOctets, 4500), u64(ieInitiatorPackets, 1), u64(ieResponderPackets, 4)}, want},
+		{"RFC 5103", []decode.Field{u64(ieOctetDeltaCount, 100), rev(u64(ieOctetDeltaCount, 4500)), rev(u64(iePacketDeltaCount, 4))}, want},
+		{"nothing sent back", []decode.Field{u64(ieInitiatorOctets, 100), u64(ieResponderOctets, 0)}, nil},
+		{"one direction", []decode.Field{u64(ieOctetDeltaCount, 100)}, nil},
+		// The record counts one way in the usual elements, which would make
+		// a responder count beside them ambiguous.
+		{"both kinds of counter", []decode.Field{u64(ieOctetDeltaCount, 100), u64(ieResponderOctets, 4500)}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := &decode.Record{Fields: append(slices.Clone(ends), tc.counts...)}
+			var fwd flowv1.FlowRecord
+			m.Map(&fwd, p, rec, exporter, received)
+			if fwd.Bytes != 200 {
+				t.Errorf("forward bytes = %d, want 200", fwd.Bytes)
+			}
+			// Reused, as the pipeline does: nothing of the last flow stays.
+			got := flowv1.FlowRecord{NextHop: []byte{1}, TcpFlags: 2, IcmpType: 3}
+			ok := m.MapReverse(&got, &fwd, rec)
+			if ok != (tc.want != nil) {
+				t.Fatalf("MapReverse = %v", ok)
+			}
+			if ok && !proto.Equal(&got, tc.want) {
+				t.Errorf("got  %v\nwant %v", &got, tc.want)
+			}
+		})
+	}
+}
+
+// TestSamplingSaveRestore: rates survive a restart, those too old and those
+// announced again since excepted.
+func TestSamplingSaveRestore(t *testing.T) {
+	now := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
+	rates := func(id, rate uint32) []decode.OptionsRecord {
+		return []decode.OptionsRecord{{Scopes: []decode.Field{u32(ieSelectorID, id)}, Options: []decode.Field{u32(ieSamplingInterval, rate)}}}
+	}
+	old := NewSampling(nil)
+	old.now = func() time.Time { return now.Add(-2 * time.Hour) }
+	old.Learn(exporter, 0, rates(1, 10))
+	old.now = func() time.Time { return now }
+	old.Learn(exporter, 0, rates(2, 20))
+	old.Learn(exporter, 0, rates(3, 30))
+
+	s := NewSampling(nil)
+	s.now = func() time.Time { return now.Add(time.Minute) }
+	s.Learn(exporter, 0, rates(3, 31))
+	if n := s.Restore(old.Save(), now.Add(-time.Hour)); n != 1 {
+		t.Errorf("restored %d, want 1", n)
+	}
+	for id, want := range map[uint32]uint32{1: 0, 2: 20, 3: 31} {
+		// Domain 9 finds a sampler only through the cross-domain index.
+		if got := s.rate(exporter, 9, &decode.Record{Fields: []decode.Field{u32(ieSelectorID, id)}}); got != want {
+			t.Errorf("sampler %d: rate %d, want %d", id, got, want)
+		}
 	}
 }

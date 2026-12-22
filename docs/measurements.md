@@ -140,3 +140,36 @@ Where it gave way, and why, as far as these runs show:
 
 None of this is near the target; the gate run on a dedicated 8 vCPU host
 with `rmem_max` raised is what counts.
+
+## Storage
+
+What a flow costs on disk depends on how many AS numbers the traffic
+spans, because the rollups keep a row per exporter, interface pair, source
+and destination AS and protocol. `flowctl gen` sends from 16 ASes, so the
+dev stack's rollups are far smaller than a real network's.
+
+Measured 2026-12-21 against ClickHouse 26.8: an hour of 10,000 flows/s from
+10 exporters, two upstream and two inside interfaces each, random
+addresses, every table fully merged. *Edge* traffic has one AS at one end;
+*transit* has a remote AS at both. The k-th busiest AS gets a share of the
+flows near 1/k.
+
+| Traffic | `raw` | `rollup_1m` rows per flow | `rollup_1h` rows per flow | Rollup row |
+|---|---|---|---|---|
+| Edge, 16 ASes | 25 bytes | 0.004 | 0.0001 | 11-17 bytes |
+| Edge, 2,000 ASes | 26 bytes | 0.23 | 0.009 | 9-10 bytes |
+| Edge, 75,000 ASes | 26 bytes | 0.50 | 0.15 | 10 bytes |
+| Transit, 75,000 ASes | 29 bytes | 0.95 | 0.78 | 10-12 bytes |
+
+At a steady 10,000 flows/s and the default retention, that comes to:
+
+| Traffic | `raw`, 14 days | `rollup_1m`, 90 days | `rollup_1h`, 2 years |
+|---|---|---|---|
+| Edge, 2,000 ASes | 310 GB | 170 GB | 55 GB |
+| Edge, 75,000 ASes | 310 GB | 410 GB | 1.0 TB |
+| Transit, 75,000 ASes | 350 GB | 850 GB | 5.1 TB |
+
+It grows less than in proportion to the flow rate, as more flows share a
+key. On a network that carries transit, set the rollups' retention to what
+the disks hold (`ALTER TABLE ... MODIFY TTL`), or move old hours to object
+storage with `deploy/clickhouse/storage/tiered.sql`.

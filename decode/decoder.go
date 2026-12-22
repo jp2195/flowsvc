@@ -20,6 +20,16 @@ var ErrUnknownVersion = errors.New("decode: unknown export protocol version")
 // datagram must cost that datagram, never the process.
 var ErrDecoderPanic = errors.New("decode: decoder panicked")
 
+// ErrTooManyRecords is returned for a datagram of more than MaxRecords
+// records.
+var ErrTooManyRecords = errors.New("decode: too many records in one datagram")
+
+// MaxRecords is the most flow records one datagram may hold. A template may
+// describe a one-byte record, and a 64 KiB datagram of those would become
+// 65,000 stored rows; real records take tens of bytes, so even the largest
+// datagram of them stays under this.
+const MaxRecords = 4096
+
 // Error is a datagram that could not be decoded. Protocol says which decoder
 // rejected it (ProtocolUnknown with ErrUnknownVersion when none would take
 // it), and is the label the collector counts decode errors by.
@@ -153,6 +163,9 @@ func (d *Decoder) decodeNetFlow(version uint16) (*Packet, error) {
 	for _, s := range sets {
 		switch s := s.(type) {
 		case netflow.DataFlowSet:
+			if len(d.pkt.Records)+len(s.Records) > MaxRecords {
+				return d.fail(proto, ErrTooManyRecords)
+			}
 			for i := range s.Records {
 				d.pkt.Records = append(d.pkt.Records, Record{Fields: d.appendDataFields(s.Records[i].Values)})
 			}

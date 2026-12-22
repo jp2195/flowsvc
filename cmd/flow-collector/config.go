@@ -64,9 +64,15 @@ type Config struct {
 
 	// TemplateExpiry forgets a template the exporter has not resent in this
 	// long; SamplingExpiry does the same for a learned sampling rate.
-	// Exporters resend both every few minutes. Defaults 30m and 1h.
+	// Many exporters resend both only every 30 minutes, and a datagram or
+	// two of those may be lost. Default 6h each.
 	TemplateExpiry time.Duration `yaml:"template_expiry"`
 	SamplingExpiry time.Duration `yaml:"sampling_expiry"`
+	// StateFile keeps the templates and sampling rates across a restart.
+	// Without it, a restarted collector cannot decode an exporter's NetFlow
+	// v9 or IPFIX until the exporter resends its templates. Written every
+	// minute and at shutdown; its directory must exist and be writable.
+	StateFile string `yaml:"state_file"`
 	// MaxExporters bounds the exporter registry (and its metric series).
 	MaxExporters int `yaml:"max_exporters"`
 
@@ -122,10 +128,10 @@ func LoadConfig(path string) (Config, error) {
 		cfg.MaxPendingBytes = 64 << 20
 	}
 	if cfg.TemplateExpiry == 0 {
-		cfg.TemplateExpiry = 30 * time.Minute
+		cfg.TemplateExpiry = 6 * time.Hour
 	}
 	if cfg.SamplingExpiry == 0 {
-		cfg.SamplingExpiry = time.Hour
+		cfg.SamplingExpiry = 6 * time.Hour
 	}
 	if cfg.LogLevel == "" {
 		cfg.LogLevel = logging.LevelInfo

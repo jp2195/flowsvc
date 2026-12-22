@@ -109,7 +109,7 @@ message FlowRecord {
   uint32 forwarding_status = 27;
 
   // What the mapper could not represent in the typed fields above, one
-  // short snake_case token each, such as "sampling_unknown". Every flag the
-  // collector writes is also counted in its metrics.
+  // short snake_case token each, such as "sampling_unknown". README.md lists
+  // them. Every flag the collector writes is also counted in its metrics.
   repeated string parse_flags = 28;
 }
