@@ -39,7 +39,7 @@ done
 
 say "cluster"
 k3d cluster create "$cluster" --no-lb --kubeconfig-update-default=false --kubeconfig-switch-context=false \
-  --k3s-arg '--disable=traefik@server:0' --timeout 180s > /dev/null
+  --k3s-arg '--disable=traefik@server:0' --k3s-arg '--disable=metrics-server@server:0' --timeout 180s > /dev/null
 k3d kubeconfig get "$cluster" > "$KUBECONFIG"
 k3d image import -c "$cluster" "${images[@]}" > /dev/null
 # It exits 0 even when an image did not make it.
@@ -64,6 +64,9 @@ say "certificates"
 say "ClickHouse and NATS"
 kubectl create namespace data
 kubectl create namespace flowsvc
+# A pod is refused until its namespace has this, which takes a moment.
+kubectl wait --for=create serviceaccount/default -n data --timeout=60s
+kubectl wait --for=create serviceaccount/default -n flowsvc --timeout=60s
 tls_secret() { kubectl -n "$1" create secret generic "$2" --from-file=ca.crt="$work/ca.crt" --from-file=tls.crt="$work/$3.crt" --from-file=tls.key="$work/$3.key"; }
 tls_secret data nats-tls nats
 for u in flowctl flow-collector flow-writer flow-events; do tls_secret flowsvc "$u-tls" "$u"; done
