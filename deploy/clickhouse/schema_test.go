@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -445,64 +446,123 @@ func TestMigrationMatchesFresh(t *testing.T) {
 	}
 }
 
-// TestRIBFeed: feeds/rib_vantage.sql takes the reference router's current
-// Loc-RIB from Vantage's table, and when Vantage goes away rib_routes keeps
-// the last RIB and inserts carry on.
+// TestRIBFeed: on Vantage's own schema, feeds/rib_vantage.sql takes one
+// router's current Loc-RIB from one collector, and with none to take it
+// leaves rib_routes as it was.
 func TestRIBFeed(t *testing.T) {
 	c, db := chtest.Require(t)
 	_, vdb := chtest.Require(t)
 	deploy(t, c, db)
-	chtest.Exec(t, c, "CREATE DATABASE "+vdb)
-	read := func(f string) string {
+	read := func(f string) []string {
 		b, err := os.ReadFile(f)
 		if err != nil {
 			t.Fatal(err)
 		}
-		return strings.ReplaceAll(inDatabase(string(b), db), "vantage.", vdb+".")
+		s := strings.ReplaceAll(inDatabase(string(b), db), "vantage.", vdb+".")
+		return Statements(strings.ReplaceAll(s, "CREATE DATABASE IF NOT EXISTS vantage", "CREATE DATABASE IF NOT EXISTS "+vdb))
 	}
-	apply(t, c, Statements(read("testdata/vantage-route-unicast-current.sql")))
-	const a, b = "toIPv6('192.0.2.1')", "toIPv6('192.0.2.200')"
-	for _, row := range []string{
-		// Router A, the lowest address, current session 2.
-		"'c1', " + a + ", 'loc_rib', 2, 5, '198.51.100.0/24', 0, [64500, 64501], [1]",
-		"'c1', " + a + ", 'loc_rib', 2, 3, '198.51.100.0/24', 0, [65000], []", // an older version
-		"'c1', " + a + ", 'loc_rib', 2, 6, '2001:db8::/32', 0, [64500, 64502], []",
-		"'c1', " + a + ", 'loc_rib', 2, 7, '10.0.0.0/8', 0, [], []", // originated locally
-		"'c1', " + a + ", 'loc_rib', 2, 8, '203.0.113.0/24', 0, [64500, 64503], []",
-		"'c1', " + a + ", 'loc_rib', 2, 9, '203.0.113.0/24', 1, [], []", // then withdrawn
-		"'c1', " + a + ", 'loc_rib', 2, 10, 'not-a-prefix', 0, [64500], []",
-		// Router A's previous session, and its Adj-RIB-In: neither counts.
-		"'c1', " + a + ", 'loc_rib', 1, 1, '192.0.2.0/24', 0, [64999], []",
-		"'c1', " + a + ", 'in_pre', 2, 11, '100.64.0.0/10', 0, [64998], []",
-		// Router B, not the reference.
-		"'c1', " + b + ", 'loc_rib', 4, 1, '172.16.0.0/12', 0, [64997], []",
-	} {
-		chtest.Exec(t, c, "INSERT INTO "+vdb+".route_unicast_current (collector_id, router_ip, rib, session_id, seq, prefix, is_withdraw, as_path, communities) VALUES ("+row+")")
+	apply(t, c, read("testdata/vantage-schema.sql"))
+
+	// A session ID is its start in Unix nanoseconds, after its collector's.
+	start := time.Now().Add(-time.Hour).UnixNano()
+	const a, b, z = "192.0.2.1", "192.0.2.100", "192.0.2.200"
+	beat := func(collector, ago string) {
+		chtest.Exec(t, c, fmt.Sprintf("INSERT INTO %s.collector_beats (collector_id, started_at, beat_at, inserted_at) VALUES ('%s', fromUnixTimestamp64Nano(%d), now64(3), now64(3) - INTERVAL %s)",
+			vdb, collector, start-1, ago))
 	}
-	apply(t, c, Statements(read("feeds/rib_vantage.sql")))
-	refresh := func() {
-		chtest.Exec(t, c, "SYSTEM REFRESH VIEW "+db+".rib_feed")
-		chtest.Exec(t, c, "SYSTEM WAIT VIEW "+db+".rib_feed")
+	seq := 0
+	peer := func(collector, router, rd string, session int64, kind string) {
+		seq++
+		chtest.Exec(t, c, fmt.Sprintf("INSERT INTO %s.peer_events (collector_id, router_ip, peer_ip, rib, session_id, peer_session, seq, stream_seq, ts_router, ts_collector, kind, peer_rd) VALUES ('%s', '%s', '::', 'loc_rib', %d, 1, %d, %d, now64(6), now64(6), '%s', '%s')",
+			vdb, collector, router, start+session, seq, seq, kind, rd))
 	}
-	refresh()
-	want := "10.0.0.0/8 0 [] []|198.51.100.0/24 64501 [64500,64501] [1]|2001:db8::/32 64502 [64500,64502] []"
+	route := func(collector, router, rd, rib string, session int64, prefix string, pathID, withdraw int, path, communities string) {
+		seq++
+		chtest.Exec(t, c, fmt.Sprintf("INSERT INTO %s.route_unicast (collector_id, router_ip, peer_ip, rib, session_id, peer_session, seq, stream_seq, ts_router, ts_collector, family, prefix, path_id, is_withdraw, as_path, communities, peer_rd) VALUES ('%s', '%s', '::', '%s', %d, 1, %d, %d, now64(6), now64(6), 'ipv4u', '%s', %d, %d, %s, %s, '%s')",
+			vdb, collector, router, rib, start+session, seq, seq, prefix, pathID, withdraw, path, communities, rd))
+	}
+	beat("c1", "0 SECOND")
+	beat("c2", "0 SECOND")
+	beat("c3", "1 HOUR")
+
+	// Router B is the reference: the lowest address with a full table.
+	peer("c1", b, "", 1, "up")
+	route("c1", b, "", "loc_rib", 1, "192.0.2.0/24", 0, 0, "[64999]", "[]") // of the session before
+	peer("c1", b, "", 2, "up")
+	route("c1", b, "", "loc_rib", 2, "198.51.100.0/24", 0, 0, "[65000]", "[]") // an older version
+	route("c1", b, "", "loc_rib", 2, "198.51.100.0/24", 0, 0, "[64500, 64501]", "[1]")
+	route("c1", b, "", "loc_rib", 2, "2001:db8::/32", 1, 0, "[64500, 64511]", "[]")
+	route("c1", b, "", "loc_rib", 2, "2001:db8::/32", 2, 0, "[64500, 64502]", "[]") // a second, newer path
+	route("c1", b, "", "loc_rib", 2, "10.0.0.0/8", 0, 0, "[]", "[]")                // originated locally
+	route("c1", b, "", "loc_rib", 2, "203.0.113.0/24", 0, 0, "[64500, 64503]", "[]")
+	route("c1", b, "", "loc_rib", 2, "203.0.113.0/24", 0, 1, "[]", "[]") // withdrawn
+	route("c1", b, "", "loc_rib", 2, "not-a-prefix", 0, 0, "[64500]", "[]")
+	route("c1", b, "", "in_pre", 2, "100.64.0.0/10", 0, 0, "[64998]", "[]")
+	// A VRF of B's, whose prefixes are not the global table's.
+	peer("c1", b, "64500:1", 2, "up")
+	route("c1", b, "64500:1", "loc_rib", 2, "198.51.100.0/24", 0, 0, "[64996]", "[]")
+	// A second collector watches B, and has not seen its last changes. Its
+	// session is newer and its sequence numbers higher, which say nothing
+	// about c1's.
+	peer("c2", b, "", 9, "up")
+	for _, p := range []string{"198.51.100.0/24", "2001:db8::/32", "10.0.0.0/8", "172.31.0.0/16"} {
+		route("c2", b, "", "loc_rib", 9, p, 0, 0, "[64995]", "[]")
+	}
+	// Router A has a lower address and only part of a table.
+	peer("c1", a, "", 3, "up")
+	route("c1", a, "", "loc_rib", 3, "198.51.100.0/24", 0, 0, "[64994]", "[]")
+	// Router Z is as full as B, with a higher address.
+	peer("c1", z, "", 4, "up")
+	for _, p := range []string{"172.16.0.0/16", "172.17.0.0/16", "172.18.0.0/16", "172.19.0.0/16"} {
+		route("c1", z, "", "loc_rib", 4, p, 0, 0, "[64997]", "[]")
+	}
+	// A router below them all, on a collector not heard from for an hour.
+	peer("c3", "192.0.2.0", "", 5, "up")
+	for _, p := range []string{"172.20.0.0/16", "172.21.0.0/16", "172.22.0.0/16", "172.23.0.0/16"} {
+		route("c3", "192.0.2.0", "", "loc_rib", 5, p, 0, 0, "[64993]", "[]")
+	}
+
+	apply(t, c, read("feeds/rib_vantage.sql"))
+	refresh := func() error {
+		_ = c.Do(context.Background(), ch.Query{Body: "SYSTEM REFRESH VIEW " + db + ".rib_feed"})
+		return c.Do(context.Background(), ch.Query{Body: "SYSTEM WAIT VIEW " + db + ".rib_feed"})
+	}
 	rib := func() string {
 		return strings.Join(chtest.Strings(t, c, "SELECT concat_ws(' ', prefix, toString(origin_as), toString(as_path), toString(communities)) FROM "+db+".rib_routes ORDER BY prefix"), "|")
 	}
-	if got := rib(); got != want {
-		t.Errorf("rib_routes:\n%s\nwant\n%s", got, want)
+	check := func(when, want string) {
+		t.Helper()
+		if got := rib(); got != want {
+			t.Errorf("rib_routes %s:\n%s\nwant\n%s", when, got, want)
+		}
 	}
+	if err := refresh(); err != nil {
+		t.Fatal(err)
+	}
+	check("at first", "10.0.0.0/8 0 [] []|198.51.100.0/24 64501 [64500,64501] [1]|2001:db8::/32 64502 [64500,64502] []")
 
-	// Vantage goes away: the refresh fails, the RIB stays, and enrichment
-	// still uses it.
-	chtest.Exec(t, c, "DROP TABLE "+vdb+".route_unicast_current")
-	_ = c.Do(context.Background(), ch.Query{Body: "SYSTEM REFRESH VIEW " + db + ".rib_feed"})
-	_ = c.Do(context.Background(), ch.Query{Body: "SYSTEM WAIT VIEW " + db + ".rib_feed"})
-	if got := rib(); got != want {
-		t.Errorf("rib_routes after Vantage went away:\n%s\nwant it kept", got)
+	// c1 loses B: its routes are still stored, and no longer current. c2 has it.
+	peer("c1", b, "", 2, "down")
+	if err := refresh(); err != nil {
+		t.Fatal(err)
 	}
+	kept := "10.0.0.0/8 64995 [64995] []|172.31.0.0/16 64995 [64995] []|198.51.100.0/24 64995 [64995] []|2001:db8::/32 64995 [64995] []"
+	check("once c1 lost the router", kept)
+
+	// Every router goes: an empty RIB is not the news, so the last one stays,
+	// and enrichment still uses it.
+	peer("c2", b, "", 9, "down")
+	peer("c1", a, "", 3, "down")
+	peer("c1", z, "", 4, "down")
+	if err := refresh(); err == nil || !strings.Contains(err.Error(), "no live Loc-RIB") {
+		t.Errorf("a refresh with no live Loc-RIB: %v; want it to fail and say so", err)
+	}
+	check("with no live Loc-RIB", kept)
+	chtest.Exec(t, c, "DROP VIEW "+vdb+".route_unicast_state")
+	_ = refresh()
+	check("after Vantage went away", kept)
 	reload(t, c, db)
-	if got := enrichedRow(t, c, db, 0, 0); !strings.HasPrefix(got, "64501|64502|[64500,64502]|") {
+	if got := enrichedRow(t, c, db, 0, 0); !strings.HasPrefix(got, "64995|64995|[64995]|") {
 		t.Errorf("enrichment after Vantage went away: %s", got)
 	}
 }
