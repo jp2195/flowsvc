@@ -97,6 +97,7 @@ func run(ctx context.Context, cfg Config, onReady func(ready)) error {
 	}
 	templates := decode.NewTemplates()
 	sampling := mapping.NewSampling(cfg.SamplingRates)
+	loadState(cfg, templates, sampling, start)
 	registry := collector.NewRegistry(cfg.MaxExporters)
 	coll := collector.New(collector.Config{
 		Templates: templates, Sampling: sampling, Registry: registry, Publisher: pub,
@@ -160,7 +161,7 @@ func run(ctx context.Context, cfg Config, onReady func(ready)) error {
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		expire(ctx, cfg, templates, sampling)
+		maintain(ctx, cfg, templates, sampling)
 	}()
 	for _, s := range socks {
 		p := coll.NewPipeline()
@@ -180,6 +181,9 @@ func run(ctx context.Context, cfg Config, onReady func(ready)) error {
 
 	<-ctx.Done()
 	wg.Wait()
+	if err := saveState(cfg, templates, sampling); err != nil {
+		slog.Error("state not saved: the next start waits for exporters to resend their templates", "err", err)
+	}
 	fctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if err := pub.Flush(fctx); err != nil {
@@ -189,9 +193,9 @@ func run(ctx context.Context, cfg Config, onReady func(ready)) error {
 	return ctx.Err()
 }
 
-// expire forgets templates and sampling rates their exporters stopped
-// resending, logging each template by exporter.
-func expire(ctx context.Context, cfg Config, t *decode.Templates, s *mapping.Sampling) {
+// maintain forgets templates and sampling rates their exporters stopped
+// resending, logging each template by exporter, and saves the rest.
+func maintain(ctx context.Context, cfg Config, t *decode.Templates, s *mapping.Sampling) {
 	every := min(cfg.TemplateExpiry, cfg.SamplingExpiry) / 10
 	every = max(min(every, time.Minute), time.Second)
 	tk := time.NewTicker(every)
@@ -207,6 +211,9 @@ func expire(ctx context.Context, cfg Config, t *decode.Templates, s *mapping.Sam
 			}
 			if n := s.Expire(now.Add(-cfg.SamplingExpiry)); n > 0 {
 				slog.Info("sampling rates expired", "count", n)
+			}
+			if err := saveState(cfg, t, s); err != nil {
+				slog.Error("state not saved", "err", err)
 			}
 		}
 	}

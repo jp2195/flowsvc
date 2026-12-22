@@ -59,8 +59,10 @@ type Stats struct {
 	// Acked batches were stored by JetStream; Duplicates of them had a
 	// message ID it had already stored, and were not stored twice.
 	Acked, Duplicates uint64
-	// Failed batches got an error or no ack within AckTimeout.
-	Failed uint64
+	// Failed batches got an error or no ack within AckTimeout; FailedFlows
+	// are the flows in them. JetStream may have stored one whose ack was
+	// lost, so this counts what may be missing.
+	Failed, FailedFlows uint64
 	// Backpressure counts batches Publish refused with ErrBackpressure.
 	Backpressure uint64
 }
@@ -68,6 +70,7 @@ type Stats struct {
 type pending struct {
 	start time.Time
 	buf   *[]byte
+	flows int
 }
 
 // Publisher publishes FlowBatches to FLOWS asynchronously. It is safe for
@@ -84,7 +87,7 @@ type Publisher struct {
 	inflight map[*nats.Msg]pending
 	bytes    int64 // encoded size of everything in inflight
 
-	published, acked, duplicates, failed, backpressure atomic.Uint64
+	published, acked, duplicates, failed, failedFlows, backpressure atomic.Uint64
 }
 
 // NewPublisher returns a Publisher sending over nc.
@@ -162,11 +165,11 @@ func (p *Publisher) Publish(b *flowv1.FlowBatch) error {
 		}},
 	}
 	p.mu.Lock()
-	p.inflight[msg] = pending{start: time.Now(), buf: buf}
+	p.inflight[msg] = pending{start: time.Now(), buf: buf, flows: len(b.Records)}
 	p.bytes += int64(len(*buf))
 	p.mu.Unlock()
 	if _, err := p.js.PublishMsgAsync(msg); err != nil {
-		if p.take(msg) {
+		if _, ok := p.take(msg); ok {
 			p.failed.Add(1)
 		}
 		return fmt.Errorf("sink: publish: %w", err)
@@ -187,8 +190,8 @@ func (p *Publisher) buffer(n int) *[]byte {
 
 // take removes msg from the in-flight set and returns its buffer to the
 // pool. It reports whether msg was in flight, so a message JetStream
-// answers twice is counted once.
-func (p *Publisher) take(msg *nats.Msg) bool {
+// answers twice is counted once, and how many flows it held.
+func (p *Publisher) take(msg *nats.Msg) (flows int, ok bool) {
 	p.mu.Lock()
 	e, ok := p.inflight[msg]
 	if ok {
@@ -199,14 +202,14 @@ func (p *Publisher) take(msg *nats.Msg) bool {
 	if ok {
 		p.bufs.Put(e.buf)
 	}
-	return ok
+	return e.flows, ok
 }
 
 func (p *Publisher) onAck(_ jetstream.JetStream, msg *nats.Msg, ack *jetstream.PubAck) {
 	p.mu.Lock()
 	e, ok := p.inflight[msg]
 	p.mu.Unlock()
-	if !p.take(msg) {
+	if _, was := p.take(msg); !was {
 		return
 	}
 	p.acked.Add(1)
@@ -219,8 +222,9 @@ func (p *Publisher) onAck(_ jetstream.JetStream, msg *nats.Msg, ack *jetstream.P
 }
 
 func (p *Publisher) onErr(_ jetstream.JetStream, msg *nats.Msg, _ error) {
-	if p.take(msg) {
+	if flows, ok := p.take(msg); ok {
 		p.failed.Add(1)
+		p.failedFlows.Add(uint64(flows))
 	}
 }
 
@@ -242,6 +246,6 @@ func (p *Publisher) Flush(ctx context.Context) error {
 func (p *Publisher) Stats() Stats {
 	return Stats{
 		Published: p.published.Load(), Acked: p.acked.Load(), Duplicates: p.duplicates.Load(),
-		Failed: p.failed.Load(), Backpressure: p.backpressure.Load(),
+		Failed: p.failed.Load(), FailedFlows: p.failedFlows.Load(), Backpressure: p.backpressure.Load(),
 	}
 }

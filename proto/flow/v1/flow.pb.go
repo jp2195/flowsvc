@@ -242,8 +242,8 @@ type FlowRecord struct {
 	// status (forwarded, dropped, consumed), the rest the reason code.
 	ForwardingStatus uint32 `protobuf:"varint,27,opt,name=forwarding_status,json=forwardingStatus,proto3" json:"forwarding_status,omitempty"`
 	// What the mapper could not represent in the typed fields above, one
-	// short snake_case token each, such as "sampling_unknown". Every flag the
-	// collector writes is also counted in its metrics.
+	// short snake_case token each, such as "sampling_unknown". README.md lists
+	// them. Every flag the collector writes is also counted in its metrics.
 	ParseFlags    []string `protobuf:"bytes,28,rep,name=parse_flags,json=parseFlags,proto3" json:"parse_flags,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

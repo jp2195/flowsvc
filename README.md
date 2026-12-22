@@ -131,7 +131,9 @@ days move there. It needs the storage policy `flowsvc_tiered`;
 
 Flows are kept 14 days in `raw`, 90 days by the minute in `rollup_1m` and two
 years by the hour in `rollup_1h`; `ALTER TABLE ... MODIFY TTL` changes any of
-them.
+them. On a network whose traffic spans many ASes the rollups can take more
+disk than `raw`: [docs/measurements.md](docs/measurements.md#storage) has the
+sizes.
 
 An exporter that meters flows both entering and leaving its interfaces reports
 most of them twice. The API and the dashboards count each once. SQL of your own
@@ -272,8 +274,9 @@ batch_records: 1000
 batch_max_age: 200ms
 max_pending: 16384            # batches awaiting their ack; past it, batches are dropped and counted
 max_pending_bytes: 67108864   # the same, by size
-template_expiry: 30m
-sampling_expiry: 1h
+template_expiry: 6h           # forget what an exporter has not resent in this long
+sampling_expiry: 6h
+state_file: /var/lib/flowsvc/state.json   # keeps templates and sampling rates across a restart
 metrics_listen: 0.0.0.0:9480  # /metrics, /healthz, /readyz, /status
 ```
 
@@ -281,6 +284,24 @@ An exporter must always reach the same collector, because its templates
 live in that process: run collectors with host networking, or behind a load
 balancer that keeps the source address. `/status` lists every exporter with
 its protocol, templates, sampling rate, counts and errors.
+
+Without `state_file` a restarted collector cannot decode an exporter's
+NetFlow v9 or IPFIX until the exporter resends its templates, which many do
+only every 30 minutes; those flows are lost, and counted in
+`flowsvc_collector_template_missing_total`. Put the file on storage that
+outlives the process and belongs to one collector.
+
+Every flow the collector drops is counted by reason in
+`flowsvc_collector_dropped_flows_total`, and every one it stores with
+something missing in `flowsvc_collector_parse_flags_total`:
+
+| `parse_flags` | The flow's |
+|---|---|
+| `sampling_unknown` | counts are not scaled: its sampling rate is not known |
+| `no_byte_count` | bytes are 0: its record has no byte count the collector knows |
+| `counter_overflow` | bytes or packets are 0: scaled, they were more than any one flow carries (2^53) |
+| `biflow_reverse` | record described both directions, and this is the second; nothing is missing |
+| `sflow_header_truncated`, `sflow_header_unparsed` | addresses or ports may be missing: the sampled header ended early, or is of a protocol the collector does not read |
 
 ## Development
 
@@ -290,7 +311,7 @@ make test       # the tests with the race detector, as CI runs them
 make generate   # regenerate Go code from proto/ (pinned buf and protoc-gen-go)
 make fuzz       # every Fuzz target, FUZZTIME each (default 30s)
 make build      # every command into bin/
-make images     # the three container images
+make images     # the container images
 make ui         # build the UI into webui/dist, then `make build` embeds it
 make ui-test    # the UI's tests
 make ui-gen     # regenerate the UI's API client from api/openapi.yaml

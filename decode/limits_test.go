@@ -1,6 +1,7 @@
 package decode
 
 import (
+	"encoding/json"
 	"errors"
 	"testing"
 	"time"
@@ -114,5 +115,75 @@ func TestTemplateFieldLimit(t *testing.T) {
 		[]tfield{{id: 305, length: 4}, {id: 34, length: 4}, {id: 50, length: 4}})
 	if p := mustDecode(t, d, exporterA, ipfix(1, set(3, opts))); p.TemplatesRejected != 1 {
 		t.Errorf("options template of 2+3 fields: rejected = %d, want 1", p.TemplatesRejected)
+	}
+}
+
+// TestRecordLimit: a template of one-byte records cannot turn one datagram
+// into tens of thousands of flows.
+func TestRecordLimit(t *testing.T) {
+	d := NewDecoder(NewTemplates())
+	mustDecode(t, d, exporterA, ipfix(1, set(2, tmplWithFields(256, 1))))
+	if p := mustDecode(t, d, exporterA, ipfix(1, set(256, make([]byte, MaxRecords)))); len(p.Records) != MaxRecords {
+		t.Fatalf("at the limit: %d records, want %d", len(p.Records), MaxRecords)
+	}
+	if p, err := d.Decode(exporterA, ipfix(1, set(256, make([]byte, MaxRecords)), set(256, make([]byte, 4)))); !errors.Is(err, ErrTooManyRecords) || p != nil {
+		t.Errorf("over the limit: %v, %v; want ErrTooManyRecords", p, err)
+	}
+}
+
+func TestTotalFieldLimit(t *testing.T) {
+	store := NewTemplatesWithLimits(TemplateLimits{Total: 10, PerExporter: 10, Fields: 10, TotalFields: 10})
+	d := NewDecoder(store)
+	offer := func(id uint16, fields, rejected int) {
+		t.Helper()
+		if p := mustDecode(t, d, exporterA, netflowV9(1, set(0, tmplWithFields(id, fields)))); p.TemplatesRejected != rejected {
+			t.Errorf("template %d of %d fields: rejected = %d, want %d", id, fields, p.TemplatesRejected, rejected)
+		}
+	}
+	offer(256, 6, 0)
+	offer(257, 5, 1)
+	offer(257, 4, 0)
+	offer(256, 6, 0) // a refresh takes no more room
+	store.Expire(time.Now().Add(time.Hour))
+	offer(258, 10, 0)
+}
+
+// TestTemplatesSaveRestore: a restarted collector decodes with what the last
+// one had been sent, data and options templates of both protocols.
+func TestTemplatesSaveRestore(t *testing.T) {
+	old := NewTemplates()
+	now := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
+	old.now = func() time.Time { return now }
+	d := NewDecoder(old)
+	opts := ipfixOptionsTemplate(400, []tfield{{id: 302, length: 4}}, []tfield{{id: 305, length: 4}})
+	mustDecode(t, d, exporterA, ipfix(1, set(2, templateRecord(256, tfield{id: 1, length: 4}, tfield{id: 82, length: 0xffff})), set(3, opts)))
+	mustDecode(t, d, exporterA, netflowV9(1, set(0, tmplWithFields(256, 2))))
+	old.now = func() time.Time { return now.Add(-2 * time.Hour) }
+	mustDecode(t, d, exporterB, netflowV9(1, set(0, tmplWithFields(256, 2))))
+
+	b, err := json.Marshal(old.Save())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var saved []SavedTemplate
+	if err := json.Unmarshal(b, &saved); err != nil {
+		t.Fatal(err)
+	}
+	store := NewTemplates()
+	if n := store.Restore(saved, now.Add(-time.Hour)); n != 3 || store.Exporter(exporterB) != 0 {
+		t.Errorf("restored %d, exporter B has %d; want 3 and none, its template being too old", n, store.Exporter(exporterB))
+	}
+	d = NewDecoder(store)
+	p := mustDecode(t, d, exporterA, ipfix(1, set(256, []byte{0, 0, 0, 9, 3, 'a', 'b', 'c'}), set(400, []byte{0, 0, 0, 1, 0, 0, 0, 2})))
+	if p.TemplatesMissing != 0 || len(p.Records) != 1 || len(p.Options) != 1 || string(p.Records[0].Fields[1].Value) != "abc" {
+		t.Errorf("IPFIX after restore: %+v", p)
+	}
+	if p := mustDecode(t, d, exporterA, netflowV9(1, set(256, []byte{1, 2}))); len(p.Records) != 1 {
+		t.Errorf("NetFlow v9 after restore: %+v", p)
+	}
+	// What the exporter has sent since is newer than what was saved.
+	mustDecode(t, d, exporterA, netflowV9(1, set(0, tmplWithFields(256, 1))))
+	if n := store.Restore(saved, now.Add(-time.Hour)); n != 0 {
+		t.Errorf("restored %d over templates already held", n)
 	}
 }

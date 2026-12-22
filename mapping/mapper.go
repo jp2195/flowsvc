@@ -26,10 +26,26 @@ const (
 	// sFlow header flags through.
 	FlagSFlowHeaderTruncated = "sflow_header_truncated"
 	FlagSFlowHeaderUnparsed  = "sflow_header_unparsed"
-	// FlagCounterOverflow: scaling bytes or packets by the sampling rate
-	// overflowed 64 bits, and the count was clamped to the maximum.
+	// FlagCounterOverflow: bytes or packets, scaled by the sampling rate,
+	// came to more than one flow can carry (maxCount), and is stored as 0.
 	FlagCounterOverflow = "counter_overflow"
+	// FlagNoByteCount: the record carried no byte count in any element the
+	// mapper knows, so its bytes are 0.
+	FlagNoByteCount = "no_byte_count"
+	// FlagReverse: the record is the other direction of a bidirectional
+	// one, which was stored as two.
+	FlagReverse = "biflow_reverse"
 )
+
+// Flags lists every parse flag, for a series each.
+var Flags = []string{FlagSamplingUnknown, FlagSFlowHeaderTruncated, FlagSFlowHeaderUnparsed,
+	FlagCounterOverflow, FlagNoByteCount, FlagReverse}
+
+// maxCount is the most bytes or packets one record is believed to carry: 9
+// PB, two days of a 400 Gb/s port. Anything above is a broken counter or
+// rate, and storing it would swamp every total it falls in, or, near 2^64,
+// wrap the total around.
+const maxCount = 1 << 53
 
 // Mapper maps records for one goroutine. It holds no state of its own
 // beyond the shared Sampling store.
@@ -87,21 +103,21 @@ func (m *Mapper) Map(out *flowv1.FlowRecord, p *decode.Packet, rec *decode.Recor
 
 	out.TimeFlowStartNs, out.TimeFlowEndNs = flowTimes(p, &r)
 
-	// Counters, scaled by the sampling rate.
-	bytes := r.first64(ieOctetDeltaCount, ieOctetTotalCount)
-	packets := r.first64(iePacketDeltaCount, iePacketTotalCount)
-	rate := m.sampling.rate(exporter, p.ObservationDomain, rec)
-	out.SamplingRate = rate
-	if rate == 0 {
+	// Counters, scaled by the sampling rate: as metered; then of the frame
+	// rather than the packet; then a bidirectional record's forward half;
+	// then after the exporter's own changes, all that an egress record may
+	// have.
+	bytes, counted := r.first64(ieOctetDeltaCount, ieOctetTotalCount, ieLayer2OctetDeltaCount, ieLayer2OctetTotalCount,
+		ieInitiatorOctets, iePostOctetDeltaCount, iePostOctetTotalCount)
+	packets, _ := r.first64(iePacketDeltaCount, iePacketTotalCount, ieInitiatorPackets,
+		iePostPacketDeltaCount, iePostPacketTotalCount)
+	out.SamplingRate = m.sampling.rate(exporter, p.ObservationDomain, rec)
+	if out.SamplingRate == 0 {
 		out.ParseFlags = append(out.ParseFlags, FlagSamplingUnknown)
-		out.Bytes, out.Packets = bytes, packets
-	} else {
-		var ob, op bool
-		out.Bytes, ob = mulSat(bytes, uint64(rate))
-		out.Packets, op = mulSat(packets, uint64(rate))
-		if ob || op {
-			out.ParseFlags = append(out.ParseFlags, FlagCounterOverflow)
-		}
+	}
+	setCounts(out, bytes, packets)
+	if !counted {
+		out.ParseFlags = append(out.ParseFlags, FlagNoByteCount)
 	}
 
 	if rec.Flags&decode.FlagHeaderTruncated != 0 {
@@ -110,6 +126,68 @@ func (m *Mapper) Map(out *flowv1.FlowRecord, p *decode.Packet, rec *decode.Recor
 	if rec.Flags&decode.FlagHeaderUnparsed != 0 {
 		out.ParseFlags = append(out.ParseFlags, FlagSFlowHeaderUnparsed)
 	}
+}
+
+// bidirectional reports whether fs count a flow's other direction.
+func bidirectional(fs []decode.Field) bool {
+	for i := range fs {
+		if e, id := fs[i].Enterprise, fs[i].ID; e == penReverse || e == 0 && (id == ieResponderOctets || id == ieResponderPackets) {
+			return true
+		}
+	}
+	return false
+}
+
+// setCounts stores bytes and packets scaled by out's sampling rate, if it is
+// known.
+func setCounts(out *flowv1.FlowRecord, bytes, packets uint64) {
+	rate := uint64(max(out.SamplingRate, 1))
+	var ob, op bool
+	out.Bytes, ob = scale(bytes, rate)
+	out.Packets, op = scale(packets, rate)
+	if ob || op {
+		out.ParseFlags = append(out.ParseFlags, FlagCounterOverflow)
+	}
+}
+
+// MapReverse writes the other direction of rec into out and returns true, if
+// rec is a bidirectional record whose other direction carried traffic. fwd
+// is rec as Map wrote it: out is the same flow with its ends exchanged and
+// its own counters.
+//
+// Two forms are read: the initiator and responder counters of Cisco ASA and
+// others, and the reverse elements of RFC 5103.
+func (m *Mapper) MapReverse(out, fwd *flowv1.FlowRecord, rec *decode.Record) bool {
+	if !bidirectional(rec.Fields) {
+		return false
+	}
+	r := reader{fs: rec.Fields}
+	bytes, ok := r.reverse64(ieOctetDeltaCount, ieOctetTotalCount)
+	packets, okp := r.reverse64(iePacketDeltaCount, iePacketTotalCount)
+	if !ok && !okp && !r.has(ieOctetDeltaCount) && !r.has(ieOctetTotalCount) {
+		bytes, _ = r.first64(ieResponderOctets)
+		packets, _ = r.first64(ieResponderPackets)
+	}
+	if bytes == 0 && packets == 0 {
+		return false
+	}
+	reset(out)
+	out.FlowType, out.TimeReceivedNs = fwd.FlowType, fwd.TimeReceivedNs
+	out.TimeFlowStartNs, out.TimeFlowEndNs = fwd.TimeFlowStartNs, fwd.TimeFlowEndNs
+	out.SrcAddr, out.DstAddr = append(out.SrcAddr, fwd.DstAddr...), append(out.DstAddr, fwd.SrcAddr...)
+	out.SrcPort, out.DstPort = fwd.DstPort, fwd.SrcPort
+	out.InIf, out.OutIf = fwd.OutIf, fwd.InIf
+	out.SrcAs, out.DstAs = fwd.DstAs, fwd.SrcAs
+	out.SrcVlan, out.DstVlan = fwd.DstVlan, fwd.SrcVlan
+	out.Proto, out.IpTos, out.Etype = fwd.Proto, fwd.IpTos, fwd.Etype
+	out.FlowDirection, out.ForwardingStatus = fwd.FlowDirection, fwd.ForwardingStatus
+	out.SamplingRate = fwd.SamplingRate
+	out.ParseFlags = append(out.ParseFlags, FlagReverse)
+	if out.SamplingRate == 0 {
+		out.ParseFlags = append(out.ParseFlags, FlagSamplingUnknown)
+	}
+	setCounts(out, bytes, packets)
+	return true
 }
 
 // icmp fills ICMP type and code from, in order: the combined type-and-code
@@ -167,15 +245,13 @@ func reset(out *flowv1.FlowRecord) {
 	out.ParseFlags = flags
 }
 
-// mulSat multiplies, clamping at the maximum on overflow.
-func mulSat(a, b uint64) (uint64, bool) {
-	if a == 0 || b == 0 {
-		return 0, false
+// scale multiplies n by rate, at least 1. More than maxCount is not
+// believed: it is 0, and reported.
+func scale(n, rate uint64) (uint64, bool) {
+	if n > maxCount/rate {
+		return 0, true
 	}
-	if a > ^uint64(0)/b {
-		return ^uint64(0), true
-	}
-	return a * b, false
+	return n * rate, false
 }
 
 // unsigned reads an exported unsigned integer of 1 to 8 bytes (IPFIX
@@ -243,13 +319,25 @@ func (r *reader) first(ids ...uint16) uint32 {
 	return 0
 }
 
-func (r *reader) first64(ids ...uint16) uint64 {
+func (r *reader) first64(ids ...uint16) (uint64, bool) {
 	for _, id := range ids {
 		if v, ok := r.u64(id); ok {
-			return v
+			return v, true
 		}
 	}
-	return 0
+	return 0, false
+}
+
+// reverse64 is first64 over RFC 5103's reverse elements.
+func (r *reader) reverse64(ids ...uint16) (uint64, bool) {
+	for _, id := range ids {
+		for i := range r.fs {
+			if r.fs[i].ID == id && r.fs[i].Enterprise == penReverse {
+				return unsigned(r.fs[i].Value)
+			}
+		}
+	}
+	return 0, false
 }
 
 // addr appends the record's address for v4 or v6 to dst in flow.v1's

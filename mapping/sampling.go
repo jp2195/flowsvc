@@ -134,19 +134,8 @@ func (s *Sampling) Learn(exporter netip.Addr, domain uint32, opts []decode.Optio
 			k.sampler = id
 		}
 		s.mu.Lock()
-		lr := learnedRate{rate, s.now()}
-		stored := true
-		if _, known := s.learned[k]; known {
-			s.learned[k] = lr
-		} else if len(s.learned) < s.limits.Total && s.perExporter[exporter] < s.limits.PerExporter {
-			s.learned[k] = lr
-			s.perExporter[exporter]++
-		} else {
+		if !s.put(k, learnedRate{rate, s.now()}) {
 			dropped++
-			stored = false
-		}
-		if stored && k.sampler != 0 {
-			s.anyDomain[exporterSampler{exporter, k.sampler}] = lr
 		}
 		s.mu.Unlock()
 	}

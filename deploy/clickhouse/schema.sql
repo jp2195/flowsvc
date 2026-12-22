@@ -394,7 +394,8 @@ FROM flows.ingest AS i;
 -- rollup_1m and rollup_1h hold raw summed by minute and by hour over the
 -- dimensions most queries split or filter by: exporter, interfaces, AS
 -- numbers, protocol, sites, EtherType, flow direction. Ports and addresses stay in raw
--- alone, which keeps the rollups small. bytes and packets are already
+-- alone. How much smaller than raw that makes a rollup depends on how many
+-- ASes the traffic spans (docs/measurements.md). bytes and packets are already
 -- scaled by the sampling rate; flows counts flow records as exported.
 --
 -- The views run as whoever applied this file (DEFINER = CURRENT_USER),

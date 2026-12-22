@@ -51,6 +51,16 @@ const (
 	ieFlowStartDeltaMicros   uint16 = 158
 	ieFlowEndDeltaMicros     uint16 = 159
 	ieSystemInitTimeMillis   uint16 = 160
+	iePostOctetDeltaCount    uint16 = 23
+	iePostPacketDeltaCount   uint16 = 24
+	iePostOctetTotalCount    uint16 = 171
+	iePostPacketTotalCount   uint16 = 172
+	ieInitiatorOctets        uint16 = 231
+	ieResponderOctets        uint16 = 232
+	ieInitiatorPackets       uint16 = 298
+	ieResponderPackets       uint16 = 299
+	ieLayer2OctetDeltaCount  uint16 = 352
+	ieLayer2OctetTotalCount  uint16 = 353
 	ieICMPTypeIPv4           uint16 = 176
 	ieICMPCodeIPv4           uint16 = 177
 	ieICMPTypeIPv6           uint16 = 178
@@ -60,3 +70,7 @@ const (
 	ieSamplingPacketInterval uint16 = 305
 	ieSamplingPacketSpace    uint16 = 306
 )
+
+// penReverse is the enterprise number RFC 5103 gives the reverse direction
+// of a bidirectional flow: element n of it is element n seen the other way.
+const penReverse = 29305
