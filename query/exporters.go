@@ -133,7 +133,8 @@ type ExporterTraffic struct {
 	// silent in the recent window.
 	FlowTypes     []string
 	SamplingRates []uint64
-	// FlowsPerSecond and BytesPerSecond average the window.
+	// FlowsPerSecond and BytesPerSecond average the window: the flow
+	// records it sent, and the traffic they describe, each flow once.
 	FlowsPerSecond, BytesPerSecond float64
 	// LastSeen is the last flow's time: to the nanosecond when it was in
 	// the recent window, else the start of its minute.
@@ -186,11 +187,11 @@ func (q *Q) Exporter(ctx context.Context, r ExporterRequest) (*ExporterDetail, e
 	// finest granularity that keeps it under maxSeriesPoints.
 	gran, step := seriesGranularity(w)
 	value, _ := json.Marshal(ip.String())
-	ts, err := q.Timeseries(ctx, TimeseriesRequest{
+	ts, err := q.timeseries(ctx, TimeseriesRequest{
 		TimeRange:   TimeRange{From: ex.From, To: ex.To},
 		Granularity: gran, Metric: MetricFlows,
 		Filter: &Filter{Dimension: "exporter_ip", Op: OpIn, Values: []json.RawMessage{value}},
-	})
+	}, true)
 	if err != nil {
 		return nil, fmt.Errorf("query: exporter: %w", err)
 	}
@@ -246,11 +247,11 @@ func (q *Q) exporters(ctx context.Context, w time.Duration, only netip.Addr) (*E
 	secs := now.Sub(from).Seconds()
 	byIP := map[netip.Addr]*ExporterTraffic{}
 	err := q.rows(ctx, ch.Query{
-		Body: fmt.Sprintf("SELECT exporter_ip, sum(flows) AS f, sum(bytes) AS b, toUnixTimestamp(max(ts)) AS last, "+
+		Body: fmt.Sprintf("SELECT exporter_ip, sum(flows) AS f, sumIf(bytes, %[5]s) AS b, toUnixTimestamp(max(ts)) AS last, "+
 			"dictGetOrDefault('%[1]s.devices_dict', 'name', tuple(exporter_ip), '') AS name, "+
 			"dictGetOrDefault('%[1]s.devices_dict', 'site', tuple(exporter_ip), '') AS site "+
 			"FROM %[1]s.rollup_1m WHERE ts >= toDateTime(%[2]d, 'UTC') AND ts < toDateTime(%[3]d, 'UTC')%[4]s "+
-			"GROUP BY exporter_ip", q.db, from.Unix(), to.Unix(), filter),
+			"GROUP BY exporter_ip", q.db, from.Unix(), to.Unix(), filter, once(q.db, from, to)),
 		Parameters: p.list,
 	}, proto.Results{{Name: "exporter_ip", Data: &addr}, {Name: "f", Data: &flows}, {Name: "b", Data: &byts},
 		{Name: "last", Data: &last}, {Name: "name", Data: &name}, {Name: "site", Data: &site}}, func(i int) {

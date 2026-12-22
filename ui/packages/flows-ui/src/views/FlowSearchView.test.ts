@@ -41,6 +41,9 @@ let links: { id: string; url: string }[]
 let exportStates: ReturnType<typeof exportOf>[]
 let startFails: boolean
 beforeEach(() => {
+  // Times gain their date when the range spans midnight UTC, so the last
+  // hour must not.
+  vi.setSystemTime('2026-12-21T02:30:00Z')
   asked = []
   capabilities = []
   links = []

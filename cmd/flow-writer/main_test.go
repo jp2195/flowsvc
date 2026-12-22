@@ -177,7 +177,15 @@ func TestRun(t *testing.T) {
 	if code, body := get(t, base+"/readyz"); code != 200 {
 		t.Errorf("/readyz = %d %q", code, body)
 	}
-	_, metrics := get(t, base+"/metrics")
+	// The rows can be read a moment before the insert returns and is counted.
+	var metrics string
+	for {
+		_, metrics = get(t, base+"/metrics")
+		if strings.Contains(metrics, "flowsvc_writer_rows_total 3") || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
 	for _, want := range []string{
 		"flowsvc_writer_rows_total 3",
 		"flowsvc_writer_batches_total 1",

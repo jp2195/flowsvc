@@ -58,7 +58,7 @@ type Link struct {
 
 // Sankey runs r.
 func (q *Q) Sankey(ctx context.Context, r SankeyRequest) (*Sankey, error) {
-	pl, err := planQuery(r.TimeRange, "", r.Dimensions, minSankeyDims, maxSankeyDims, r.Metric, r.Filter)
+	pl, err := planQuery(q.db, r.TimeRange, "", r.Dimensions, minSankeyDims, maxSankeyDims, r.Metric, r.Filter)
 	if err != nil {
 		return nil, err
 	}

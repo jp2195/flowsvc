@@ -53,7 +53,7 @@ type Row struct {
 
 // TopN runs r.
 func (q *Q) TopN(ctx context.Context, r TopNRequest) (*TopN, error) {
-	pl, err := planQuery(r.TimeRange, "", r.Dimensions, 1, maxTopNDims, r.Metric, r.Filter)
+	pl, err := planQuery(q.db, r.TimeRange, "", r.Dimensions, 1, maxTopNDims, r.Metric, r.Filter)
 	if err != nil {
 		return nil, err
 	}

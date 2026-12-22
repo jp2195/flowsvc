@@ -68,7 +68,7 @@
           "editorType": "sql",
           "queryType": "sql",
           "format": 0,
-          "rawSql": "WITH top AS (\n  SELECT src_addr FROM flows.raw WHERE $__timeFilter(ts) AND replaceRegexpOne(toString(exporter_ip), '^::ffff:', '') IN (${exporter:singlequote})\n  GROUP BY src_addr ORDER BY sum(bytes) DESC LIMIT 10\n)\nSELECT toStartOfInterval(ts, toIntervalSecond(greatest(intDiv(${__interval_ms}, 1000), 1))) AS time, replaceRegexpOne(toString(src_addr), '^::ffff:', '') AS addr, sum(bytes) * 8 / greatest(intDiv(${__interval_ms}, 1000), 1) AS bps\nFROM flows.raw\nWHERE $__timeFilter(ts) AND ts < toStartOfInterval(now(), toIntervalSecond(greatest(intDiv(${__interval_ms}, 1000), 1))) AND replaceRegexpOne(toString(exporter_ip), '^::ffff:', '') IN (${exporter:singlequote}) AND src_addr IN top\nGROUP BY time, addr ORDER BY time",
+          "rawSql": "WITH top AS (\n  SELECT src_addr FROM flows.raw WHERE $__timeFilter(ts) AND (flow_direction != 1 OR (toDate(ts, 'UTC'), exporter_ip, in_if) NOT IN (SELECT day, exporter_ip, in_if FROM flows.ingress_metered WHERE day BETWEEN toDate($__fromTime, 'UTC') AND toDate($__toTime, 'UTC'))) AND replaceRegexpOne(toString(exporter_ip), '^::ffff:', '') IN (${exporter:singlequote})\n  GROUP BY src_addr ORDER BY sum(bytes) DESC LIMIT 10\n)\nSELECT toStartOfInterval(ts, toIntervalSecond(greatest(intDiv(${__interval_ms}, 1000), 1))) AS time, replaceRegexpOne(toString(src_addr), '^::ffff:', '') AS addr, sum(bytes) * 8 / greatest(intDiv(${__interval_ms}, 1000), 1) AS bps\nFROM flows.raw\nWHERE $__timeFilter(ts) AND (flow_direction != 1 OR (toDate(ts, 'UTC'), exporter_ip, in_if) NOT IN (SELECT day, exporter_ip, in_if FROM flows.ingress_metered WHERE day BETWEEN toDate($__fromTime, 'UTC') AND toDate($__toTime, 'UTC'))) AND ts < toStartOfInterval(now(), toIntervalSecond(greatest(intDiv(${__interval_ms}, 1000), 1))) AND replaceRegexpOne(toString(exporter_ip), '^::ffff:', '') IN (${exporter:singlequote}) AND src_addr IN top\nGROUP BY time, addr ORDER BY time",
           "refId": "A"
         }
       ],
@@ -129,7 +129,7 @@
           "editorType": "sql",
           "queryType": "sql",
           "format": 0,
-          "rawSql": "WITH top AS (\n  SELECT dst_addr FROM flows.raw WHERE $__timeFilter(ts) AND replaceRegexpOne(toString(exporter_ip), '^::ffff:', '') IN (${exporter:singlequote})\n  GROUP BY dst_addr ORDER BY sum(bytes) DESC LIMIT 10\n)\nSELECT toStartOfInterval(ts, toIntervalSecond(greatest(intDiv(${__interval_ms}, 1000), 1))) AS time, replaceRegexpOne(toString(dst_addr), '^::ffff:', '') AS addr, sum(bytes) * 8 / greatest(intDiv(${__interval_ms}, 1000), 1) AS bps\nFROM flows.raw\nWHERE $__timeFilter(ts) AND ts < toStartOfInterval(now(), toIntervalSecond(greatest(intDiv(${__interval_ms}, 1000), 1))) AND replaceRegexpOne(toString(exporter_ip), '^::ffff:', '') IN (${exporter:singlequote}) AND dst_addr IN top\nGROUP BY time, addr ORDER BY time",
+          "rawSql": "WITH top AS (\n  SELECT dst_addr FROM flows.raw WHERE $__timeFilter(ts) AND (flow_direction != 1 OR (toDate(ts, 'UTC'), exporter_ip, in_if) NOT IN (SELECT day, exporter_ip, in_if FROM flows.ingress_metered WHERE day BETWEEN toDate($__fromTime, 'UTC') AND toDate($__toTime, 'UTC'))) AND replaceRegexpOne(toString(exporter_ip), '^::ffff:', '') IN (${exporter:singlequote})\n  GROUP BY dst_addr ORDER BY sum(bytes) DESC LIMIT 10\n)\nSELECT toStartOfInterval(ts, toIntervalSecond(greatest(intDiv(${__interval_ms}, 1000), 1))) AS time, replaceRegexpOne(toString(dst_addr), '^::ffff:', '') AS addr, sum(bytes) * 8 / greatest(intDiv(${__interval_ms}, 1000), 1) AS bps\nFROM flows.raw\nWHERE $__timeFilter(ts) AND (flow_direction != 1 OR (toDate(ts, 'UTC'), exporter_ip, in_if) NOT IN (SELECT day, exporter_ip, in_if FROM flows.ingress_metered WHERE day BETWEEN toDate($__fromTime, 'UTC') AND toDate($__toTime, 'UTC'))) AND ts < toStartOfInterval(now(), toIntervalSecond(greatest(intDiv(${__interval_ms}, 1000), 1))) AND replaceRegexpOne(toString(exporter_ip), '^::ffff:', '') IN (${exporter:singlequote}) AND dst_addr IN top\nGROUP BY time, addr ORDER BY time",
           "refId": "A"
         }
       ],
@@ -190,7 +190,7 @@
           "editorType": "sql",
           "queryType": "sql",
           "format": 1,
-          "rawSql": "SELECT replaceRegexpOne(toString(src_addr), '^::ffff:', '') AS source, replaceRegexpOne(toString(dst_addr), '^::ffff:', '') AS destination, proto, dst_port,\n       if(argMax(src_site, ts) = '', '(no site)', argMax(src_site, ts)) AS src_site, if(argMax(dst_site, ts) = '', '(no site)', argMax(dst_site, ts)) AS dst_site,\n       sum(bytes) AS total_bytes, sum(packets) AS total_packets, count() AS total_flows,\n       sum(bytes) * 8 / greatest(dateDiff('second', $__fromTime, $__toTime), 1) AS avg_bps\nFROM flows.raw\nWHERE $__timeFilter(ts) AND replaceRegexpOne(toString(exporter_ip), '^::ffff:', '') IN (${exporter:singlequote})\nGROUP BY src_addr, dst_addr, proto, dst_port\nORDER BY total_bytes DESC LIMIT 50",
+          "rawSql": "SELECT replaceRegexpOne(toString(src_addr), '^::ffff:', '') AS source, replaceRegexpOne(toString(dst_addr), '^::ffff:', '') AS destination, proto, dst_port,\n       if(argMax(src_site, ts) = '', '(no site)', argMax(src_site, ts)) AS src_site, if(argMax(dst_site, ts) = '', '(no site)', argMax(dst_site, ts)) AS dst_site,\n       sum(bytes) AS total_bytes, sum(packets) AS total_packets, count() AS total_flows,\n       sum(bytes) * 8 / greatest(dateDiff('second', $__fromTime, $__toTime), 1) AS avg_bps\nFROM flows.raw\nWHERE $__timeFilter(ts) AND (flow_direction != 1 OR (toDate(ts, 'UTC'), exporter_ip, in_if) NOT IN (SELECT day, exporter_ip, in_if FROM flows.ingress_metered WHERE day BETWEEN toDate($__fromTime, 'UTC') AND toDate($__toTime, 'UTC'))) AND replaceRegexpOne(toString(exporter_ip), '^::ffff:', '') IN (${exporter:singlequote})\nGROUP BY src_addr, dst_addr, proto, dst_port\nORDER BY total_bytes DESC LIMIT 50",
           "refId": "A"
         }
       ],
@@ -277,7 +277,7 @@
           "editorType": "sql",
           "queryType": "sql",
           "format": 1,
-          "rawSql": "SELECT replaceRegexpOne(toString(src_addr), '^::ffff:', '') AS source, if(argMax(src_site, ts) = '', '(no site)', argMax(src_site, ts)) AS site, argMax(src_role, ts) AS role, argMax(src_as, ts) AS asn,\n       sum(bytes) AS total_bytes, sum(bytes) * 8 / greatest(dateDiff('second', $__fromTime, $__toTime), 1) AS avg_bps\nFROM flows.raw WHERE $__timeFilter(ts) AND replaceRegexpOne(toString(exporter_ip), '^::ffff:', '') IN (${exporter:singlequote})\nGROUP BY src_addr ORDER BY total_bytes DESC LIMIT 25",
+          "rawSql": "SELECT replaceRegexpOne(toString(src_addr), '^::ffff:', '') AS source, if(argMax(src_site, ts) = '', '(no site)', argMax(src_site, ts)) AS site, argMax(src_role, ts) AS role, argMax(src_as, ts) AS asn,\n       sum(bytes) AS total_bytes, sum(bytes) * 8 / greatest(dateDiff('second', $__fromTime, $__toTime), 1) AS avg_bps\nFROM flows.raw WHERE $__timeFilter(ts) AND (flow_direction != 1 OR (toDate(ts, 'UTC'), exporter_ip, in_if) NOT IN (SELECT day, exporter_ip, in_if FROM flows.ingress_metered WHERE day BETWEEN toDate($__fromTime, 'UTC') AND toDate($__toTime, 'UTC'))) AND replaceRegexpOne(toString(exporter_ip), '^::ffff:', '') IN (${exporter:singlequote})\nGROUP BY src_addr ORDER BY total_bytes DESC LIMIT 25",
           "refId": "A"
         }
       ],
@@ -340,7 +340,7 @@
           "editorType": "sql",
           "queryType": "sql",
           "format": 1,
-          "rawSql": "SELECT replaceRegexpOne(toString(dst_addr), '^::ffff:', '') AS destination, if(argMax(dst_site, ts) = '', '(no site)', argMax(dst_site, ts)) AS site, argMax(dst_role, ts) AS role, argMax(dst_as, ts) AS asn,\n       sum(bytes) AS total_bytes, sum(bytes) * 8 / greatest(dateDiff('second', $__fromTime, $__toTime), 1) AS avg_bps\nFROM flows.raw WHERE $__timeFilter(ts) AND replaceRegexpOne(toString(exporter_ip), '^::ffff:', '') IN (${exporter:singlequote})\nGROUP BY dst_addr ORDER BY total_bytes DESC LIMIT 25",
+          "rawSql": "SELECT replaceRegexpOne(toString(dst_addr), '^::ffff:', '') AS destination, if(argMax(dst_site, ts) = '', '(no site)', argMax(dst_site, ts)) AS site, argMax(dst_role, ts) AS role, argMax(dst_as, ts) AS asn,\n       sum(bytes) AS total_bytes, sum(bytes) * 8 / greatest(dateDiff('second', $__fromTime, $__toTime), 1) AS avg_bps\nFROM flows.raw WHERE $__timeFilter(ts) AND (flow_direction != 1 OR (toDate(ts, 'UTC'), exporter_ip, in_if) NOT IN (SELECT day, exporter_ip, in_if FROM flows.ingress_metered WHERE day BETWEEN toDate($__fromTime, 'UTC') AND toDate($__toTime, 'UTC'))) AND replaceRegexpOne(toString(exporter_ip), '^::ffff:', '') IN (${exporter:singlequote})\nGROUP BY dst_addr ORDER BY total_bytes DESC LIMIT 25",
           "refId": "A"
         }
       ],

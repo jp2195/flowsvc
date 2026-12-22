@@ -22,6 +22,7 @@ export const DIMENSION_LABELS: Record<DimensionName, string> = {
   dst_vlan: 'Destination VLAN',
   proto: 'Protocol',
   etype: 'EtherType',
+  flow_direction: 'Flow direction',
   flow_type: 'Flow type',
 }
 
@@ -38,6 +39,7 @@ export function valueLabel(d: string, v: number | string): string {
   if ((d === 'src_as' || d === 'dst_as') && typeof v === 'number') return v === 0 ? 'AS0 (unknown)' : `AS${v}`
   if (d === 'proto' && typeof v === 'number') return PROTOCOLS[v] ?? String(v)
   if (d === 'etype' && typeof v === 'number') return ETHERTYPES[v] ?? `0x${v.toString(16).padStart(4, '0')}`
+  if (d === 'flow_direction') return v === 1 ? 'Egress' : 'Ingress'
   return String(v)
 }
 

@@ -9,6 +9,8 @@ describe('valueLabel', () => {
     ['proto', 253, '253'],
     ['etype', 34525, 'IPv6'],
     ['etype', 35020, '0x88cc'],
+    ['flow_direction', 0, 'Ingress'],
+    ['flow_direction', 1, 'Egress'],
     ['dst_site', '', 'none'],
     ['dst_addr', '2001:db8::1', '2001:db8::1'],
   ] as const)('%s %s reads %s', (d, v, want) => expect(valueLabel(d, v)).toBe(want))

@@ -7,12 +7,16 @@
 // granularity of an hour or more, rollup_1m for a minute or more, and raw
 // otherwise, or whenever a dimension or filter needs a column the rollups
 // lack. Raw queries are limited to a week.
+//
+// A flow its exporter reported twice, entering and leaving, is counted once
+// (see once), unless the query splits or filters by flow_direction.
 package query
 
 import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/ClickHouse/ch-go"
@@ -91,13 +95,17 @@ type plan struct {
 	dims     []Dimension
 	metric   Metric
 	filter   *Filter
+	db       string
+	// everyRecord counts each flow record received, second reports of a
+	// flow included.
+	everyRecord bool
 }
 
 // planQuery validates the parts every query shares and chooses its source.
 //
 // gran "" is a query with no buckets (top-N, Sankey): its range is widened
 // to whole minutes, and read from rollup_1h when it falls on whole hours.
-func planQuery(tr TimeRange, gran string, dimNames []string, minDims, maxDims int, metric Metric, filter *Filter) (plan, error) {
+func planQuery(db string, tr TimeRange, gran string, dimNames []string, minDims, maxDims int, metric Metric, filter *Filter) (plan, error) {
 	var p plan
 	bucketed := gran != ""
 	step := time.Minute
@@ -161,16 +169,34 @@ func planQuery(tr TimeRange, gran string, dimNames []string, minDims, maxDims in
 		return p, invalid("time_range: this query needs raw flows (%s), which answer at most %d days", why, int(MaxRawRange.Hours()/24))
 	}
 	return plan{source: src, gran: gran, step: step, from: from, to: to, dims: dims,
-		metric: metric, filter: filter}, nil
+		metric: metric, filter: filter, db: db}, nil
 }
 
-// where renders the time range and filter, adding values to p.
+// where renders the time range and filter, adding values to p. Flows
+// reported twice are left out but once, unless the query asks about
+// directions itself.
 func (pl plan) where(p *params) string {
 	w := fmt.Sprintf("ts >= toDateTime(%d, 'UTC') AND ts < toDateTime(%d, 'UTC')", pl.from.Unix(), pl.to.Unix())
 	if pl.filter != nil {
 		w += " AND " + pl.filter.sql(p)
 	}
+	byDirection := pl.filter.uses("flow_direction") ||
+		slices.ContainsFunc(pl.dims, func(d Dimension) bool { return d.Name == "flow_direction" })
+	if !pl.everyRecord && !byDirection {
+		w += " AND " + once(pl.db, pl.from, pl.to)
+	}
 	return w
+}
+
+// once is the condition that a row of raw or a rollup is not the second
+// report of a flow: one metered leaving the exporter whose input interface
+// also meters what enters. schema.sql, at flows.ingress_metered, says why.
+// from and to bound the days looked at, and must cover the query's range.
+func once(db string, from, to time.Time) string {
+	const date = "2006-01-02"
+	return fmt.Sprintf("(flow_direction != 1 OR (toDate(ts, 'UTC'), exporter_ip, in_if) NOT IN "+
+		"(SELECT day, exporter_ip, in_if FROM %s.ingress_metered WHERE day BETWEEN '%s' AND '%s'))",
+		db, from.UTC().Format(date), to.UTC().Format(date))
 }
 
 // Q runs queries against one database through a connection pool.

@@ -60,6 +60,13 @@ interfaces. GoFlow2 hands the raw 32-bit value through. `decode` emits an
 interface element only for format 0, so a discard reason is never reported
 as an ifIndex. Tested by `TestSFlow`.
 
+### A sample's direction is in its source ID
+
+sFlow has no direction field, but every flow sample names the interface
+that took it. When that is the packet's output interface, `decode` gives the
+flow direction 1 (egress), so an agent that samples packets both entering
+and leaving is not counted twice. Tested by `TestSFlowDirection`.
+
 ## NetFlow and IPFIX conventions the mapper relies on
 
 ### ICMP type and code in the destination port

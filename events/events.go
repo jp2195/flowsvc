@@ -1,5 +1,5 @@
-// Package events defines the derived events flowsvc publishes for Golden
-// Thread consumers, and detects them from the flows ClickHouse holds.
+// Package events defines the derived events flowsvc publishes for other
+// systems, and detects them from the flows ClickHouse holds.
 //
 // Raw flows travel as protobuf FlowBatch on FLOWS; what is derived from them
 // travels as CloudEvents 1.0 in structured JSON mode on the FLOW_EVENTS

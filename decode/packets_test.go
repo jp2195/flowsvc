@@ -162,8 +162,13 @@ func sflowExtGateway(nextHop []byte, as, srcAS, srcPeerAS uint32, path ...uint32
 }
 
 func sflowFlowSample(rate, input, output uint32, records ...[]byte) []byte {
+	return sflowFlowSampleFrom(3, rate, input, output, records...)
+}
+
+// sflowFlowSampleFrom is a sample taken by the interface with ifIndex source.
+func sflowFlowSampleFrom(source, rate, input, output uint32, records ...[]byte) []byte {
 	b := wbuf{}.u32(1). // sample sequence
-				u32(3).                          // source ID: ifIndex 3
+				u32(source).
 				u32(rate).u32(rate * 10).u32(0). // rate, pool, drops
 				u32(input).u32(output).u32(uint32(len(records)))
 	for _, r := range records {

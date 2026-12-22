@@ -596,12 +596,12 @@ export type TimeRange = {
 export type Granularity = '10s' | '1m' | '5m' | '15m' | '1h' | '6h' | '1d';
 
 /**
- * bytes and packets are scaled by each flow's sampling rate; flows counts flow records as exported. bps and pps are bits and packets per second, averaged over each bucket.
+ * bytes and packets are scaled by each flow's sampling rate; flows counts flow records. bps and pps are bits and packets per second, averaged over each bucket. A flow its exporter metered both entering and leaving is counted once, in every metric, unless the query splits or filters by flow_direction.
  *
  */
 export type Metric = 'bytes' | 'packets' | 'flows' | 'bps' | 'pps';
 
-export type DimensionName = 'exporter_ip' | 'in_if' | 'out_if' | 'src_as' | 'dst_as' | 'proto' | 'src_site' | 'dst_site' | 'etype' | 'src_addr' | 'dst_addr' | 'src_port' | 'dst_port' | 'src_role' | 'dst_role' | 'exporter_name' | 'exporter_site' | 'src_vlan' | 'dst_vlan' | 'flow_type';
+export type DimensionName = 'exporter_ip' | 'in_if' | 'out_if' | 'src_as' | 'dst_as' | 'proto' | 'src_site' | 'dst_site' | 'etype' | 'flow_direction' | 'src_addr' | 'dst_addr' | 'src_port' | 'dst_port' | 'src_role' | 'dst_role' | 'exporter_name' | 'exporter_site' | 'src_vlan' | 'dst_vlan' | 'flow_type';
 
 /**
  * A tree of conditions: and, or, or one condition. At most 64 nodes, nested at most 6 deep. The three shapes are mutually exclusive, each allowing only its own properties, so exactly one ever matches; the contract says anyOf because validators that stop at a recursive reference would otherwise report two matches.
