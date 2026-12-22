@@ -18,6 +18,7 @@ type metrics struct {
 	published     *prometheus.CounterVec
 	duplicates    *prometheus.CounterVec
 	publishErrors *prometheus.CounterVec
+	storedUntil   prometheus.Gauge
 }
 
 func newMetrics() *metrics {
@@ -41,6 +42,8 @@ func newMetrics() *metrics {
 		publishErrors: prometheus.NewCounterVec(prometheus.CounterOpts(opts("publish_errors_total",
 			"Events that could not be published; each is detected and tried again.")), []string{"type"}),
 	}
+	m.storedUntil = prometheus.NewGauge(prometheus.GaugeOpts(opts("flows_stored_until_timestamp_seconds",
+		"Every flow received before this time is in ClickHouse. Nothing after it is judged; alert when it falls behind.")))
 	// Every series exists from the start, so a rate over them is never
 	// missing for a type or detector that has not happened yet.
 	for _, d := range []string{"exporter_silence", "top_talkers", "site_traffic"} {
@@ -71,10 +74,11 @@ func (m *metrics) hooks() events.Hooks {
 			}
 			m.published.WithLabelValues(string(t)).Inc()
 		},
+		Stored:        func(until time.Time) { m.storedUntil.Set(float64(until.UnixMilli()) / 1000) },
 		PublishFailed: func(t events.Type) { m.publishErrors.WithLabelValues(string(t)).Inc() },
 	}
 }
 
 func (m *metrics) collectors() []prometheus.Collector {
-	return []prometheus.Collector{m.checkSeconds, m.checkErrors, m.lastSuccess, m.published, m.duplicates, m.publishErrors}
+	return []prometheus.Collector{m.checkSeconds, m.checkErrors, m.lastSuccess, m.published, m.duplicates, m.publishErrors, m.storedUntil}
 }

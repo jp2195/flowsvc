@@ -22,6 +22,7 @@ import (
 	"github.com/jp2195/flowsvc/chtest"
 	"github.com/jp2195/flowsvc/deploy/clickhouse"
 	"github.com/jp2195/flowsvc/events"
+	"github.com/jp2195/flowsvc/sink"
 )
 
 func writeFile(t *testing.T, name, body string) string {
@@ -87,6 +88,9 @@ func TestRun(t *testing.T) {
 	nc, js := natstest.RunJSConn(t)
 	ctx := context.Background()
 	if err := events.Ensure(ctx, js, events.StreamOpts{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := sink.Ensure(ctx, js, sink.StreamOpts{}, sink.ConsumerOpts{}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -192,6 +196,7 @@ func TestRun(t *testing.T) {
 		`flowsvc_events_check_errors_total{detector="top_talkers"} 0`,
 		`flowsvc_events_check_errors_total{detector="site_traffic"} 0`,
 		`flowsvc_events_last_check_success_timestamp_seconds{detector="site_traffic"}`,
+		"flowsvc_events_flows_stored_until_timestamp_seconds 1",
 	} {
 		if !strings.Contains(m, want) {
 			t.Errorf("metrics lack %s", want)

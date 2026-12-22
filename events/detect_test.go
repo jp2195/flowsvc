@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"net/netip"
 	"slices"
@@ -95,7 +94,7 @@ func defaults(t *testing.T) Config {
 }
 
 func newTestRunner(t *testing.T, cfg Config, src Source, pub Publish, now *time.Time) *Runner {
-	r := NewRunner(cfg, src, pub, slog.New(slog.NewTextHandler(io.Discard, nil)), Hooks{})
+	r := NewRunner(cfg, src, func(context.Context) (time.Time, error) { return *now, nil }, pub, slog.New(slog.DiscardHandler), Hooks{})
 	r.now = func() time.Time { return *now }
 	return r
 }
@@ -154,6 +153,7 @@ func TestEventEnvelope(t *testing.T) {
 		newEvent("/flowsvc/eu", TopTalkerShift, "dst_as", at, "k", nil),
 		newEvent("/flowsvc/eu", TopTalkerShift, "src_as", at, "k2", nil),
 		newEvent("/flowsvc/eu", SiteTrafficChange, "src_as", at, "k", nil),
+		newEvent("/flowsvc/us", TopTalkerShift, "src_as", at, "k", nil),
 	} {
 		if other.ID == e.ID {
 			t.Errorf("%s %s: same id as another detection", other.Type, other.Subject)
@@ -389,7 +389,8 @@ func TestFailedChecksRetryLater(t *testing.T) {
 	now := time.Date(2026, 12, 21, 12, 17, 10, 0, time.UTC)
 	src := &fakeSource{fail: errors.New("clickhouse down")}
 	var checks []string
-	r := NewRunner(defaults(t), src, &fakePub{}, slog.New(slog.NewTextHandler(io.Discard, nil)), Hooks{
+	stored := func(context.Context) (time.Time, error) { return now, nil }
+	r := NewRunner(defaults(t), src, stored, &fakePub{}, slog.New(slog.DiscardHandler), Hooks{
 		Checked: func(d string, _ time.Duration, err error) {
 			if err != nil {
 				checks = append(checks, d)
@@ -408,6 +409,117 @@ func TestFailedChecksRetryLater(t *testing.T) {
 	r.Tick(context.Background())
 	if len(checks) != 3 {
 		t.Errorf("checks after recovery %v", checks)
+	}
+}
+
+// TestLateFlowsAreNotSilence: with flow-writer stopped, no exporter's newest
+// stored flow moves. That is not silence, nor traffic gone, however long it
+// lasts; when the writer is back, what happened meanwhile is judged.
+func TestLateFlowsAreNotSilence(t *testing.T) {
+	start := time.Date(2026, 12, 21, 12, 17, 10, 0, time.UTC)
+	now, stored := start, start
+	ip := netip.MustParseAddr("192.0.2.1")
+	src := &fakeSource{exporters: []query.ExporterTraffic{{IP: ip, LastSeen: start.Add(-5 * time.Second), Recent: true}}}
+	pub := &fakePub{}
+	var said time.Time
+	var storedErr error
+	r := NewRunner(defaults(t), src, func(context.Context) (time.Time, error) { return stored, storedErr }, pub,
+		slog.New(slog.DiscardHandler), Hooks{Stored: func(until time.Time) { said = until }})
+	r.now = func() time.Time { return now }
+	r.Tick(context.Background())
+	asked := len(src.asked)
+
+	now = start.Add(2 * time.Hour)
+	src.exporters[0].LastSeen, src.exporters[0].Recent = start.Truncate(time.Minute), false
+	r.Tick(context.Background())
+	if len(pub.events) != 0 || len(src.asked) != asked || !said.Equal(start) {
+		t.Fatalf("with the writer stopped: %v, %d windows read, stored until %s", pub.types(), len(src.asked)-asked, said)
+	}
+
+	// Not knowing how far flows are stored is a failed check, not silence.
+	storedErr = errors.New("nats down")
+	now = now.Add(time.Minute)
+	r.Tick(context.Background())
+	if len(pub.events) != 0 {
+		t.Fatalf("not knowing: %v", pub.types())
+	}
+
+	// Everything is stored again, and the exporter really had stopped.
+	storedErr = nil
+	now = now.Add(time.Minute)
+	stored = now
+	r.Tick(context.Background())
+	if got := pub.types(); !slices.Equal(got, []string{"flow.v1.exporter_silent 192.0.2.1"}) {
+		t.Errorf("caught up: %v", got)
+	}
+}
+
+// TestMissedWindowsAreJudged: windows that came due while nothing could be
+// judged are judged in order, one a tick, back to maxCatchUp.
+func TestMissedWindowsAreJudged(t *testing.T) {
+	now := time.Date(2026, 12, 21, 12, 17, 10, 0, time.UTC)
+	at := func(h, m int) time.Time { return time.Date(2026, 12, 21, h, m, 0, 0, time.UTC) }
+	dim := []string{"src_as"}
+	src := &fakeSource{ranks: map[string][]query.Row{}}
+	for w := at(11, 45); w.Before(at(14, 0)); w = w.Add(15 * time.Minute) {
+		src.ranks[rankKey(dim, w)] = rows(uint32(64496), 9e9)
+	}
+	// A visitor in the window from 12:30, gone by the next.
+	src.ranks[rankKey(dim, at(12, 30))] = rows(uint32(64496), 9e9, uint32(64500), 5e9)
+	pub := &fakePub{}
+	r := newTestRunner(t, defaults(t), src, pub, &now)
+	r.Tick(context.Background())
+	now = at(14, 2)
+	for range 7 {
+		r.Tick(context.Background())
+	}
+	var ends []string
+	for _, e := range pub.events {
+		ends = append(ends, e.Time.Format("15:04"))
+	}
+	if !slices.Equal(ends, []string{"12:45", "13:00"}) || !r.talkers.judged["src_as"].Equal(at(14, 0)) {
+		t.Errorf("shifts at %v, judged to %s", ends, r.talkers.judged["src_as"])
+	}
+	asked := len(src.asked)
+	r.Tick(context.Background())
+	if len(src.asked) != asked {
+		t.Error("caught up, and still judging")
+	}
+
+	c := defaults(t).TopTalkers.WindowConfig
+	if end, ready := c.next(at(14, 0).Add(-72*time.Hour), at(14, 2)); !ready || !end.Equal(at(14, 0).Add(-maxCatchUp)) {
+		t.Errorf("after three days: %s %v", end, ready)
+	}
+	if _, ready := c.next(at(14, 0), at(14, 16)); ready {
+		t.Error("ready before it settled")
+	}
+}
+
+// TestSiteTrafficChangeIsSaidOnce: a pair that stays changed is reported
+// when it changes, again when it turns the other way, and again when it
+// changes after having been back to normal.
+func TestSiteTrafficChangeIsSaidOnce(t *testing.T) {
+	now := time.Date(2026, 12, 21, 12, 2, 10, 0, time.UTC)
+	dims := []string{"src_site", "dst_site"}
+	src := &fakeSource{ranks: map[string][]query.Row{}}
+	from := time.Date(2026, 12, 21, 11, 45, 0, 0, time.UTC)
+	for i, bps := range []float64{30e6, 30e6, 4e6, 4e6, 10e6, 30e6} {
+		w := from.Add(time.Duration(i) * 15 * time.Minute)
+		src.ranks[rankKey(dims, w)] = pairs("ams1", "fra1", bps, "ams1", "lon1", 10e6)
+		src.ranks[rankKey(dims, w.Add(-7*24*time.Hour))] = pairs("ams1", "fra1", 10e6, "ams1", "lon1", 10e6)
+	}
+	pub := &fakePub{}
+	r := newTestRunner(t, defaults(t), src, pub, &now)
+	for range 6 {
+		r.Tick(context.Background())
+		now = now.Add(15 * time.Minute)
+	}
+	var got []string
+	for _, e := range pub.events {
+		got = append(got, fmt.Sprintf("%s %.1f", e.Time.Format("15:04"), *e.Data.(SiteTrafficChangeData).Change))
+	}
+	if want := []string{"12:00 2.0", "12:30 -0.6", "13:15 2.0"}; !slices.Equal(got, want) {
+		t.Errorf("said %v, want %v", got, want)
 	}
 }
 

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"math"
 	"net/netip"
 	"slices"
@@ -69,10 +70,10 @@ func newSilence(cfg SilenceConfig, source string) *silence {
 }
 
 // recover takes in an event read back from the stream, oldest first.
-func (s *silence) recover(e Event, data json.RawMessage) error {
+func (s *silence) recover(e Event, data json.RawMessage) {
 	ip, err := netip.ParseAddr(e.Subject)
 	if err != nil {
-		return nil
+		return
 	}
 	switch e.Type {
 	case ExporterSilent.CEType():
@@ -83,15 +84,14 @@ func (s *silence) recover(e Event, data json.RawMessage) error {
 	case ExporterResumed.CEType():
 		delete(s.silent, ip)
 	}
-	return nil
 }
 
-func (s *silence) check(ctx context.Context, src Source, now time.Time) ([]found, error) {
+func (s *silence) check(ctx context.Context, src Source, now time.Time) ([]found, bool, error) {
 	ex, err := src.Exporters(ctx, query.ExportersRequest{Window: s.cfg.SeenWithin})
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	return s.detect(ex, now), nil
+	return s.detect(ex, now), false, nil
 }
 
 // detect compares ex with what is known silent. An exporter's last flow
@@ -133,8 +133,9 @@ type WindowConfig struct {
 	// Window is the length of each window judged; windows start at whole
 	// multiples of it, so every replica judges the same ones. Default 15m.
 	Window time.Duration `yaml:"window"`
-	// Settle is how long after a window ends it is judged, so the flows
-	// exporters send late (their active timeout) have landed. Default 2m.
+	// Settle is how long after a window ends it is judged. A flow is
+	// counted when its flow-collector receives it, so this only has to
+	// cover the collector's batching and clocks that differ. Default 2m.
 	Settle time.Duration `yaml:"settle"`
 }
 
@@ -153,6 +154,25 @@ func (c *WindowConfig) defaults(name string) error {
 // due is the end of the newest window ready to judge at now.
 func (c WindowConfig) due(now time.Time) time.Time {
 	return now.Add(-c.Settle).Truncate(c.Window).UTC()
+}
+
+// maxCatchUp is how far back windows nobody judged are gone back for: what
+// changed longer ago is history, not news.
+const maxCatchUp = 24 * time.Hour
+
+// next is the end of the window to judge after the one that ended at
+// judged, and whether it is ready at now. With none judged, that is the
+// newest ready.
+func (c WindowConfig) next(judged, now time.Time) (time.Time, bool) {
+	due := c.due(now)
+	if judged.IsZero() {
+		return due, true
+	}
+	end := judged.Truncate(c.Window).Add(c.Window).UTC()
+	if oldest := due.Add(-maxCatchUp).Truncate(c.Window); end.Before(oldest) {
+		end = oldest
+	}
+	return end, !end.After(due)
 }
 
 // TopTalkersConfig tunes top_talker_shift. Zero values take the defaults.
@@ -185,22 +205,34 @@ func newTopTalkers(cfg TopTalkersConfig, source string) *topTalkers {
 	return &topTalkers{cfg: cfg, source: source, judged: map[string]time.Time{}}
 }
 
-func (t *topTalkers) check(ctx context.Context, src Source, now time.Time) ([]found, error) {
-	end := t.cfg.due(now)
-	cur := Window{From: end.Add(-t.cfg.Window), To: end}
-	prev := Window{From: cur.From.Add(-t.cfg.Window), To: cur.From}
+// recover takes in an event read back from the stream, oldest first: its
+// window has been judged.
+func (t *topTalkers) recover(e Event) {
+	if e.Type == TopTalkerShift.CEType() && slices.Contains(talkerDims, e.Subject) {
+		t.judged[e.Subject] = e.Time.UTC()
+	}
+}
+
+// check judges the next window of each ranking, and reports whether more
+// are ready after it.
+func (t *topTalkers) check(ctx context.Context, src Source, now time.Time) ([]found, bool, error) {
 	var out []found
+	more := false
 	for _, dim := range talkerDims {
-		if !t.judged[dim].Before(end) {
+		end, ready := t.cfg.next(t.judged[dim], now)
+		if !ready {
 			continue
 		}
+		more = more || end.Before(t.cfg.due(now))
+		cur := Window{From: end.Add(-t.cfg.Window), To: end}
+		prev := Window{From: cur.From.Add(-t.cfg.Window), To: cur.From}
 		top, err := t.rank(ctx, src, dim, cur)
 		if err != nil {
-			return out, err
+			return out, false, err
 		}
 		before, err := t.rank(ctx, src, dim, prev)
 		if err != nil {
-			return out, err
+			return out, false, err
 		}
 		dim := dim
 		mark := func() { t.judged[dim] = end }
@@ -214,7 +246,7 @@ func (t *topTalkers) check(ctx context.Context, src Source, now time.Time) ([]fo
 		f.done = mark
 		out = append(out, f)
 	}
-	return out, nil
+	return out, more, nil
 }
 
 // rank is the top ASes of dim over w, AS0 (no AS known) left out.
@@ -325,50 +357,109 @@ func (c *SiteTrafficConfig) defaults() error {
 const maxSitePairs = 1000
 
 // siteTraffic detects traffic between two sites moving against a baseline.
-// judged is the end of the last window judged.
 type siteTraffic struct {
 	cfg    SiteTrafficConfig
 	source string
+	// judged is the end of the last window judged, and last what it found.
 	judged time.Time
+	last   judgment
+	// said is the end of the window each pair's newest event is about, by
+	// subject.
+	said map[string]time.Time
+}
+
+// judgment is the pairs whose traffic had moved over the window ending at
+// end, against its baseline.
+type judgment struct {
+	end   time.Time
+	moved map[sitePair]SiteTrafficChangeData
 }
 
 func newSiteTraffic(cfg SiteTrafficConfig, source string) *siteTraffic {
-	return &siteTraffic{cfg: cfg, source: source}
+	return &siteTraffic{cfg: cfg, source: source, said: map[string]time.Time{}}
 }
 
 type sitePair struct{ src, dst string }
 
-func (s *siteTraffic) check(ctx context.Context, src Source, now time.Time) ([]found, error) {
-	end := s.cfg.due(now)
-	if !s.judged.Before(end) {
-		return nil, nil
+func (p sitePair) subject() string { return p.src + "->" + p.dst }
+
+// recover takes in an event read back from the stream, oldest first. Its
+// window may have had more events than were published, so the window before
+// is the last one surely judged.
+func (s *siteTraffic) recover(e Event) {
+	if e.Type != SiteTrafficChange.CEType() {
+		return
 	}
+	s.said[e.Subject] = e.Time.UTC()
+	s.judged = e.Time.UTC().Add(-s.cfg.Window)
+}
+
+// check judges the next window, and reports whether more are ready after it.
+// A pair is reported when its traffic starts to differ from the baseline by
+// enough, or turns from up to down: not again in each window it stays so.
+func (s *siteTraffic) check(ctx context.Context, src Source, now time.Time) ([]found, bool, error) {
+	end, ready := s.cfg.next(s.judged, now)
+	if !ready {
+		return nil, false, nil
+	}
+	more := end.Before(s.cfg.due(now))
+	before := s.last
+	// With no window judged yet, nobody has heard of any change: each one
+	// under way is reported.
+	if prev := end.Add(-s.cfg.Window); !s.judged.IsZero() && !before.end.Equal(prev) {
+		var err error
+		if before, err = s.judge(ctx, src, prev); err != nil {
+			return nil, false, err
+		}
+	}
+	cur, err := s.judge(ctx, src, end)
+	if err != nil {
+		return nil, false, err
+	}
+	mark := func() { s.judged, s.last = end, cur }
+	var out []found
+	for _, p := range slices.SortedFunc(maps.Keys(cur.moved), func(a, b sitePair) int {
+		return cmp.Or(cmp.Compare(a.src, b.src), cmp.Compare(a.dst, b.dst))
+	}) {
+		d := cur.moved[p]
+		if was, ok := before.moved[p]; ok && (was.BPS > was.BaselineBPS) == (d.BPS > d.BaselineBPS) {
+			continue
+		}
+		subject := p.subject()
+		if s.said[subject].Equal(end) {
+			continue
+		}
+		ev := newEvent(s.source, SiteTrafficChange, subject, end, end.Format(time.RFC3339), d)
+		out = append(out, found{ev, func() { s.said[subject] = end }})
+	}
+	if len(out) == 0 {
+		mark()
+		return nil, more, nil
+	}
+	// The window is judged once the last of its events is published: they
+	// are published in order, up to the first that fails.
+	said := out[len(out)-1].done
+	out[len(out)-1].done = func() {
+		said()
+		mark()
+	}
+	return out, more, nil
+}
+
+// judge reads the window ending at end and its baseline, and finds the pairs
+// that moved.
+func (s *siteTraffic) judge(ctx context.Context, src Source, end time.Time) (judgment, error) {
 	cur := Window{From: end.Add(-s.cfg.Window), To: end}
 	base := Window{From: cur.From.Add(-s.cfg.Baseline), To: cur.To.Add(-s.cfg.Baseline)}
-	now1, total, err := s.pairs(ctx, src, cur)
+	now, total, err := s.pairs(ctx, src, cur)
 	if err != nil {
-		return nil, err
+		return judgment{}, err
 	}
 	then, baseTotal, err := s.pairs(ctx, src, base)
 	if err != nil {
-		return nil, err
+		return judgment{}, err
 	}
-	out := s.compare(cur, base, now1, then, total, baseTotal)
-	mark := func() { s.judged = end }
-	if len(out) == 0 {
-		mark()
-		return nil, nil
-	}
-	// The window is judged once every one of its events is published.
-	left := len(out)
-	for i := range out {
-		out[i].done = func() {
-			if left--; left == 0 {
-				mark()
-			}
-		}
-	}
-	return out, nil
+	return judgment{end, s.compare(cur, base, now, then, total, baseTotal)}, nil
 }
 
 // pairs is the rate of every pair of known sites over w, and of all of
@@ -396,11 +487,11 @@ func (s *siteTraffic) pairs(ctx context.Context, src Source, w Window) (map[site
 	return out, res.Total, nil
 }
 
-// compare is the events for cur against base. A baseline window with no
+// compare is the pairs that moved between base and cur. A baseline window with no
 // traffic between known sites at all is no baseline: flows did not reach
 // back that far, or sites were not yet loaded, and every pair would read as
 // new.
-func (s *siteTraffic) compare(cur, base Window, now, then map[sitePair]float64, total, baseTotal float64) []found {
+func (s *siteTraffic) compare(cur, base Window, now, then map[sitePair]float64, total, baseTotal float64) map[sitePair]SiteTrafficChangeData {
 	if baseTotal == 0 || total == 0 {
 		return nil
 	}
@@ -413,8 +504,7 @@ func (s *siteTraffic) compare(cur, base Window, now, then map[sitePair]float64, 
 			keys = append(keys, p)
 		}
 	}
-	slices.SortFunc(keys, func(a, b sitePair) int { return cmp.Or(cmp.Compare(a.src, b.src), cmp.Compare(a.dst, b.dst)) })
-	var out []found
+	out := map[sitePair]SiteTrafficChangeData{}
 	for _, p := range keys {
 		v, b := now[p], then[p]
 		if max(v, b) < s.cfg.MinBPS {
@@ -428,11 +518,9 @@ func (s *siteTraffic) compare(cur, base Window, now, then map[sitePair]float64, 
 			}
 			change = &c
 		}
-		subject := p.src + "->" + p.dst
-		ev := newEvent(s.source, SiteTrafficChange, subject, cur.To, cur.To.Format(time.RFC3339), SiteTrafficChangeData{
+		out[p] = SiteTrafficChangeData{
 			SrcSite: p.src, DstSite: p.dst, Window: cur, BaselineWindow: base, BPS: v, BaselineBPS: b, Change: change,
-		})
-		out = append(out, found{event: ev})
+		}
 	}
 	return out
 }

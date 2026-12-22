@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/url"
+	"slices"
 	"time"
 
 	"github.com/nats-io/nats.go/jetstream"
@@ -44,6 +45,9 @@ type Hooks struct {
 	// Published follows each event published: dup when the stream already
 	// held it.
 	Published func(t Type, dup bool)
+	// Stored follows each look at how far flows are stored: every one
+	// received before until is.
+	Stored func(until time.Time)
 	// PublishFailed follows an event that could not be published; it is
 	// detected and tried again on the detector's next check.
 	PublishFailed func(t Type)
@@ -54,21 +58,35 @@ type Publish interface {
 	Publish(ctx context.Context, e Event) (bool, error)
 }
 
+// detector is one kind of check, and when it is next due. check judges the
+// flows stored at now, and reports whether it has more to judge at once.
 type detector struct {
 	name  string
 	every time.Duration
-	check func(ctx context.Context, src Source, now time.Time) ([]found, error)
+	check func(ctx context.Context, src Source, now time.Time) (fs []found, more bool, err error)
 	next  time.Time
 }
 
+// StoredUntil says how far the flows received are stored: every one received
+// before the time it returns is in ClickHouse.
+type StoredUntil func(ctx context.Context) (time.Time, error)
+
 // Runner checks for events and publishes them, until its context ends.
+//
+// It judges flows as of the time they are all stored to, not of the clock:
+// flows still waiting for a stopped or late flow-writer are not traffic that
+// stopped.
 type Runner struct {
+	source  string
 	src     Source
+	stored  StoredUntil
 	pub     Publish
 	logger  *slog.Logger
 	hooks   Hooks
 	now     func() time.Time
 	silence *silence
+	talkers *topTalkers
+	sites   *siteTraffic
 	dets    []*detector
 }
 
@@ -79,34 +97,49 @@ const retryAfter = 30 * time.Second
 // they judge each one once, so most checks do nothing.
 const windowCheck = 15 * time.Second
 
-// NewRunner checks src for cfg's events and publishes them with pub. cfg
-// must have had Defaults applied.
-func NewRunner(cfg Config, src Source, pub Publish, logger *slog.Logger, hooks Hooks) *Runner {
-	r := &Runner{src: src, pub: pub, logger: logger, hooks: hooks, now: time.Now}
+// NewRunner checks src, whose flows are stored up to stored, for cfg's events
+// and publishes them with pub. cfg must have had Defaults applied.
+func NewRunner(cfg Config, src Source, stored StoredUntil, pub Publish, logger *slog.Logger, hooks Hooks) *Runner {
+	r := &Runner{source: cfg.Source, src: src, stored: stored, pub: pub, logger: logger, hooks: hooks, now: time.Now}
 	r.silence = newSilence(cfg.ExporterSilent, cfg.Source)
-	talkers := newTopTalkers(cfg.TopTalkers, cfg.Source)
-	sites := newSiteTraffic(cfg.SiteTraffic, cfg.Source)
+	r.talkers = newTopTalkers(cfg.TopTalkers, cfg.Source)
+	r.sites = newSiteTraffic(cfg.SiteTraffic, cfg.Source)
 	r.dets = []*detector{
 		{name: "exporter_silence", every: cfg.ExporterSilent.Every, check: r.silence.check},
-		{name: "top_talkers", every: windowCheck, check: talkers.check},
-		{name: "site_traffic", every: windowCheck, check: sites.check},
+		{name: "top_talkers", every: windowCheck, check: r.talkers.check},
+		{name: "site_traffic", every: windowCheck, check: r.sites.check},
 	}
 	return r
 }
 
-// Recover rebuilds which exporters are silent from the events FLOW_EVENTS
-// holds, so a restarted flow-events neither repeats a silent event nor
-// misses a resumed one.
+// Recover rebuilds which exporters are silent, and which windows have been
+// judged, from this deployment's events on FLOW_EVENTS. So a restarted
+// flow-events neither repeats a silent event nor misses a resumed one, and
+// goes on from the window it last reported a change in: those since are
+// judged again, and any it was not there for, for the first time.
 func (r *Runner) Recover(ctx context.Context, js jetstream.JetStream) error {
 	n := 0
-	err := read(ctx, js, []Type{ExporterSilent, ExporterResumed}, func(e Event, data json.RawMessage) error {
+	err := read(ctx, js, Types, func(e Event, data json.RawMessage) error {
+		if e.Source != r.source {
+			return nil
+		}
 		n++
-		return r.silence.recover(e, data)
+		r.silence.recover(e, data)
+		// No window that has not ended was judged. Taking the word of an
+		// event from a clock that ran ahead, or from anyone else who may
+		// publish here, would leave every window until then unjudged.
+		if e.Time.After(r.now()) {
+			r.logger.Warn("ignored an event from the future", "type", e.Type, "subject", e.Subject, "time", e.Time)
+			return nil
+		}
+		r.talkers.recover(e)
+		r.sites.recover(e)
+		return nil
 	})
 	if err != nil {
 		return err
 	}
-	r.logger.Info("recovered exporter state", "events", n, "silent", len(r.silence.silent))
+	r.logger.Info("recovered state", "events", n, "silent", len(r.silence.silent))
 	return nil
 }
 
@@ -127,16 +160,36 @@ func (r *Runner) Run(ctx context.Context) error {
 // Tick runs every detector that is due.
 func (r *Runner) Tick(ctx context.Context) {
 	now := r.now()
+	if !slices.ContainsFunc(r.dets, func(d *detector) bool { return !now.Before(d.next) }) {
+		return
+	}
+	until, storedErr := r.stored(ctx)
+	if storedErr == nil {
+		if until.After(now) {
+			until = now
+		}
+		if r.hooks.Stored != nil {
+			r.hooks.Stored(until)
+		}
+	}
 	for _, d := range r.dets {
 		if now.Before(d.next) {
 			continue
 		}
 		start := time.Now()
-		fs, err := d.check(ctx, r.src, now.UTC())
+		var fs []found
+		var more bool
+		err := storedErr
+		if err == nil {
+			fs, more, err = d.check(ctx, r.src, until.UTC())
+		}
 		if r.hooks.Checked != nil {
 			r.hooks.Checked(d.name, time.Since(start), err)
 		}
 		d.next = now.Add(d.every)
+		if more {
+			d.next = now
+		}
 		if err != nil {
 			if ctx.Err() != nil {
 				return

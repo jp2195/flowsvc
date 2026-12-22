@@ -44,11 +44,11 @@ Every event carries the same CloudEvents attributes:
 | Attribute | Value |
 |---|---|
 | `specversion` | `"1.0"` |
-| `id` | 32 hex digits derived from what the event reports (its type, subject and what identifies the detection), never from when or where it was found. Two `flow-events` replicas, or one retrying, give a detection the same id |
+| `id` | 32 hex digits derived from what the event reports (its source, type, subject and what identifies the detection), never from when it was found or which process found it. Two `flow-events` replicas, or one retrying, give a detection the same id |
 | `source` | the deployment, `flow-events`' `source` setting: `/flowsvc` unless set. Set one per deployment where several publish to one consumer |
 | `type` | `flow.v1.<type>`: the subject without its `events.` root |
 | `subject` | what the event is about, by type, below |
-| `time` | when what it reports happened, UTC: for an exporter event the check that found it, for a window event the window's end |
+| `time` | when what it reports happened, UTC: for an exporter event the time up to which flows had been stored when it was found, for a window event the window's end |
 | `datacontenttype` | `"application/json"` |
 | `data` | the type's payload, below |
 
@@ -64,6 +64,13 @@ none for 10 minutes (`after`). Published once per silence; `exporter_resumed`
 ends it. Silence is counted from the end of the minute the last flow
 arrived in, so an exporter is never called silent early. Subject: the
 exporter's address.
+
+Silence is judged on flows received, not on flows stored: while `flow-writer`
+is stopped or behind, no exporter turns silent. An exporter whose
+`flow-collector` is down does turn silent, since nothing it sends arrives.
+An exporter that reports a flow only when it ends, or every active timeout,
+can be quiet for that long with traffic flowing: keep `after` longer than the
+longest active timeout your exporters use.
 
 ```json
 {
@@ -150,7 +157,9 @@ carries all ten.)
 | `left` | in `previous_top` and not in `top`, with their rank and rate then |
 | `top`, `previous_top` | both rankings whole, rank 1 first |
 
-One of `entered` and `left` may be empty, never both.
+One of `entered` and `left` may be empty, never both. Two ASes that trade
+places around the last rank make an event each time they do; the ranks and
+rates say how close they were.
 
 ### `site_traffic_change`
 
@@ -158,7 +167,10 @@ Bits per second from one site to another over a 15-minute window moved by
 half or more (`min_change`) against the same 15 minutes a week earlier
 (`baseline`), with one of the two at least 10 Mb/s (`min_bps`). Only pairs
 of known sites count: an address no prefix in reference data places is no
-site. A baseline window with no traffic between sites at all (the
+site. Said when a pair's traffic starts to differ, and again if it turns from
+up to down or back: not for each further window it stays that way. A pair
+back within `min_change` is not reported, and one that leaves it again is. A
+baseline window with no traffic between sites at all (the
 deployment is younger than the baseline, or sites were loaded since) is no
 baseline, and nothing is said. Subject: `<src_site>-><dst_site>`.
 
@@ -173,9 +185,18 @@ baseline, and nothing is said. Subject: `<src_site>-><dst_site>`.
 
 `top_talker_shift` and `site_traffic_change` judge fixed windows: each
 starts at a whole multiple of its length (15 minutes: :00, :15, :30, :45,
-UTC) and is judged once, `settle` (2 minutes) after it ends, so flows
-exporters send late have landed. Each replica judges the same windows, and
-an event's id comes from its window, so replicas never disagree on one.
+UTC) and is judged once, `settle` (2 minutes) after it ends. A flow counts in
+the window its `flow-collector` received it in. Each replica judges the same
+windows, and an event's id comes from its window, so replicas never disagree
+on one.
+
+A window waits until every flow of it is stored, however long `flow-writer`
+takes. Windows that came due while nothing could judge them (ClickHouse or
+`flow-writer` stopped, `flow-events` itself down) are judged afterwards,
+oldest first, up to 24 hours back; an event's `time` says which window it is
+about. After a restart, `flow-events` goes on from the newest window
+`FLOW_EVENTS` holds an event for. When it holds none, it starts at the newest
+window.
 
 ## Settings
 
@@ -198,7 +219,8 @@ an event's id comes from its window, so replicas never disagree on one.
 ## Running it
 
 `flow-events` reads as a user holding `flow_read` and writes no table. It
-needs `FLOW_EVENTS` (`flowctl streams apply`) and refuses a database whose
+needs `FLOW_EVENTS`, and `flow-writer`'s consumer on `FLOWS`, which tells it
+how far flows are stored (`flowctl streams apply`), and refuses a database whose
 `schema_version` it does not expect. One replica is enough; a second
 publishes nothing twice. A check that fails is tried again 30 seconds
 later, and an event that could not be published is found and published on
@@ -213,6 +235,7 @@ Its metrics, on `metrics_listen` (`:9484`):
 | `flowsvc_events_publish_errors_total{type}` | publishes that failed |
 | `flowsvc_events_check_errors_total{detector}` | checks that failed |
 | `flowsvc_events_last_check_success_timestamp_seconds{detector}` | when each detector last checked cleanly; alert when it falls behind |
+| `flowsvc_events_flows_stored_until_timestamp_seconds` | every flow received before this is in ClickHouse, and nothing after it is judged; alert when it falls behind: no event comes until it catches up |
 | `flowsvc_events_check_duration_seconds{detector}` | how long each check took |
 
 ## Versioning

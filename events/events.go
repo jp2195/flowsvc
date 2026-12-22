@@ -10,8 +10,8 @@
 //	events.flow.v1.top_talker_shift     an AS entered or left the top talkers
 //	events.flow.v1.site_traffic_change  traffic between two sites moved
 //
-// Each event's id is derived from what it reports, never from when or where
-// it was detected, and is published as the message's Nats-Msg-Id: a retry,
+// Each event's id is derived from what it reports and the deployment it
+// describes, never from when or by which process it was detected, and is published as the message's Nats-Msg-Id: a retry,
 // or a second flow-events replica detecting the same thing, is stored once.
 //
 // docs/events.md is the contract, and schema/events.v1.json (SchemaJSON) the
@@ -71,12 +71,13 @@ type Event struct {
 }
 
 // newEvent is an event of type t about subject, at time at, with an id
-// derived from t, subject and key: the same detection always has the same
-// id, whichever process makes it and whenever.
+// derived from source, t, subject and key: the same detection always has the
+// same id, whichever process makes it and whenever, and no other
+// deployment's has it.
 func newEvent(source string, t Type, subject string, at time.Time, key string, data any) Event {
 	return Event{
 		SpecVersion:     SpecVersion,
-		ID:              eventID(t, subject, key),
+		ID:              eventID(t, source, subject, key),
 		Source:          source,
 		Type:            t.CEType(),
 		Subject:         subject,

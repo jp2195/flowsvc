@@ -34,6 +34,7 @@ import (
 	"github.com/jp2195/flowsvc/deploy/clickhouse"
 	"github.com/jp2195/flowsvc/events"
 	"github.com/jp2195/flowsvc/query"
+	"github.com/jp2195/flowsvc/sink"
 	"github.com/jp2195/netkit/buildinfo"
 	"github.com/jp2195/netkit/health"
 	"github.com/jp2195/netkit/logging"
@@ -88,6 +89,11 @@ func run(ctx context.Context, cfg Config, onListen func(addr string)) error {
 		return fmt.Errorf("stream %s: %w (provision it with flowctl streams apply)", events.StreamName, err)
 	}
 
+	// Its place on FLOWS says how far flows are stored.
+	if _, err := js.Consumer(ctx, sink.StreamName, sink.WriterConsumer); err != nil {
+		return fmt.Errorf("consumer %s on %s: %w (provision it with flowctl streams apply)", sink.WriterConsumer, sink.StreamName, err)
+	}
+
 	// Four connections: the detectors run one query at a time, and
 	// readiness pings on its own.
 	pool, err := chpool.New(ctx, chpool.Options{ClientOptions: chOpts, MaxConns: 4})
@@ -100,7 +106,8 @@ func run(ctx context.Context, cfg Config, onListen func(addr string)) error {
 	}
 
 	m := newMetrics()
-	runner := events.NewRunner(cfg.Events, query.New(pool, db), events.NewPublisher(js), slog.Default(), m.hooks())
+	runner := events.NewRunner(cfg.Events, query.New(pool, db), events.StoredFromConsumer(js),
+		events.NewPublisher(js), slog.Default(), m.hooks())
 	if err := runner.Recover(ctx, js); err != nil {
 		return err
 	}
