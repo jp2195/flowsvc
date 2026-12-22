@@ -17,7 +17,7 @@
       "properties": {
         "specversion": { "const": "1.0" },
         "id": {
-          "description": "32 hex digits derived from what the event reports, never from when or where it was detected: the same detection always has the same id. Also the message's Nats-Msg-Id.",
+          "description": "32 hex digits derived from what the event reports and its source, never from when it was detected or by which process: the same detection always has the same id. Also the message's Nats-Msg-Id.",
           "type": "string",
           "pattern": "^[0-9a-f]{32}$"
         },
@@ -29,7 +29,7 @@
         "type": { "type": "string", "pattern": "^flow\\.v1\\.[a-z_]+$" },
         "subject": { "type": "string", "minLength": 1 },
         "time": {
-          "description": "When what the event reports happened, RFC 3339 in UTC: for an exporter event the check that found it, for a window event the window's end.",
+          "description": "When what the event reports happened, RFC 3339 in UTC: for an exporter event the time up to which flows had been stored when it was found, for a window event the window's end.",
           "$ref": "#/$defs/timestamp"
         },
         "datacontenttype": { "const": "application/json" },
@@ -121,7 +121,7 @@
       }
     },
     "site_traffic_change": {
-      "description": "Traffic from one site to another over a window moved by at least the configured fraction against the same window a baseline earlier. Subject: \"<src_site>-><dst_site>\".",
+      "description": "Traffic from one site to another over a window moved by at least the configured fraction against the same window a baseline earlier. Published when it starts to, and again when it turns from up to down or back, not for each window it stays that way. Subject: \"<src_site>-><dst_site>\".",
       "allOf": [{ "$ref": "#/$defs/envelope" }],
       "properties": {
         "type": { "const": "flow.v1.site_traffic_change" },

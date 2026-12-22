@@ -228,15 +228,16 @@ streams apply` provisions, one subject per type:
 | `events.flow.v1.exporter_silent` | an exporter that sent flows in the last 24 h has sent none for 10 minutes; once |
 | `events.flow.v1.exporter_resumed` | an exporter reported silent sends again |
 | `events.flow.v1.top_talker_shift` | an AS entered or left the top 10 source or destination ASes by bits/s, a 15-minute window against the one before |
-| `events.flow.v1.site_traffic_change` | bits/s from one site to another moved by half or more against the same 15 minutes a week earlier, either side at least 10 Mb/s |
+| `events.flow.v1.site_traffic_change` | bits/s from one site to another moved by half or more against the same 15 minutes a week earlier, either side at least 10 Mb/s; once per change |
 
 Windows are fixed (they start at whole multiples of their length), each
-judged once, two minutes after it ends, so late flows have landed. Every
+judged once, two minutes after it ends and once every flow of it is stored:
+a stopped `flow-writer` delays events and causes none. Every
 event's `id` is derived from what it reports and is its message's
 `Nats-Msg-Id`: a retry or a second replica stores nothing twice. On start,
-flow-events reads back the exporter events `FLOW_EVENTS` holds (7 days by
-default), so a restart neither repeats a silent event nor loses a resumed
-one. It reads as a `flow_read` user and writes no table.
+flow-events reads back the events `FLOW_EVENTS` holds (7 days by default),
+so a restart neither repeats a silent event nor loses a resumed one, and the
+windows it missed are judged, up to a day back. It reads as a `flow_read` user and writes no table.
 [docs/events.md](docs/events.md) is the contract: the envelope, each type's
 data, delivery and versioning, with the JSON Schema every event is valid
 against in `events/schema/events.v1.json`.
