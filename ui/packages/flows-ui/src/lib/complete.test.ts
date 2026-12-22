@@ -21,6 +21,11 @@ describe('settled', () => {
     expect(settled(answer([0, 1, 2]), new Date(at(3))).data.timestamps).toHaveLength(3)
     expect(settled(answer([0, 1, 2]), new Date(at(0))).data.timestamps).toHaveLength(1)
   })
+  it('keeps the bucket still filling when it is the first with any traffic', () => {
+    const first = answer([0, 1, 2])
+    first.data.series[0].values = [0, 0, 5]
+    expect(settled(first, new Date(Date.parse(at(2)) + 30_000)).data.series[0].values).toEqual([0, 0, 5])
+  })
 })
 
 describe('missing', () => {

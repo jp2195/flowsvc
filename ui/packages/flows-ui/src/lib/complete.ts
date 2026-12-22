@@ -9,7 +9,8 @@ const LATE_MS = 3 * 60_000
 
 /**
  * The answer without the bucket still filling, which would draw as a drop.
- * One bucket is always left.
+ * It stays when nothing came before it, as in a new deployment's first
+ * minute: there is no drop to draw, and it is all there is to show.
  */
 export function settled(answer: TimeseriesResponse, now: Date): TimeseriesResponse {
   const { timestamps, series } = answer.data
@@ -17,7 +18,7 @@ export function settled(answer: TimeseriesResponse, now: Date): TimeseriesRespon
   const step = Date.parse(timestamps[1]) - Date.parse(timestamps[0])
   let n = timestamps.length
   while (n > 1 && Date.parse(timestamps[n - 1]) + step > now.getTime()) n--
-  if (n === timestamps.length) return answer
+  if (n === timestamps.length || !series.some((s) => s.values.slice(0, n).some((v) => v))) return answer
   return {
     ...answer,
     data: { timestamps: timestamps.slice(0, n), series: series.map((s) => ({ ...s, values: s.values.slice(0, n) })) },
