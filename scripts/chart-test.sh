@@ -31,10 +31,9 @@ say "images"
 clickhouse=$(awk '$1 == "image:" && $2 ~ /^clickhouse\// {print $2}' docker-compose.dev.yml)
 clickhouse=${clickhouse%@*}
 nats=$(awk '$1 == "image:" && $2 ~ /^nats:/ {print $2}' docker-compose.dev.yml)
-images=("$clickhouse" "$nats")
-for i in "${images[@]}"; do docker pull -q "$i"; done
+images=()
 for name in flow-collector flow-writer flow-api flow-events flowctl; do
-  docker build -q -f "Dockerfile.${name#flow-}" -t "chart.test/$name:t" .
+  docker build -q --provenance=false -f "Dockerfile.${name#flow-}" -t "chart.test/$name:t" .
   images+=("chart.test/$name:t")
 done
 
@@ -43,6 +42,11 @@ k3d cluster create "$cluster" --no-lb --kubeconfig-update-default=false --kubeco
   --k3s-arg '--disable=traefik@server:0' --timeout 180s > /dev/null
 k3d kubeconfig get "$cluster" > "$KUBECONFIG"
 k3d image import -c "$cluster" "${images[@]}" > /dev/null
+# It exits 0 even when an image did not make it.
+imported=$(docker exec "k3d-$cluster-server-0" crictl images)
+for i in "${images[@]}"; do
+  grep -q "${i%:*} " <<< "$imported" || { echo "$i was not imported"; exit 1; }
+done
 
 say "certificates"
 (
@@ -107,7 +111,7 @@ kind: Service
 metadata: {name: clickhouse, namespace: data}
 spec: {selector: {app: clickhouse}, ports: [{port: 9000}]}
 EOF
-kubectl -n data wait --for=condition=Ready pod --all --timeout=180s
+kubectl -n data wait --for=condition=Ready pod --all --timeout=300s
 
 say "install"
 token=0123456789abcdef0123456789abcdef
