@@ -37,7 +37,7 @@ nats:
   # Without TLS, anything that can reach NATS can write flows and read every
   # exporter's, so turning it off has to be said. Each Secret holds ca.crt,
   # tls.crt and tls.key, as cert-manager writes them. Four certificates let the
-  # NATS server allow each daemon only what it needs (docs/nats.md); one
+  # NATS server allow each daemon only what it needs (deploy/nats/permissions.conf); one
   # Secret named four times works too.
   tls:
     enabled: true
