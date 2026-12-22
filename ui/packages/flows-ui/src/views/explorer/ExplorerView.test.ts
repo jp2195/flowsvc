@@ -26,7 +26,7 @@ function timeseries(body: Record<string, unknown>) {
   return {
     data: {
       timestamps: ['2026-12-01T13:00:00Z', '2026-12-01T13:01:00Z', '2026-12-01T13:02:00Z'],
-      series: [
+      series: seriesOf ?? [
         { key: { src_as: 64496 }, other: false, values: [3e9, 4e9, 5e9] },
         { key: null, other: true, values: [1e9, 1e9, 1e9] },
       ],
@@ -70,6 +70,8 @@ function sankey(body: Record<string, unknown>) {
 }
 
 let asked: { path: string; search: URLSearchParams; body?: Record<string, unknown> }[]
+/** The series the next time series answers give, in place of the usual two. */
+let seriesOf: { key: Record<string, number> | null; other: boolean; values: number[] }[] | undefined
 let failWith: { status: number; message: string } | undefined
 
 beforeEach(() => {
@@ -110,6 +112,7 @@ beforeEach(() => {
 })
 afterEach(() => {
   complete = undefined
+  seriesOf = undefined
   vi.unstubAllGlobals()
 })
 
@@ -281,5 +284,56 @@ describe('ExplorerView', () => {
     const { w } = await explorer({ ...DEFAULT_QUERY, time_range: { from: '2026-10-01T00:00:00Z', to: '2026-12-01T00:00:00Z' } }, 'flows')
     expect(w.find('[data-flows-too-long]').text()).toContain('at most 7 days')
     expect(asked.slice(before).filter((a) => a.path === '/v1/flows')).toHaveLength(0)
+  })
+
+  it('gives each key its own color, and adds the ones past the last to Other', async () => {
+    seriesOf = [...Array(10).keys()].map((i) => ({ key: { src_as: 64496 + i }, other: false, values: [20 - i, 20 - i, 20 - i] }))
+    seriesOf.push({ key: null, other: true, values: [1, 1, 1] })
+    const { w } = await explorer({ ...DEFAULT_QUERY, limit: 10 })
+    const legend = w.findAll('.legend .swatch').map((s) => s.attributes('style'))
+    expect(legend).toHaveLength(9)
+    expect(new Set(legend).size).toBe(9)
+    expect(w.find('[data-folded]').text()).toContain('The next 2 are in its Other band')
+    expect(w.findAll('tbody tr')).toHaveLength(11)
+  })
+
+  it('lists keys largest first by what is shown, Other last', async () => {
+    seriesOf = [
+      { key: { src_as: 64496 }, other: false, values: [1, 1, 1] },
+      { key: { src_as: 64511 }, other: false, values: [5, 5, 5] },
+      { key: null, other: true, values: [9, 9, 9] },
+    ]
+    const { w } = await explorer()
+    expect(w.findAll('tbody tr').map((tr) => tr.find('td').text())).toEqual(['AS64511', 'AS64496', 'Other'])
+  })
+
+  it('averages from where the stored flows begin', async () => {
+    complete = { from: '2026-12-01T13:01:00Z', to: '2026-12-01T13:03:00Z' }
+    seriesOf = [{ key: { src_as: 64496 }, other: false, values: [0, 4e9, 6e9] }]
+    expect((await explorer()).w.find('tbody tr').text()).toContain('5.00 Gb/s')
+  })
+
+  it('tells a filter that kept nothing from a range with nothing in it, and draws no empty table', async () => {
+    seriesOf = []
+    const plain = (await explorer()).w
+    expect(plain.find('[data-no-traffic]').text()).toBe('Nothing was sent in this range.')
+    expect(plain.find('.answer .wrap').exists()).toBe(false)
+    const filter = { dimension: 'src_as' as const, op: 'in' as const, values: [64496] }
+    expect((await explorer({ ...DEFAULT_QUERY, filter })).w.find('[data-no-traffic]').text()).toBe('No traffic in this range matched the filter.')
+  })
+
+  it('leaves out a split no flow has, and says so in place of the API error', async () => {
+    const { w } = await explorer({ ...DEFAULT_QUERY, dimensions: ['src_ip', 'src_as'] as never })
+    expect(w.find('[data-link-problem]').text()).toContain('splits by src_ip')
+    expect(lastBody('/v1/query/timeseries')).toMatchObject({ dimensions: ['src_as'] })
+  })
+
+  it('moves the focus into the filter editor, and back to its button after', async () => {
+    const { w } = await explorer()
+    await w.find('[data-add-filter]').trigger('click')
+    expect(document.activeElement).toBe(w.find('[data-dim]').element)
+    await w.find('[data-filter-editor]').trigger('keydown', { key: 'Escape' })
+    await flushPromises()
+    expect(document.activeElement).toBe(w.find('[data-add-filter]').element)
   })
 })

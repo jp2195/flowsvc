@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { TimeseriesResponse } from '../api/generated'
-import { missing, settled } from './complete'
+import { firstWhole, missing, settled } from './complete'
 
 const at = (min: number) => new Date(Date.UTC(2026, 11, 21, 12, min)).toISOString()
 const answer = (minutes: number[]): TimeseriesResponse => ({
@@ -44,4 +44,20 @@ describe('missing', () => {
   it('says when the whole range is gone', () => {
     expect(say(60, 60)).toContain('No flow from this range is stored')
   })
+})
+
+describe('firstWhole', () => {
+  it('skips the buckets from before flows were stored, and the one they began in', () => {
+    const a = answer([0, 1, 2, 3])
+    a.meta.complete_range.from = new Date(Date.parse(at(1)) + 20_000).toISOString()
+    expect(firstWhole(a)).toBe(2)
+    expect(firstWhole(answer([0, 1]))).toBe(0)
+  })
+})
+
+it('takes an answer with no complete_range, from an older flow-api, as whole', () => {
+  const old = answer([0, 1])
+  delete (old.meta as { complete_range?: unknown }).complete_range
+  expect(missing(old.meta, new Date(at(2)))).toBeUndefined()
+  expect(firstWhole(old)).toBe(0)
 })

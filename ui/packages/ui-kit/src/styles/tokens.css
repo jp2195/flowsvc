@@ -45,16 +45,19 @@
 :root {
   color-scheme: light;
 
-  /* Chart series, in rank order: --s1 is the largest key. Distinct in hue
-     and close in weight, so no series reads as more important than its
-     rank; --s-other is the remainder summed, set back as a neutral. */
-  --s1: #3b63c4;
-  --s2: #1f8a80;
-  --s3: #8463cf;
-  --s4: #c98a1f;
-  --s5: #c4577a;
-  --s6: #5f6e85;
-  --s-other: #cfd3db;
+  /* Chart series, in rank order: --s1 is the largest key. The order is part
+     of the palette: neighbors stay apart for colorblind readers too, which
+     is why a ninth key joins --s-other, the remainder summed, rather than
+     repeating a color. */
+  --s1: #257de0;
+  --s2: #f47230;
+  --s3: #00b894;
+  --s4: #f2a600;
+  --s5: #ee7fac;
+  --s6: #008a17;
+  --s7: #6a4ce2;
+  --s8: #ec4647;
+  --s-other: #b4bac6;
   /* A panel that floats over content, such as a chart's readout. */
   --shadow-pop: 0 6px 20px rgb(22 24 29 / 12%);
 
@@ -176,13 +179,15 @@
   :root {
     color-scheme: dark;
 
-    --s1: #7f9ef0;
-    --s2: #4fc1b4;
-    --s3: #b29af0;
-    --s4: #e3ad4f;
-    --s5: #e88aa8;
-    --s6: #98a6bd;
-    --s-other: #3a404b;
+    --s1: #338ced;
+    --s2: #e76624;
+    --s3: #00a888;
+    --s4: #d28e05;
+    --s5: #e24d8b;
+    --s6: #0aac23;
+    --s7: #9887ef;
+    --s8: #eb6263;
+    --s-other: #636b7a;
     --shadow-pop: 0 6px 20px rgb(0 0 0 / 45%);
 
     --ink: #e6e8ee;
@@ -300,6 +305,7 @@ input[type='text'],
 input[type='search'],
 input[type='number'],
 input[type='password'],
+input[type='datetime-local'],
 input:not([type]) {
   appearance: none;
   -webkit-appearance: none;
@@ -332,6 +338,7 @@ input[type='text']:hover,
 input[type='search']:hover,
 input[type='number']:hover,
 input[type='password']:hover,
+input[type='datetime-local']:hover,
 input:not([type]):hover {
   border-color: var(--muted-2);
 }
@@ -342,6 +349,7 @@ input[type='text']:focus-visible,
 input[type='search']:focus-visible,
 input[type='number']:focus-visible,
 input[type='password']:focus-visible,
+input[type='datetime-local']:focus-visible,
 input:not([type]):focus-visible {
   outline: none;
   border-color: var(--focus);

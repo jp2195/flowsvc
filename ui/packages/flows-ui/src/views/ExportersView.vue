@@ -112,9 +112,9 @@ const count = (n: number | null) => (n === null ? '—' : n.toLocaleString('en-U
       <template #toolbar>
         <input v-model="find" class="find" type="search" placeholder="Name, address or site" aria-label="Find an exporter" data-find />
         <div class="seg" role="group" aria-label="Show">
-          <button type="button" :aria-pressed="!attention" data-show="all" @click="attention = false">All {{ all.length }}</button>
+          <button type="button" :aria-pressed="!attention" data-show="all" @click="attention = false">All {{ exporters.data.value ? all.length : '' }}</button>
           <button type="button" :aria-pressed="attention" data-show="attention" @click="attention = true">
-            Needs attention {{ needing.length }}
+            Needs attention {{ exporters.data.value ? needing.length : '' }}
           </button>
         </div>
       </template>
@@ -148,7 +148,7 @@ const count = (n: number | null) => (n === null ? '—' : n.toLocaleString('en-U
 <style scoped>
 .page { padding: var(--page-y) var(--page-x); display: flex; flex-direction: column; gap: var(--space-4); min-width: 0; }
 /* The kit's grid leaves the columns to the screen: four, wrapping on a narrow one. */
-.tile-grid { grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); }
+.tile-grid { grid-template-columns: repeat(auto-fit, minmax(min(200px, calc(50% - 6px)), 1fr)); }
 .find { width: 260px; max-width: 100%; min-height: 34px; }
 .who { display: flex; flex-direction: column; gap: 2px; color: var(--ink); text-decoration: none; }
 .who:hover .name { text-decoration: underline; }

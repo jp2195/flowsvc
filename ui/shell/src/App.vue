@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { AppShell } from '@jp2195/ui-kit'
+import { AppShell, PageBoundary } from '@jp2195/ui-kit'
 import { modules } from './modules'
 import { session, signIn, signOut } from './session'
 import TokenPrompt from './views/TokenPrompt.vue'
@@ -15,7 +15,7 @@ const home = computed(() => groups.value[0]?.items[0]?.to ?? '/')
        call, and one that rendered first would only show the refusal. -->
   <TokenPrompt v-if="!session.token" :refused="session.refused" @authenticated="signIn" />
   <AppShell v-else :brand="{ mark: 'F', name: 'Flows', to: home }" :groups="groups" storage-key="flowsvc.sidebar">
-    <RouterView />
+    <PageBoundary><RouterView /></PageBoundary>
     <template #foot>
       <button type="button" class="sign-out" data-sign-out @click="signOut">Sign out</button>
     </template>

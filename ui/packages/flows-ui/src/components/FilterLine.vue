@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, nextTick, ref } from 'vue'
 import type { Catalog, Filter, FilterCondition } from '../api/generated'
 import { conditionsOf, filterOf } from '../lib/explorer'
 import { dimensionLabel, valueLabel } from '../lib/dimensions'
@@ -24,6 +24,12 @@ const conditions = computed(() => conditionsOf(props.filter))
 const simple = computed(() => !props.filter || JSON.stringify(filterOf(conditions.value)) === JSON.stringify(props.filter))
 const remove = (i: number) => emit('update', filterOf(conditions.value.filter((_, j) => j !== i)))
 const adding = ref(false)
+const opener = ref<HTMLButtonElement | null>(null)
+/** Focus goes back to the button that opened the editor, not to the top of the page. */
+function close() {
+  adding.value = false
+  void nextTick(() => opener.value?.focus())
+}
 const links = useRoutingLinks()
 /** A value's routing page: an AS, or a prefix an address is matched against. */
 function linkOf(c: FilterCondition, v: number | string) {
@@ -33,7 +39,7 @@ function linkOf(c: FilterCondition, v: number | string) {
 }
 function add(c: FilterCondition) {
   emit('update', filterOf([...conditions.value, c]))
-  adding.value = false
+  close()
 }
 
 const OPS: Record<FilterCondition['op'], string> = { in: 'is', not_in: 'is not', in_cidr: 'in', not_in_cidr: 'not in' }
@@ -53,10 +59,10 @@ const OPS: Record<FilterCondition['op'], string> = { in: 'is', not_in: 'is not',
       <b>A filter from a link</b> with alternatives, applied as given
       <button type="button" aria-label="Remove the filter" @click="emit('update', null)">×</button>
     </span>
-    <button v-if="simple && !adding" type="button" class="chip add" data-add-filter @click="adding = true">+ Add filter</button>
+    <button v-if="simple && !adding" ref="opener" type="button" class="chip add" data-add-filter @click="adding = true">+ Add filter</button>
     <span v-if="simple && !conditions.length && !adding" class="hint">Every flow in the range.</span>
   </div>
-  <FilterEditor v-if="adding" :catalog="catalog" @add="add" @cancel="adding = false" />
+  <FilterEditor v-if="adding" :catalog="catalog" @add="add" @cancel="close" />
 </template>
 
 <style scoped>

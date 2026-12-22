@@ -3,7 +3,7 @@ import { computed, nextTick, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import StatePill from '../components/StatePill.vue'
 import { DataTable, ScreenHeader, StatTile, WindowPicker, type Column } from '@jp2195/ui-kit'
-import { useExporter, useExporterInterfaces, useTimeseries } from '../api/queries'
+import { errorCode, useExporter, useExporterInterfaces, useTimeseries } from '../api/queries'
 import type { DimensionName, ExporterInterface } from '../api/generated'
 import { settled } from '../lib/complete'
 import { DEFAULT_LIMIT, WINDOWS, encode, timeseriesRequest, type ExplorerQuery, type Window } from '../lib/explorer'
@@ -81,7 +81,10 @@ const chart = computed(() => (traffic.data.value ? settled(traffic.data.value, n
 const explore = computed(() => (view.value ? { path: '/flows/explore', query: { q: encode(view.value) } } : undefined))
 
 const e = computed(() => exporter.data.value?.data)
-const notFound = computed(() => exporter.error.value ?? interfaces.error.value)
+const problem = computed(() => exporter.error.value ?? interfaces.error.value)
+/** Not a failure: flow-api looked, and this exporter sent nothing in the window. */
+const absent = computed(() => errorCode(problem.value) === 'not_found')
+const windowText = computed(() => WINDOWS.find((w) => w.value === win.value)?.label.toLowerCase().replace(/^last /, '') ?? win.value)
 
 const tiles = computed(() => {
   const rows = list.value
@@ -140,7 +143,10 @@ const bar = (u: number | null) => `${Math.min(100, 100 * (u ?? 0))}%`
       </template>
     </ScreenHeader>
 
-    <p v-if="notFound" class="error" role="alert" data-error>{{ notFound.message }}</p>
+    <p v-if="absent" class="empty-state" data-absent>
+      No flow from {{ ip }} in the last {{ windowText }}. If it used to send, a longer window may show when it stopped.
+    </p>
+    <p v-else-if="problem" class="error" role="alert" data-error>{{ problem.message }}</p>
     <template v-else>
       <section class="tile-grid" aria-label="Summary">
         <StatTile v-for="t in tiles" :key="t.label" :label="t.label" :value="t.value" :sub="t.sub" />
@@ -216,10 +222,10 @@ const bar = (u: number | null) => `${Math.min(100, 100 * (u ?? 0))}%`
 
 <style scoped>
 .page { padding: var(--page-y) var(--page-x); display: flex; flex-direction: column; gap: var(--space-4); min-width: 0; }
-.back { align-self: flex-start; margin-bottom: calc(-1 * var(--space-2)); color: var(--link); font: 400 var(--text-sm) var(--font-ui); text-decoration: none; }
+.back { align-self: flex-start; padding-block: 5px; margin-bottom: calc(-1 * var(--space-2)); color: var(--link); font: 400 var(--text-sm) var(--font-ui); text-decoration: none; }
 .back:hover { text-decoration: underline; }
 .facts { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; }
-.tile-grid { grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); }
+.tile-grid { grid-template-columns: repeat(auto-fit, minmax(min(200px, calc(50% - 6px)), 1fr)); }
 .find { width: 260px; max-width: 100%; min-height: 34px; }
 .who { display: flex; flex-direction: column; gap: 2px; color: var(--ink); text-decoration: none; }
 .who:hover .name { text-decoration: underline; }

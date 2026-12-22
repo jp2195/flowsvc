@@ -80,7 +80,7 @@ const removeSplit = (d: DimensionName) => set({ dimensions: props.query.dimensio
         <option value="">+ Split by</option>
         <option v-for="d in splitOptions" :key="d.name" :value="d.name">{{ dimensionLabel(d.name) }}</option>
       </select>
-      <span v-else class="hint">Two at most on a time series</span>
+      <span v-else class="hint">Two splits at most</span>
       <span v-if="query.dimensions.length === 0" class="hint">Unsplit: the total, and top keys by exporter.</span>
     </div>
 

@@ -92,6 +92,11 @@ const rows = (w: Awaited<ReturnType<typeof screen>>['w']) => w.findAll('[data-fl
 const flowAsks = () => asked.filter((a) => a.path === '/v1/flows')
 
 describe('FlowSearchView', () => {
+  it('counts no flows before the first answer', async () => {
+    vi.stubGlobal('fetch', vi.fn(() => new Promise(() => {})))
+    expect((await screen()).w.find('[data-shown]').exists()).toBe(false)
+  })
+
   it('asks for the last hour of flows, a hundred at a time, with no filter, and lists them', async () => {
     const { w } = await screen()
     const [a] = flowAsks()

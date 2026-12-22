@@ -5,14 +5,14 @@ const route = useRoute()
 </script>
 
 <template>
-  <main class="page">
+  <section class="page">
     <h1>Nothing at this address</h1>
     <p class="lede">
       <code class="mono">{{ route.fullPath }}</code> is not a screen here. A link from an older version, or from a
       module this deployment does not run, ends up here.
     </p>
     <RouterLink to="/" class="btn">Go to the start</RouterLink>
-  </main>
+  </section>
 </template>
 
 <style scoped>

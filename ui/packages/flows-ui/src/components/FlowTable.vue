@@ -51,7 +51,7 @@ async function more() {
 const withDay = computed(() => !!props.req && spansDays(props.req.time_range))
 const columns = computed<Column<Row>[]>(() => [
   { id: 'ts', header: 'Received (UTC)', width: withDay.value ? '180px' : '128px', mono: true },
-  { id: 'exporter_name', header: 'Exporter', width: '112px' },
+  { id: 'exporter_name', header: 'Exporter', width: '140px' },
   { id: 'src_addr', header: 'Source', mono: true },
   { id: 'dst_addr', header: 'Destination', mono: true },
   { id: 'proto', header: 'Protocol', width: '80px' },
@@ -115,7 +115,7 @@ const details = computed(() => {
       :error="flows.error.value ?? undefined"
       :partial="flows.hasNextPage.value"
       :row-attrs="rowAttrs"
-      min-width="1000px"
+      min-width="1030px"
       empty-hint="No flow in the range matched. A wider range or fewer conditions may find some."
       data-flows
     >
@@ -131,7 +131,7 @@ const details = computed(() => {
           {{ flowClock(row.ts, withDay) }}
         </button>
       </template>
-      <template #cell-exporter_name="{ row }">{{ row.exporter_name || row.exporter_ip }}</template>
+      <template #cell-exporter_name="{ row }"><span :class="{ mono: !row.exporter_name }">{{ row.exporter_name || row.exporter_ip }}</span></template>
       <template #cell-src_addr="{ row }">{{ endpoint(row.src_addr, row.src_port, row.proto) }}</template>
       <template #cell-dst_addr="{ row }">{{ endpoint(row.dst_addr, row.dst_port, row.proto) }}</template>
       <template #cell-proto="{ row }">{{ protocol(row) }}</template>
@@ -141,7 +141,7 @@ const details = computed(() => {
         <OutLink :href="links.as(row.src_as)" :label="asLabel(row.src_as) || '—'" /> →
         <OutLink :href="links.as(row.dst_as)" :label="asLabel(row.dst_as) || '—'" />
       </template>
-      <template #footer>
+      <template v-if="rows.length" #footer>
         <span data-shown>{{ rows.length.toLocaleString('en-US') }} {{ rows.length === 1 ? 'flow' : 'flows' }}, newest first</span>
         <button v-if="flows.hasNextPage.value" type="button" class="btn small" :disabled="loadingMore" data-more @click="more">
           {{ loadingMore ? 'Loading…' : 'Load more' }}
@@ -163,7 +163,7 @@ dl { margin: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(2
 dt { color: var(--muted); font: 400 var(--text-sm) var(--font-ui); }
 dd { margin: 0; min-width: 0; color: var(--ink); font: 400 var(--text-sm) var(--font-data); overflow-wrap: anywhere; }
 .pick {
-  border: 0; padding: 0; background: transparent; cursor: pointer;
+  border: 0; padding: 5px 0; margin: -5px 0; background: transparent; cursor: pointer;
   color: var(--link); font: inherit; text-align: left;
 }
 .pick:hover { text-decoration: underline; }

@@ -41,6 +41,15 @@ describe('SankeyChart', () => {
     expect(w.findAll('[data-band]').map((b) => b.attributes('style'))).toEqual(['fill: var(--s1);', 'fill: var(--s2);'])
   })
 
+  it('cuts a name too long for its room, and keeps the whole of it on hover', () => {
+    const long = '2001:db8:1234:5678:9abc:def0:1234:5678'
+    const w = mount(SankeyChart, { props: { ...props, nodes: [...props.nodes.slice(0, 2), { column: 1, label: long }] } })
+    const node = w.findAll('[data-node]')[2]
+    expect(node.find('.name').text()).toMatch(/^2001:db8:1234.*…$/)
+    expect(node.find('.value').text()).toBe('40 b/s')
+    expect(node.find('title').text()).toBe(`${long}: 40 b/s`)
+  })
+
   it('labels a node with the traffic through it', () => {
     const w = mount(SankeyChart, { props })
     expect(w.findAll('[data-node] text').map((t) => t.text())).toEqual(['AS6449630 b/s', 'AS6451110 b/s', 'ams140 b/s'])

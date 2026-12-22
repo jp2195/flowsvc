@@ -49,7 +49,10 @@ export function keyLabel(key: Record<string, number | string> | null, dims: stri
   return dims.map((d) => valueLabel(d, key[d])).join(' · ')
 }
 
-/** The color of the i-th series by rank; the six repeat past the sixth. */
+/** How many series have a color of their own; tokens.css says why no more. */
+export const SERIES_COLORS = 8
+
+/** The color of the i-th series by rank; past the last of them, Other's. */
 export function seriesColor(i: number): string {
-  return `var(--s${(i % 6) + 1})`
+  return i < SERIES_COLORS ? `var(--s${i + 1})` : 'var(--s-other)'
 }

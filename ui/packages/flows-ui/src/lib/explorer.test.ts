@@ -40,12 +40,13 @@ describe('the Explorer link', () => {
   })
 
   it('drops what it does not recognize rather than failing', () => {
-    const raw = encode({ metric: 'furlongs', window: '3y', limit: 9999, dimensions: ['a', 'b', 'c'] } as unknown as ExplorerQuery)
+    const raw = encode({ metric: 'furlongs', window: '3y', limit: 9999, dimensions: ['a', 'src_as', 'dst_as', 'proto'] } as unknown as ExplorerQuery)
     const q = decode(raw).query
     expect(q.metric).toBe('bps')
     expect(q.window).toBe('1h')
     expect(q.limit).toBe(DEFAULT_QUERY.limit)
-    expect(q.dimensions).toEqual(['a', 'b'])
+    expect(q.dimensions).toEqual(['src_as', 'dst_as'])
+    expect(decode(raw).problem).toContain('splits by a,')
   })
 
   it('prefers a fixed range to a window', () => {

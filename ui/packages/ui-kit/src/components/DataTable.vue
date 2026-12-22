@@ -1,5 +1,6 @@
 <script setup lang="ts" generic="T extends Record<string, unknown>">
 import { computed, ref } from 'vue'
+import { vScrollable } from '../lib/scrollable'
 
 /**
  * A column addresses a field that exists ON THE ROW TYPE. `id` is
@@ -279,7 +280,7 @@ function titleIfTruncated(e: MouseEvent) {
       <span v-if="emptyHint">{{ emptyHint }}</span>
     </p>
 
-    <div v-else class="scroll">
+    <div v-else v-scrollable class="scroll">
     <table :style="minWidth ? { minWidth } : undefined">
       <!-- The declared widths. `table-layout: fixed` below is what makes
            them binding: without it a long cell value still stretches its
@@ -294,7 +295,7 @@ function titleIfTruncated(e: MouseEvent) {
             <button v-if="canSort(c)" type="button" class="sort" @click="toggleSort(c)">
               {{ c.header }}<svg class="arrow" :class="{ idle: sort?.id !== c.id }" width="8" height="10" viewBox="0 0 8 10" aria-hidden="true"><path :d="arrowPath(c)" /></svg>
             </button>
-            <template v-else>{{ c.header }}</template>
+            <template v-else>{{ c.header }}<span v-if="!c.header" class="sr-only">Actions</span></template>
           </th>
           <!-- The trailing affordance column carries no label: this project's
                own Detail column has none, and a header over it would have to
@@ -303,7 +304,7 @@ function titleIfTruncated(e: MouseEvent) {
                the property that turns a renamed field into a compile error,
                and columnGuard reads the same array to catch a column claiming
                a metric the API never measured. An action is neither. -->
-          <th v-if="$slots.actions" aria-label="row actions"></th>
+          <th v-if="$slots.actions"><span class="sr-only">Actions</span></th>
         </tr>
       </thead>
       <tbody @mouseover="titleIfTruncated">
@@ -359,6 +360,7 @@ function titleIfTruncated(e: MouseEvent) {
 .sort {
   all: unset; box-sizing: border-box; cursor: pointer;
   display: inline-flex; align-items: center; gap: 5px;
+  padding-block: 6px; margin-block: -6px; min-height: 24px;
   font: inherit; letter-spacing: inherit; text-transform: inherit; color: inherit;
 }
 .sort:hover { color: var(--ink); }
@@ -390,6 +392,8 @@ td {
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 td.wraps { white-space: normal; }
+/* A link's own line is 17px; the padding makes it a target without moving it. */
+td :deep(:where(a:not(.btn))) { padding-block: 4px; }
 /* 14px between columns, 18px at the card's edges: the outer inset lines the
    table up with the toolbar and footer above and below it, and the tighter
    gutter inside is what lets a ten-column table such as Peers hold its

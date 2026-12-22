@@ -3,6 +3,7 @@ import { computed } from 'vue'
 import { DataTable, type Column } from '@jp2195/ui-kit'
 import type { TopNResponse } from '../../api/generated'
 import { dimensionLabel, seriesColor, valueLabel } from '../../lib/dimensions'
+import { emptyText } from '../../lib/explorer'
 import { formatValue } from '../../lib/format'
 import { useRoutingLinks } from '../../api/queries'
 import OutLink from '../../components/OutLink.vue'
@@ -12,7 +13,7 @@ import OutLink from '../../components/OutLink.vue'
  * add up to. Sorting is withheld when there is a rest: the table is the
  * top of a ranking, and sorted another way it would read as something else.
  */
-const props = defineProps<{ answer: TopNResponse }>()
+const props = defineProps<{ answer: TopNResponse; filtered?: boolean }>()
 
 const dims = computed(() => props.answer.meta.dimensions)
 type Row = Record<string, unknown> & { value: number; share: number; color: string; other: boolean; hrefs: (string | undefined)[] }
@@ -49,7 +50,8 @@ const fmt = (v: number) => formatValue(v, props.answer.meta.metric)
 </script>
 
 <template>
-  <DataTable :columns="columns" :rows="rows" :partial="answer.data.other !== null && answer.data.other > 0" min-width="560px" empty-hint="Nothing was sent in this range.">
+  <p v-if="!rows.length" class="none" data-no-traffic>{{ emptyText(!!filtered) }}</p>
+  <DataTable v-else :columns="columns" :rows="rows" :partial="answer.data.other !== null && answer.data.other > 0" min-width="560px">
     <template #cell-k0="{ row }">
       <span class="key" :class="{ other: row.other }"><span class="swatch" :style="{ background: row.color }"></span><OutLink :href="row.hrefs[0]" :label="String(row.k0)" /></span>
     </template>
@@ -66,6 +68,7 @@ const fmt = (v: number) => formatValue(v, props.answer.meta.metric)
 
 <style scoped>
 .key { display: inline-flex; align-items: center; gap: 8px; }
+.none { margin: 0; padding: 48px 0; text-align: center; color: var(--muted); font: 400 var(--text-body) var(--font-ui); }
 .key.other { color: var(--muted); }
 .swatch { width: 10px; height: 10px; border-radius: 2px; flex: none; }
 .share { display: flex; align-items: center; gap: 10px; }

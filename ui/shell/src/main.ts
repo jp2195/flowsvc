@@ -1,6 +1,7 @@
 import { createApp } from 'vue'
 import { createPinia } from 'pinia'
 import { PiniaColada } from '@pinia/colada'
+import { recoverMissingPages } from '@jp2195/ui-kit'
 import '@jp2195/ui-kit/styles/tokens.css'
 import '@jp2195/ui-kit/styles/controls.css'
 import App from './App.vue'
@@ -19,5 +20,7 @@ const app = createApp(App)
 app.use(createPinia())
 // One query cache for every module's generated calls.
 app.use(PiniaColada)
-app.use(buildRouter(modules))
+const router = buildRouter(modules)
+recoverMissingPages(router)
+app.use(router)
 app.mount('#app')

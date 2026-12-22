@@ -2,26 +2,27 @@
 import { computed } from 'vue'
 import { DataTable, ScreenHeader, type Column } from '@jp2195/ui-kit'
 import { useCatalog, useModule } from '../api/queries'
+import { dimensionLabel } from '../lib/dimensions'
 import type { Catalog } from '../api/generated'
 
 /**
- * What this flow-api is, and the dimensions its queries take. The module's
- * first screen until the Explorer lands, and a check that the whole chain
- * works: token, generated client, query cache and kit.
+ * What this flow-api is, and the dimensions its queries take. Each by the
+ * name the screens use and the one a query sends.
  */
-type DimensionRow = Catalog['dimensions'][number]
+type DimensionRow = Catalog['dimensions'][number] & { label: string }
 
 const mod = useModule()
 const catalog = useCatalog()
 
 const columns: Column<DimensionRow>[] = [
-  { id: 'name', header: 'Dimension', mono: true, width: '180px', sortable: true },
+  { id: 'label', header: 'Dimension', width: '170px', sortable: true },
+  { id: 'name', header: 'In the API', mono: true, width: '140px', sortable: true },
   { id: 'type', header: 'Type', width: '90px', sortable: true },
   { id: 'rollup', header: 'In rollups', width: '110px', sortable: true },
   { id: 'description', header: 'Description', wrap: true },
 ]
 
-const rows = computed(() => catalog.data.value?.dimensions ?? [])
+const rows = computed(() => (catalog.data.value?.dimensions ?? []).map((d) => ({ ...d, label: dimensionLabel(d.name) })))
 
 /** The module's facts, once both answers are in. */
 const counts = computed(() => {
@@ -56,7 +57,7 @@ const capabilities = computed(() => mod.data.value?.capabilities ?? [])
       :rows="rows"
       :loading="catalog.isPending.value"
       :error="catalog.error.value ?? undefined"
-      min-width="720px"
+      min-width="860px"
     >
       <template #cell-rollup="{ row }">{{ row.rollup ? 'yes' : 'raw only' }}</template>
     </DataTable>
