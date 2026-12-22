@@ -1,0 +1,26 @@
+flowsvc {{ .Values.image.tag | default .Chart.AppVersion }} is installed in namespace {{ .Release.Namespace }}.
+
+The daemons restart until the schema and streams Jobs have finished and
+ClickHouse has their users (deploy/helm/README.md).
+{{ if .Values.collector.hostNetwork }}
+Send flows to the nodes running {{ include "flowsvc.fullname" . }}-collector:
+{{- else }}
+Send flows to the address of Service {{ include "flowsvc.fullname" . }}-collector:
+{{- end }}
+{{- range $n, $port := .Values.collector.ports }}
+  UDP {{ int $port }} ({{ $n }})
+{{- end }}
+
+The UI and API:
+
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "flowsvc.fullname" . }}-api 9482
+{{- if not .Values.collector.config.exporters }}
+
+WARNING: collector.config.exporters is empty, so anything that can reach the
+flow ports can write flows.
+{{- end }}
+{{- if not .Values.nats.tls.enabled }}
+
+WARNING: NATS runs without TLS, so anything that can reach it can write flows
+and read them.
+{{- end }}

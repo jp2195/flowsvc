@@ -1,0 +1,92 @@
+{{- /* flow-writer, flow-api and flow-events, which differ in little. */ -}}
+{{- /*
+flow-api is ready whenever it serves: taken out of its Service while ClickHouse
+is down, it could not say so.
+*/ -}}
+{{- $full := include "flowsvc.fullname" . }}
+{{- $config := include (print $.Template.BasePath "/config.yaml") . | sha256sum }}
+{{- $daemons := list
+  (dict "name" "writer" "port" 9481 "nats" true "logins" (list "writer") "ready" "/readyz" "grace" 60)
+  (dict "name" "api" "port" 9483 "nats" false "logins" (list "api" "ref") "ready" "/healthz" "grace" 75) }}
+{{- if .Values.events.enabled }}
+{{- $daemons = append $daemons (dict "name" "events" "port" 9484 "nats" true "logins" (list "events") "ready" "/readyz" "grace" 30) }}
+{{- end }}
+{{- range $d := $daemons }}
+{{- $v := index $.Values $d.name }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $full }}-{{ $d.name }}
+  labels: {{- include "flowsvc.labels" $ | nindent 4 }}
+spec:
+  replicas: {{ $v.replicas }}
+  selector:
+    matchLabels:
+      {{- include "flowsvc.selectorLabels" $ | nindent 6 }}
+      app.kubernetes.io/component: {{ $d.name }}
+  template:
+    metadata:
+      labels:
+        {{- include "flowsvc.selectorLabels" $ | nindent 8 }}
+        app.kubernetes.io/component: {{ $d.name }}
+      annotations:
+        checksum/config: {{ $config }}
+    spec:
+      {{- include "flowsvc.podCommon" $ | nindent 6 }}
+      {{- include "flowsvc.scheduling" $v | nindent 6 }}
+      terminationGracePeriodSeconds: {{ $d.grace }}
+      containers:
+        - name: {{ $d.name }}
+          {{- include "flowsvc.image" (list $ (printf "flow-%s" $d.name)) | nindent 10 }}
+          {{- include "flowsvc.containerSecurity" $ | nindent 10 }}
+          args: ["-config", "/etc/flowsvc/{{ $d.name }}.yaml"]
+          ports:
+            {{- if eq $d.name "api" }}
+            - {name: http, containerPort: 9482}
+            {{- end }}
+            - {name: metrics, containerPort: {{ $d.port }}}
+          {{- include "flowsvc.probes" $d.ready | nindent 10 }}
+          resources: {{- toYaml $v.resources | nindent 12 }}
+          volumeMounts:
+            - {name: config, mountPath: /etc/flowsvc}
+            {{- include "flowsvc.clickhouseMounts" (list $) | nindent 12 }}
+            {{- if $d.nats }}
+            {{- include "flowsvc.natsMounts" $ | nindent 12 }}
+            {{- end }}
+      volumes:
+        - name: config
+          {{- if eq $d.name "api" }}
+          secret:
+            secretName: {{ $v.existingConfigSecret | default (printf "%s-api" $full) }}
+            defaultMode: 0440
+          {{- else }}
+          configMap:
+            name: {{ $full }}-{{ $d.name }}
+          {{- end }}
+        {{- include "flowsvc.clickhouseVolumes" (concat (list $) $d.logins) | nindent 8 }}
+        {{- if $d.nats }}
+        {{- include "flowsvc.natsVolumes" (list $ $d.name) | nindent 8 }}
+        {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $full }}-{{ $d.name }}
+  labels:
+    {{- include "flowsvc.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: {{ $d.name }}
+  {{- with ($v.service).annotations }}
+  annotations: {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  type: {{ ($v.service).type | default "ClusterIP" }}
+  selector:
+    {{- include "flowsvc.selectorLabels" $ | nindent 4 }}
+    app.kubernetes.io/component: {{ $d.name }}
+  ports:
+    {{- if eq $d.name "api" }}
+    - {name: http, port: 9482, targetPort: http}
+    {{- end }}
+    - {name: metrics, port: {{ $d.port }}, targetPort: metrics}
+{{- end }}

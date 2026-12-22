@@ -1,0 +1,56 @@
+{{- /*
+A finished Job cannot be changed, so each one's name ends in a hash of its
+spec: a new spec is a new Job, and the same one is left as it is.
+*/ -}}
+{{- $full := include "flowsvc.fullname" . }}
+{{- define "flowsvc.job" }}
+{{- $root := index . 0 }}{{ $kind := index . 1 }}{{ $v := index . 2 }}
+backoffLimit: 10
+template:
+  metadata:
+    labels:
+      {{- include "flowsvc.selectorLabels" $root | nindent 6 }}
+      app.kubernetes.io/component: {{ $kind }}-job
+  spec:
+    restartPolicy: OnFailure
+    {{- include "flowsvc.podCommon" $root | nindent 4 }}
+    containers:
+      - name: {{ $kind }}
+        {{- include "flowsvc.image" (list $root "flowctl") | nindent 8 }}
+        {{- include "flowsvc.containerSecurity" $root | nindent 8 }}
+        args: {{- index . 3 | toYaml | nindent 10 }}
+        resources: {{- toYaml $v.resources | nindent 10 }}
+        {{- if eq $kind "schema" }}
+        volumeMounts: {{- include "flowsvc.clickhouseMounts" (list $root) | nindent 10 }}
+    volumes: {{- include "flowsvc.clickhouseVolumes" (list $root "admin") | nindent 6 }}
+        {{- else if $root.Values.nats.tls.enabled }}
+        volumeMounts: {{- include "flowsvc.natsMounts" $root | nindent 10 }}
+    volumes: {{- include "flowsvc.natsVolumes" (list $root "streams") | nindent 6 }}
+        {{- end }}
+{{- end }}
+{{- if .Values.schemaJob.enabled }}
+{{- $spec := include "flowsvc.job" (list . "schema" .Values.schemaJob (list "schema" "apply" "-clickhouse" (include "flowsvc.clickhouseDSN" (list . "admin")) "-clickhouse-password-file" "/etc/clickhouse/admin")) }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $full }}-schema-{{ sha256sum $spec | trunc 8 }}
+  labels: {{- include "flowsvc.labels" . | nindent 4 }}
+spec:
+  {{- $spec | trim | nindent 2 }}
+{{- end }}
+{{- if .Values.streamsJob.enabled }}
+{{- $s := .Values.streamsJob }}
+{{- $args := list "streams" "apply" "-nats" (include "flowsvc.natsURL" .) "-replicas" ($s.replicas | int | toString) "-max-bytes" ($s.maxBytes | int64 | toString) "-max-age" $s.maxAge "-events-max-age" $s.eventsMaxAge }}
+{{- if .Values.nats.tls.enabled }}
+{{- $args = concat $args (list "-nats-ca" "/etc/nats-tls/ca.crt" "-nats-cert" "/etc/nats-tls/tls.crt" "-nats-key" "/etc/nats-tls/tls.key") }}
+{{- end }}
+{{- $spec := include "flowsvc.job" (list . "streams" $s $args) }}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $full }}-streams-{{ sha256sum $spec | trunc 8 }}
+  labels: {{- include "flowsvc.labels" . | nindent 4 }}
+spec:
+  {{- $spec | trim | nindent 2 }}
+{{- end }}

@@ -8,6 +8,7 @@ require (
 	github.com/ClickHouse/ch-go v0.76.0
 	github.com/getkin/kin-openapi v0.153.0
 	github.com/jp2195/netkit v0.1.0
+	github.com/nats-io/nats-server/v2 v2.15.3
 	github.com/nats-io/nats.go v1.56.0
 	github.com/netsampler/goflow2/v2 v2.2.7
 	github.com/planetscale/vtprotobuf v0.6.0
@@ -39,7 +40,6 @@ require (
 	github.com/minio/highwayhash v1.0.4 // indirect
 	github.com/munnerz/goautoneg v0.0.0-20191010083416-a7dc8b61c822 // indirect
 	github.com/nats-io/jwt/v2 v2.8.3 // indirect
-	github.com/nats-io/nats-server/v2 v2.15.3 // indirect
 	github.com/nats-io/nkeys v0.4.17 // indirect
 	github.com/nats-io/nuid v1.0.1 // indirect
 	github.com/pascaldekloe/name v1.0.1 // indirect

@@ -31,7 +31,8 @@ type Listener struct {
 // error, so a misspelt setting fails at startup instead of being ignored.
 type Config struct {
 	// CollectorID names this collector in subjects and batches. Default:
-	// the host name, if it is a valid ID.
+	// $COLLECTOR_ID (a pod's name, say), or else the host name if it is a
+	// valid ID.
 	CollectorID string `yaml:"collector_id"`
 
 	NatsURL secret.NatsURL `yaml:"nats_url"`
@@ -95,6 +96,9 @@ func LoadConfig(path string) (Config, error) {
 		if err := dec.Decode(&cfg); err != nil && !errors.Is(err, io.EOF) {
 			return cfg, err
 		}
+	}
+	if cfg.CollectorID == "" {
+		cfg.CollectorID = os.Getenv("COLLECTOR_ID")
 	}
 	if cfg.CollectorID == "" {
 		if h, err := os.Hostname(); err == nil && sink.ValidCollectorID(h) == nil {

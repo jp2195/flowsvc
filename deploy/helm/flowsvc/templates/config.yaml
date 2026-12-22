@@ -1,0 +1,74 @@
+{{- $name := include "flowsvc.fullname" . }}
+{{- $nats := include "flowsvc.natsConfig" . | fromJson }}
+{{- $listeners := list }}
+{{- range $_, $port := .Values.collector.ports }}
+{{- $listeners = append $listeners (dict "addr" (printf ":%d" (int $port))) }}
+{{- end }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $name }}-collector
+  labels: {{- include "flowsvc.labels" . | nindent 4 }}
+data:
+  # collector_id is the pod's name, which a StatefulSet keeps.
+  collector.yaml: |
+    {{- include "flowsvc.config" (list . .Values.collector (merge (dict "metrics_listen" "0.0.0.0:9480" "listeners" $listeners "state_file" "/var/lib/flowsvc/state.json") $nats)) | nindent 4 }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $name }}-writer
+  labels: {{- include "flowsvc.labels" . | nindent 4 }}
+data:
+  writer.yaml: |
+    {{- include "flowsvc.config" (list . .Values.writer (merge (dict "metrics_listen" "0.0.0.0:9481" "clickhouse_dsn" (include "flowsvc.clickhouseDSN" (list . "writer")) "clickhouse_password_file" "/etc/clickhouse/writer") $nats)) | nindent 4 }}
+{{- if .Values.events.enabled }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $name }}-events
+  labels: {{- include "flowsvc.labels" . | nindent 4 }}
+data:
+  events.yaml: |
+    {{- include "flowsvc.config" (list . .Values.events (merge (dict "metrics_listen" "0.0.0.0:9484" "clickhouse_dsn" (include "flowsvc.clickhouseDSN" (list . "events")) "clickhouse_password_file" "/etc/clickhouse/events") $nats)) | nindent 4 }}
+{{- end }}
+{{- if not .Values.api.existingConfigSecret }}
+{{- if not .Values.api.tokens }}
+{{- fail "api.tokens needs at least one entry, {name: ops, token: ...}, with a token from `openssl rand -hex 32`; or name a Secret holding api.yaml in api.existingConfigSecret" }}
+{{- end }}
+{{- $status := list }}
+{{- range $i := until (int .Values.collector.replicas) }}
+{{- $status = append $status (printf "http://%s-collector-%d.%s-collector-metrics:9480/status" $name $i $name) }}
+{{- end }}
+---
+# A Secret, since it holds the callers' tokens.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ $name }}-api
+  labels: {{- include "flowsvc.labels" . | nindent 4 }}
+type: Opaque
+stringData:
+  api.yaml: |
+    {{- include "flowsvc.config" (list . .Values.api (dict
+      "listen" "0.0.0.0:9482" "metrics_listen" "0.0.0.0:9483" "tokens" .Values.api.tokens "collector_status_urls" $status
+      "clickhouse_dsn" (include "flowsvc.clickhouseDSN" (list . "api")) "clickhouse_password_file" "/etc/clickhouse/api"
+      "reference_clickhouse_dsn" (include "flowsvc.clickhouseDSN" (list . "ref")) "reference_clickhouse_password_file" "/etc/clickhouse/ref")) | nindent 4 }}
+{{- end }}
+{{- if not .Values.clickhouse.existingSecret }}
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ include "flowsvc.clickhouseSecret" . }}
+  labels: {{- include "flowsvc.labels" . | nindent 4 }}
+type: Opaque
+stringData:
+  {{- $needed := list "writer" "api" "ref" }}
+  {{- if .Values.schemaJob.enabled }}{{ $needed = append $needed "admin" }}{{ end }}
+  {{- if .Values.events.enabled }}{{ $needed = append $needed "events" }}{{ end }}
+  {{- range $needed }}
+  {{ . }}: {{ required (printf "clickhouse.passwords.%s is required, or a Secret holding it in clickhouse.existingSecret" .) (index $.Values.clickhouse.passwords .) | toString | quote }}
+  {{- end }}
+{{- end }}

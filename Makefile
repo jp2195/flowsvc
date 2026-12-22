@@ -1,4 +1,4 @@
-.PHONY: help check generate test build fuzz images go-versions loadtest ui ui-gen ui-test ui-dev e2e
+.PHONY: help check chart-check chart-test generate test build fuzz images go-versions loadtest ui ui-gen ui-test ui-dev e2e
 
 # Default target: an index derived from the recipes, so it cannot fall behind
 # the targets it describes.
@@ -57,11 +57,18 @@ TAG ?= $(shell git rev-parse --short HEAD)
 REGISTRY ?= ghcr.io/jp2195
 IMAGE_BUILD_ARGS = --build-arg VERSION=$(VERSION) --build-arg REVISION=$(REVISION)
 
-images: ## Build the four container images, tagged with the git short SHA
+images: ## Build the container images, tagged with the git short SHA
 	docker build $(IMAGE_BUILD_ARGS) -f Dockerfile.collector -t $(REGISTRY)/flow-collector:$(TAG) .
 	docker build $(IMAGE_BUILD_ARGS) -f Dockerfile.writer    -t $(REGISTRY)/flow-writer:$(TAG) .
 	docker build $(IMAGE_BUILD_ARGS) -f Dockerfile.api       -t $(REGISTRY)/flow-api:$(TAG) .
 	docker build $(IMAGE_BUILD_ARGS) -f Dockerfile.events    -t $(REGISTRY)/flow-events:$(TAG) .
+	docker build $(IMAGE_BUILD_ARGS) -f Dockerfile.flowctl   -t $(REGISTRY)/flowctl:$(TAG) .
+
+chart-check: ## Lint and render the Helm chart, and test the alert rules
+	@./scripts/chart-check.sh
+
+chart-test: ## Install the Helm chart in a throwaway k3d cluster and send flows through it
+	@./scripts/chart-test.sh
 
 go-versions: ## Fail if anything but go.mod's toolchain line sets the Go version (workflows, Dockerfiles)
 	@./scripts/check-go-versions.sh

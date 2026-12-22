@@ -1,0 +1,128 @@
+# Alert rules for flowsvc, on the metrics its daemons serve. Load this file as
+# it is into Prometheus (rule_files), or set metrics.prometheusRule.enabled in
+# the Helm chart. severity critical is losing flows, or about to.
+groups:
+  - name: flowsvc-collector
+    rules:
+      - alert: FlowsvcCollectorAbsent
+        expr: absent(flowsvc_collector_datagrams_total)
+        for: 5m
+        labels: {severity: critical}
+        annotations:
+          summary: No flow-collector is being scraped
+          description: Flows sent while no collector runs are lost.
+      - alert: FlowsvcFlowsDropped
+        expr: sum by (instance, reason) (rate(flowsvc_collector_dropped_flows_total[5m])) > 0
+        for: 5m
+        labels: {severity: critical}
+        annotations:
+          summary: "{{ $labels.instance }} is dropping {{ $value | humanize }} flows/s ({{ $labels.reason }})"
+          description: JetStream is not taking batches as fast as they arrive, or not at all. Check NATS, its disk, and flowsvc_collector_publish_ack_seconds.
+      - alert: FlowsvcKernelDrops
+        expr: sum by (instance, listener) (rate(flowsvc_collector_kernel_drops_total[5m])) > 0
+        for: 5m
+        labels: {severity: critical}
+        annotations:
+          summary: "The kernel on {{ $labels.instance }} is dropping datagrams to {{ $labels.listener }}"
+          description: The socket's receive buffer fills before the collector reads it. Raise net.core.rmem_max on the host, or give the collector more CPU.
+      - alert: FlowsvcTemplatesMissing
+        # Longer than the 30 minutes many exporters take to resend templates.
+        expr: sum by (instance, exporter) (rate(flowsvc_collector_template_missing_total[10m])) > 0
+        for: 45m
+        labels: {severity: warning}
+        annotations:
+          summary: "Flows from {{ $labels.exporter }} cannot be decoded: no template"
+          description: The exporter has not sent the templates its records use. Lower its template refresh interval, and check that all its datagrams reach the same collector.
+      - alert: FlowsvcDecodeErrors
+        expr: sum by (instance, exporter) (rate(flowsvc_collector_exporter_decode_errors_total[10m])) > 0
+        for: 15m
+        labels: {severity: warning}
+        annotations:
+          summary: "Datagrams from {{ $labels.exporter }} do not decode"
+          description: The collector drops them. /status on the collector gives the exporter's last error.
+      - alert: FlowsvcSamplingUnknown
+        expr: sum by (instance) (rate(flowsvc_collector_parse_flags_total{flag="sampling_unknown"}[10m])) > 0
+        for: 1h
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $labels.instance }} stores flows whose sampling rate is unknown"
+          description: Their byte and packet counts are not scaled, so they are too low if the exporter samples. The Exporters page lists which; set their rate in the collector's sampling_rates, 1 if they do not sample.
+      - alert: FlowsvcCollectorLimitReached
+        expr: |
+          sum by (instance) (
+            increase(flowsvc_collector_templates_rejected_total[15m])
+            + increase(flowsvc_collector_sampling_rates_rejected_total[15m])
+            + increase(flowsvc_collector_untracked_datagrams_total[15m])
+          ) > 0
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $labels.instance }} has no room for another exporter's templates, sampling rate or statistics"
+          description: More sources are sending than the collector's limits allow. If they are not all yours, set exporters in its configuration.
+
+  - name: flowsvc-writer
+    rules:
+      - alert: FlowsvcWriterAbsent
+        expr: absent(flowsvc_writer_rows_total)
+        for: 10m
+        labels: {severity: critical}
+        annotations:
+          summary: No flow-writer is being scraped
+          description: Flows wait on JetStream, and the oldest are lost once FLOWS reaches its size or age limit.
+      - alert: FlowsvcInsertsFailing
+        expr: sum by (instance) (rate(flowsvc_writer_insert_errors_total[5m])) > 0
+        for: 10m
+        labels: {severity: critical}
+        annotations:
+          summary: "{{ $labels.instance }} cannot insert into ClickHouse"
+          description: Flows wait on JetStream until it can, and the oldest are lost once FLOWS reaches its size or age limit. The writer's log has the error.
+      - alert: FlowsvcWriterBehind
+        # What waits, over the rate it is written at: how old the newest rows
+        # are. Every writer reports the same backlog.
+        expr: max(flowsvc_writer_consumer_pending) / sum(rate(flowsvc_writer_batches_total[5m])) > 300
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: "flow-writer is {{ $value | humanizeDuration }} behind"
+          description: Flows arrive faster than they are written. Add writer replicas, or look at ClickHouse.
+      - alert: FlowsvcMalformedBatches
+        expr: sum by (instance) (increase(flowsvc_writer_malformed_total[15m])) > 0
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $labels.instance }} discarded messages on FLOWS that hold no flows"
+          description: Something other than flow-collector is publishing to the stream.
+
+  - name: flowsvc-api
+    rules:
+      - alert: FlowsvcAPIErrors
+        expr: |
+          sum(rate(flowsvc_api_requests_total{code=~"5.."}[5m]))
+            / sum(rate(flowsvc_api_requests_total[5m])) > 0.05
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $value | humanizePercentage }} of flow-api's answers are errors"
+          description: Its log has each one. Queries fail when ClickHouse is down, slow or out of memory.
+
+  - name: flowsvc-events
+    rules:
+      - alert: FlowsvcEventsBehind
+        expr: time() - max(flowsvc_events_flows_stored_until_timestamp_seconds) > 900
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: "flow-events can judge flows only up to {{ $value | humanizeDuration }} ago"
+          description: Flows after that are not stored yet, so its events are late. Look at flow-writer.
+      - alert: FlowsvcEventsFailing
+        expr: sum by (detector) (increase(flowsvc_events_check_errors_total[15m])) > 5
+        for: 15m
+        labels: {severity: warning}
+        annotations:
+          summary: "flow-events' {{ $labels.detector }} check keeps failing"
+          description: Its log has the error. Each check is tried again every 30 seconds.
+      - alert: FlowsvcEventsNotPublished
+        expr: sum by (type) (increase(flowsvc_events_publish_errors_total[15m])) > 0
+        for: 15m
+        labels: {severity: warning}
+        annotations:
+          summary: "Events of type {{ $labels.type }} cannot be published"
+          description: They are tried again until FLOW_EVENTS takes them. Check NATS.
