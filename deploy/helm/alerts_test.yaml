@@ -1,0 +1,75 @@
+# promtool test rules deploy/helm/alerts_test.yaml
+rule_files: [flowsvc/files/alerts.yaml]
+evaluation_interval: 1m
+tests:
+  # A healthy, busy deployment, and one that has just restarted: nothing fires.
+  - interval: 1m
+    input_series:
+      - {series: 'flowsvc_collector_datagrams_total{instance="c"}', values: 0+600x90}
+      - {series: 'flowsvc_collector_dropped_flows_total{instance="c",reason="ack_failed"}', values: 0x90}
+      - {series: 'flowsvc_collector_template_missing_total{instance="c",exporter="192.0.2.1"}', values: 0+10x25 250x65}
+      - {series: 'flowsvc_writer_rows_total{instance="w"}', values: 0+60000x90}
+      - {series: 'flowsvc_writer_batches_total{instance="w"}', values: 0+600x90}
+      - {series: 'flowsvc_writer_insert_errors_total{instance="w"}', values: 0 2x90}
+      - {series: 'flowsvc_writer_consumer_pending{instance="w"}', values: 5x90}
+      - {series: 'flowsvc_api_requests_total{code="200"}', values: 0+60x90}
+      - {series: 'flowsvc_events_flows_stored_until_timestamp_seconds', values: 0+60x90}
+    promql_expr_test:
+      - expr: ALERTS{alertstate="firing"}
+        eval_time: 80m
+        exp_samples: []
+      - expr: ALERTS{alertstate="firing"}
+        eval_time: 30m
+        exp_samples: []
+  # Nothing wrong with an idle writer: 0 waiting over 0 written.
+  - interval: 1m
+    input_series:
+      - {series: 'flowsvc_writer_batches_total{instance="w"}', values: 7x30}
+      - {series: 'flowsvc_writer_consumer_pending{instance="w"}', values: 0x30}
+    alert_rule_test:
+      - {eval_time: 30m, alertname: FlowsvcWriterBehind, exp_alerts: []}
+  # A writer that has stopped writing while flows wait, reported by two.
+  - interval: 1m
+    input_series:
+      - {series: 'flowsvc_writer_batches_total{instance="w1"}', values: 7x30}
+      - {series: 'flowsvc_writer_batches_total{instance="w2"}', values: 7x30}
+      - {series: 'flowsvc_writer_consumer_pending{instance="w1"}', values: 0+100x30}
+      - {series: 'flowsvc_writer_consumer_pending{instance="w2"}', values: 0+100x30}
+    promql_expr_test:
+      - expr: count(ALERTS{alertname="FlowsvcWriterBehind",alertstate="firing"})
+        eval_time: 30m
+        exp_samples: [{labels: '{}', value: 1}]
+  - interval: 1m
+    input_series:
+      - {series: 'flowsvc_collector_dropped_flows_total{instance="c",reason="publish_backpressure"}', values: 0+60x30}
+      - {series: 'flowsvc_collector_kernel_drops_total{instance="c",listener=":2055"}', values: 0+60x30}
+      - {series: 'flowsvc_collector_templates_rejected_total{instance="c"}', values: 0+1x30}
+      - {series: 'flowsvc_collector_sampling_rates_rejected_total{instance="c"}', values: 0x30}
+      - {series: 'flowsvc_collector_untracked_datagrams_total{instance="c"}', values: 0x30}
+      - {series: 'flowsvc_writer_insert_errors_total{instance="w"}', values: 0+2x30}
+      - {series: 'flowsvc_api_requests_total{code="200"}', values: 0+90x30}
+      - {series: 'flowsvc_api_requests_total{code="503"}', values: 0+10x30}
+      - {series: 'flowsvc_events_flows_stored_until_timestamp_seconds', values: 0x30}
+      - {series: 'flowsvc_events_check_errors_total{detector="top_talkers"}', values: 0+2x30}
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: FlowsvcFlowsDropped
+        exp_alerts:
+          - exp_labels: {severity: critical, instance: c, reason: publish_backpressure}
+            exp_annotations:
+              summary: c is dropping 1 flows/s (publish_backpressure)
+              description: JetStream is not taking batches as fast as they arrive, or not at all. Check NATS, its disk, and flowsvc_collector_publish_ack_seconds.
+    promql_expr_test:
+      # And the collector and writer series this test leaves out.
+      - expr: count by (alertname) (ALERTS{alertstate="firing"})
+        eval_time: 30m
+        exp_samples:
+          - {labels: '{alertname="FlowsvcCollectorAbsent"}', value: 1}
+          - {labels: '{alertname="FlowsvcFlowsDropped"}', value: 1}
+          - {labels: '{alertname="FlowsvcKernelDrops"}', value: 1}
+          - {labels: '{alertname="FlowsvcCollectorLimitReached"}', value: 1}
+          - {labels: '{alertname="FlowsvcWriterAbsent"}', value: 1}
+          - {labels: '{alertname="FlowsvcInsertsFailing"}', value: 1}
+          - {labels: '{alertname="FlowsvcAPIErrors"}', value: 1}
+          - {labels: '{alertname="FlowsvcEventsBehind"}', value: 1}
+          - {labels: '{alertname="FlowsvcEventsFailing"}', value: 1}

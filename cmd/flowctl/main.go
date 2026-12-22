@@ -1,4 +1,4 @@
-// Command flowctl is the operator CLI: stream provisioning, synthetic traffic, pcap replay, reference data and debugging.
+// Command flowctl is the operator CLI: schema and stream provisioning, synthetic traffic, pcap replay, reference data and debugging.
 package main
 
 import (
@@ -17,6 +17,7 @@ import (
 
 const usageText = `usage:
   flowctl -version
+  flowctl schema apply ` + schemaFlags + `
   flowctl streams apply ` + streamsFlags + `
   flowctl gen ` + genFlags + `
   flowctl replay ` + replayFlags + `
@@ -37,6 +38,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 	case "-version", "--version":
 		fmt.Fprintln(stdout, buildinfo.Line("flowctl"))
 		return 0
+	case "schema":
+		err = cmdSchema(args[1:], stdout)
 	case "streams":
 		err = cmdStreams(args[1:], stdout)
 	case "gen":

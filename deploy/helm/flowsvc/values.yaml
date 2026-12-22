@@ -1,0 +1,163 @@
+# ClickHouse and NATS are yours: this chart deploys neither. See
+# deploy/helm/README.md for what each must have before the first install.
+
+# The images' registry and path; each is <registry>/<name>:<tag>.
+image:
+  registry: ghcr.io/jp2195
+  tag: ""                  # empty: the chart's appVersion
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+logLevel: info             # debug, info, warn or error
+logFormat: json            # json or text
+
+clickhouse:
+  host: ""                 # required
+  port: 9000               # the native protocol's port; 9440 is usual with TLS
+  # TLS to ClickHouse. The server's certificate is verified against the
+  # system's roots, or against key ca.crt of caSecret.
+  secure: false
+  caSecret: ""
+  # The five logins. admin runs the schema Job alone and must be able to create
+  # databases, users and roles; the other four hold one role each.
+  users:
+    admin: default
+    writer: flowsvc_writer
+    api: flowsvc_api
+    ref: flowsvc_ref
+    events: flowsvc_events
+  # Their passwords: a Secret with the keys admin, writer, api, ref and events
+  # (admin only while schemaJob.enabled, events only while events.enabled), or
+  # the values themselves.
+  existingSecret: ""
+  passwords: {}
+
+nats:
+  url: ""                  # required, e.g. nats://nats.nats.svc:4222
+  # Without TLS, anything that can reach NATS can write flows and read every
+  # exporter's, so turning it off has to be said. Each Secret holds ca.crt,
+  # tls.crt and tls.key, as cert-manager writes them. Four certificates let the
+  # NATS server allow each daemon only what it needs (deploy/nats/permissions.conf); one
+  # Secret named four times works too.
+  tls:
+    enabled: true
+    secrets:
+      streams: ""
+      collector: ""
+      writer: ""
+      events: ""
+
+# A Job on each install and upgrade that creates the ClickHouse schema or
+# migrates it, and applies the roles (flowctl schema apply). flow-writer need
+# not be stopped: its flows wait on JetStream meanwhile.
+schemaJob:
+  enabled: true
+  resources:
+    requests: {cpu: 50m, memory: 64Mi}
+    limits: {memory: 256Mi}
+
+# The same for the JetStream streams (flowctl streams apply).
+streamsJob:
+  enabled: true
+  replicas: 3              # copies of each stream: 1 for a single NATS server
+  maxBytes: 107374182400   # FLOWS' limit; the oldest flows go first at it
+  maxAge: 24h
+  eventsMaxAge: 168h
+  resources:
+    requests: {cpu: 50m, memory: 64Mi}
+    limits: {memory: 256Mi}
+
+# Under each daemon, config is merged over what the chart writes in its
+# configuration file, so any key the README documents may go there. The daemon
+# refuses to start on a key it does not know.
+collector:
+  replicas: 1
+  # An exporter's address is its identity, so nothing on the way may rewrite
+  # it: a LoadBalancer that honors externalTrafficPolicy: Local, or
+  # hostNetwork and the nodes' own addresses.
+  hostNetwork: false
+  # Every port takes every protocol; the names are for the Service.
+  ports:
+    netflow: 2055
+    ipfix: 4739
+    sflow: 6343
+  service:
+    enabled: true
+    type: LoadBalancer
+    # A cloud's LoadBalancer faces the internet unless its annotation says
+    # otherwise. Anything that can reach the port can write flows.
+    annotations: {}
+    # Empty: config.exporters, if set.
+    loadBalancerSourceRanges: []
+  # Templates and sampling rates across a restart, one volume per replica.
+  # Without it, a new pod cannot decode an exporter until that resends them.
+  persistence:
+    enabled: true
+    size: 1Gi
+    storageClassName: ""
+  # exporters: [192.0.2.0/24] accepts flows from those addresses only.
+  config: {}
+  resources:
+    requests: {cpu: 500m, memory: 512Mi}
+    limits: {memory: 2Gi}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+writer:
+  replicas: 1
+  config: {}
+  resources:
+    requests: {cpu: 500m, memory: 512Mi}
+    limits: {memory: 2Gi}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+api:
+  replicas: 1
+  service:
+    type: ClusterIP
+    annotations: {}
+  # The callers it admits, at least one: {name, token, role, tenant}. A token
+  # is at least 16 bytes; make one with `openssl rand -hex 32`. They are kept in
+  # a Secret.
+  tokens: []
+  # A Secret whose key api.yaml is flow-api's whole configuration, for tokens
+  # kept out of values. tokens and config are then unused.
+  existingConfigSecret: ""
+  config: {}
+  resources:
+    requests: {cpu: 100m, memory: 128Mi}
+    limits: {memory: 1Gi}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+events:
+  enabled: true
+  replicas: 1
+  config: {}
+  resources:
+    requests: {cpu: 50m, memory: 64Mi}
+    limits: {memory: 512Mi}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+# For the Prometheus Operator, whose CRDs both need. Every daemon serves
+# /metrics on its Service's port "metrics" either way, and the rules are in
+# files/alerts.yaml for a Prometheus without the operator.
+metrics:
+  serviceMonitor:
+    enabled: false
+    labels: {}             # what your Prometheus selects by
+    interval: ""
+  prometheusRule:
+    enabled: false
+    labels: {}
+
+# Closes every port a pod does not serve. It has an effect only where the
+# cluster's network enforces NetworkPolicy, and none on hostNetwork pods.
+networkPolicy:
+  enabled: true

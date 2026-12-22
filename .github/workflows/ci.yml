@@ -1,8 +1,9 @@
 # CI: Go version source, build, vet, gofmt, tests with the race detector,
 # generated-code freshness, the flow.v1 backward-compatibility gate (buf
 # breaking), and the container image builds; in the ui job, the UI's
-# typecheck, build, tests and generated API client; and in the e2e job, the
-# Playwright tests against the dev compose stack.
+# typecheck, build, tests and generated API client; in the e2e job, the
+# Playwright tests against the dev compose stack; and in the chart job, the
+# Helm chart, rendered and then installed.
 #
 # buf and protoc-gen-go are pinned to the versions the Makefile documents,
 # so CI's codegen and breaking-check output cannot drift from a local
@@ -188,6 +189,7 @@ jobs:
           docker build -f Dockerfile.writer -t flow-writer:ci .
           docker build -f Dockerfile.api -t flow-api:ci .
           docker build -f Dockerfile.events -t flow-events:ci .
+          docker build -f Dockerfile.flowctl -t flowctl:ci .
 
   # The UI: ui/ is an npm workspace of the shared kit, the flows module and
   # the standalone shell flow-api embeds. The ci job builds Go with no Node,
@@ -282,3 +284,31 @@ jobs:
             ui/e2e/report
             ui/e2e/results
           retention-days: 7
+
+  # The Helm chart: rendered with both Helm versions it supports, then
+  # installed in a throwaway cluster that flows go through.
+  chart:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v3.22.1
+      - run: scripts/chart-check.sh
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v4.3.2
+      - run: scripts/chart-check.sh
+      - name: install k3d
+        run: |
+          go install github.com/k3d-io/k3d/v5@v5.8.3
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+      - run: scripts/chart-test.sh

@@ -3,6 +3,8 @@
 global:
   scrape_interval: 5s
 
+rule_files: [alerts.yaml]
+
 scrape_configs:
   - job_name: flow-collector
     static_configs:

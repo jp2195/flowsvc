@@ -12,9 +12,9 @@ SELECT N WHERE (SELECT max(version) FROM flows.schema_version) < N;
 so applying it twice, or to a database the current `schema.sql` created,
 changes nothing.
 
-Stop flow-writer while a migration runs, and apply `roles.sql` again after
-it: a migration may recreate `ingest_mv`, and grant what the new objects
-need.
+`flowctl schema apply` runs the ones a database lacks, then `roles.sql`, which
+grants what the new objects need. By hand, stop flow-writer first: a migration
+may recreate `ingest_mv`, and a block inserted in between is lost.
 
 | File | Version | What |
 |---|---|---|

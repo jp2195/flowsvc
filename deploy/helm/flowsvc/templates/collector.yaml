@@ -1,0 +1,130 @@
+{{- $name := printf "%s-collector" (include "flowsvc.fullname" .) }}
+{{- $c := .Values.collector }}
+{{- if and $c.config.listeners (ne (len $c.config.listeners) (len $c.ports)) }}
+{{- fail "collector.config.listeners replaces the listeners collector.ports makes, and the two differ in number: a port would go nowhere" }}
+{{- end }}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $name }}
+  labels: {{- include "flowsvc.labels" . | nindent 4 }}
+spec:
+  serviceName: {{ $name }}-metrics
+  replicas: {{ $c.replicas }}
+  podManagementPolicy: Parallel
+  selector:
+    matchLabels:
+      {{- include "flowsvc.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: collector
+  template:
+    metadata:
+      labels:
+        {{- include "flowsvc.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: collector
+      annotations:
+        checksum/config: {{ index (include (print $.Template.BasePath "/config.yaml") . | splitList "\n---\n") 0 | sha256sum }}
+    spec:
+      {{- include "flowsvc.podCommon" . | nindent 6 }}
+      {{- include "flowsvc.scheduling" $c | nindent 6 }}
+      {{- if $c.hostNetwork }}
+      hostNetwork: true
+      dnsPolicy: ClusterFirstWithHostNet
+      {{- end }}
+      containers:
+        - name: collector
+          {{- include "flowsvc.image" (list . "flow-collector") | nindent 10 }}
+          {{- include "flowsvc.containerSecurity" . | nindent 10 }}
+          args: ["-config", "/etc/flowsvc/collector.yaml"]
+          env:
+            # The host name is the node's under hostNetwork, and may have dots.
+            - name: COLLECTOR_ID
+              valueFrom:
+                fieldRef: {fieldPath: metadata.name}
+          ports:
+            {{- range $n, $port := $c.ports }}
+            - {name: {{ $n }}, containerPort: {{ int $port }}, protocol: UDP}
+            {{- end }}
+            - {name: metrics, containerPort: 9480}
+          {{- /* Not /readyz, which follows NATS: that would move an exporter to
+          a collector without its templates, and to the same NATS. */}}
+          {{- include "flowsvc.probes" "/healthz" | nindent 10 }}
+          resources: {{- toYaml $c.resources | nindent 12 }}
+          volumeMounts:
+            - {name: config, mountPath: /etc/flowsvc}
+            - {name: state, mountPath: /var/lib/flowsvc}
+            {{- include "flowsvc.natsMounts" . | nindent 12 }}
+      volumes:
+        - name: config
+          configMap:
+            name: {{ $name }}
+        {{- include "flowsvc.natsVolumes" (list . "collector") | nindent 8 }}
+        {{- if not $c.persistence.enabled }}
+        - name: state
+          emptyDir: {}
+        {{- end }}
+  {{- if $c.persistence.enabled }}
+  volumeClaimTemplates:
+    - metadata:
+        name: state
+      spec:
+        accessModes: [ReadWriteOnce]
+        {{- with $c.persistence.storageClassName }}
+        storageClassName: {{ . }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ $c.persistence.size }}
+  {{- end }}
+---
+# Headless: each collector's own /status and metrics, by pod name.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}-metrics
+  labels:
+    {{- include "flowsvc.labels" . | nindent 4 }}
+    app.kubernetes.io/component: collector
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector:
+    {{- include "flowsvc.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/component: collector
+  ports:
+    - {name: metrics, port: 9480, targetPort: metrics}
+{{- if $c.service.enabled }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels: {{- include "flowsvc.labels" . | nindent 4 }}
+  {{- with $c.service.annotations }}
+  annotations: {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  type: {{ $c.service.type }}
+  {{- if ne $c.service.type "ClusterIP" }}
+  # Any other policy rewrites the source address, which is the exporter's
+  # identity.
+  externalTrafficPolicy: Local
+  {{- end }}
+  {{- if eq $c.service.type "LoadBalancer" }}
+  {{- with $c.service.loadBalancerSourceRanges | default $c.config.exporters }}
+  loadBalancerSourceRanges: {{- toYaml . | nindent 4 }}
+  {{- end }}
+  {{- end }}
+  # An exporter's templates live in the collector that received them, so all
+  # its datagrams must reach the same one. A day is the longest allowed.
+  sessionAffinity: ClientIP
+  sessionAffinityConfig:
+    clientIP:
+      timeoutSeconds: 86400
+  selector:
+    {{- include "flowsvc.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/component: collector
+  ports:
+    {{- range $n, $port := $c.ports }}
+    - {name: {{ $n }}, port: {{ int $port }}, targetPort: {{ $n }}, protocol: UDP}
+    {{- end }}
+{{- end }}

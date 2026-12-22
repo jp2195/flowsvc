@@ -144,9 +144,9 @@ func flows(n int) []flowgen.Flow {
 // sendFlows sends an exporter's templates, then n flows, to the collector.
 func (l *live) sendFlows(t *testing.T, e *flowgen.Exporter, n int) {
 	t.Helper()
-	l.send(t, e.Templates(time.Now()))
-	time.Sleep(20 * time.Millisecond)
-	l.send(t, e.Data(time.Now(), flows(n), 25)...)
+	// From one port, as an exporter does: the kernel then hands them all to one
+	// socket, which reads them in order.
+	l.send(t, append([][]byte{e.Templates(time.Now())}, e.Data(time.Now(), flows(n), 25)...)...)
 }
 
 func (l *live) send(t *testing.T, datagrams ...[]byte) {

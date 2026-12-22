@@ -51,7 +51,7 @@ that answered with their id, so no link points at a module that is off.
 | `flow-writer` | JetStream to ClickHouse, columnar inserts, ack after commit |
 | `flow-api` | versioned query API (OpenAPI 3.1), and the flow UI embedded at `/` |
 | `flow-events` | derived events, as CloudEvents on JetStream, for other systems to act on |
-| `flowctl` | stream provisioning, synthetic traffic, pcap replay, debugging |
+| `flowctl` | schema and stream provisioning, synthetic traffic, pcap replay, debugging |
 
 ## Dev stack
 
@@ -114,15 +114,28 @@ collector's clock, so an old capture still lands inside the table's TTL.
 
 ## Running
 
+On Kubernetes, use the [Helm chart](deploy/helm/README.md), which does what
+this section describes. It takes a ClickHouse and a NATS you run.
+
 Provision the streams (FLOWS and its writer consumer, and FLOW_EVENTS;
-`-events-max-age`, default 7 days, sets how long events are kept), and apply
-the ClickHouse schema and roles, once per deployment:
+`-events-max-age`, default 7 days, sets how long events are kept), and the
+ClickHouse schema and roles, once per deployment and again for each new
+version:
 
 ```
 flowctl streams apply -nats nats://nats:4222 -max-bytes 107374182400 -replicas 3
-clickhouse-client --multiquery < deploy/clickhouse/schema.sql
-clickhouse-client --multiquery < deploy/clickhouse/roles.sql
+flowctl schema apply -clickhouse clickhouse://admin@clickhouse:9000/flows -clickhouse-password-file admin-password
 ```
+
+`schema apply` connects as a user that may create databases, users and roles.
+It creates the database, or runs the files of `deploy/clickhouse/migrations/`
+that an older one lacks. `flow-writer` may keep running if it writes as a user
+holding the `flow_writer` role: the role may not insert while a migration
+runs, and the flows wait on JetStream.
+
+Where the NATS server knows its clients, by certificate or password,
+[deploy/nats/permissions.conf](deploy/nats/permissions.conf) holds each
+process to what it needs.
 
 Where the server has a cold volume (an S3 bucket, say), apply
 `deploy/clickhouse/storage/tiered.sql` as well: hourly rollups older than 30
@@ -146,12 +159,10 @@ the interfaces at its edge.
 
 `roles.sql` is not optional: it creates `flowsvc_dict`, the password-less,
 localhost-only, read-only user the dictionaries read as, and grants the
-writer's role what `ingest_mv` needs. To upgrade an existing database, stop
-`flow-writer`, apply the new files in `deploy/clickhouse/migrations/` in
-order, then `roles.sql` again. `flow-writer` refuses a database at another
-schema version, or whose dictionaries do not load. Run `flowctl streams apply`
-again too, with the flags it was given before: it brings the writer's
-consumer to the current defaults.
+writer's role what `ingest_mv` needs. `flow-writer` refuses a database at
+another schema version, or whose dictionaries do not load. Give `flowctl
+streams apply` the flags it was given before when running it again: it brings
+the writer's consumer to the current defaults.
 
 Flows are enriched at insert time from reference data flowsvc keeps itself
 (`ref_prefixes` for sites and roles, `ref_devices` for exporter names,
@@ -265,7 +276,7 @@ log_format: text
 `flow-collector -config collector.yaml`:
 
 ```yaml
-collector_id: edge-1          # default: the host name
+collector_id: edge-1          # default: $COLLECTOR_ID, or the host name
 nats_url: nats://nats:4222
 listeners:                    # default: 2055, 4739 and 6343, one socket per vCPU each
   - {addr: ":2055"}
@@ -293,6 +304,9 @@ only every 30 minutes; those flows are lost, and counted in
 `flowsvc_collector_template_missing_total`. Put the file on storage that
 outlives the process and belongs to one collector.
 
+Every daemon serves Prometheus metrics at `/metrics` on its `metrics_listen`.
+[alerts.yaml](deploy/helm/flowsvc/files/alerts.yaml) has alert rules on them.
+
 Every flow the collector drops is counted by reason in
 `flowsvc_collector_dropped_flows_total`, and every one it stores with
 something missing in `flowsvc_collector_parse_flags_total`:
@@ -314,6 +328,8 @@ make generate   # regenerate Go code from proto/ (pinned buf and protoc-gen-go)
 make fuzz       # every Fuzz target, FUZZTIME each (default 30s)
 make build      # every command into bin/
 make images     # the container images
+make chart-check # lint and render the Helm chart, test the alert rules
+make chart-test # install the chart in a throwaway k3d cluster
 make ui         # build the UI into webui/dist, then `make build` embeds it
 make ui-test    # the UI's tests
 make ui-gen     # regenerate the UI's API client from api/openapi.yaml
@@ -323,8 +339,10 @@ Go's version comes only from `go.mod`'s `toolchain` line. CI and the
 Dockerfiles read it from there, and `make go-versions` fails if anything else
 sets it.
 
-Commits follow Conventional Commits. Release Please turns them into release
-pull requests and tags.
+Commits follow Conventional Commits. To release, set `version` and
+`appVersion` in `deploy/helm/flowsvc/Chart.yaml`, merge that, and push the tag
+`vX.Y.Z` on that commit: `.github/workflows/release.yml` publishes the images,
+the chart and flowctl.
 
 ## License
 
