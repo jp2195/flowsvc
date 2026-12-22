@@ -34,9 +34,9 @@ const (
 	ieICMPTypeCodeIPv6              = decode.IEICMPTypeCodeIPv6
 	ieDot1qVlanID                   = decode.IEDot1qVlanID
 	ieEthernetType                  = decode.IEEthernetType
+	ieFlowDirection                 = decode.IEFlowDirection
 	ieFlowSamplerID          uint16 = 48
 	ieSamplerRandomInterval  uint16 = 50
-	ieFlowDirection          uint16 = 61
 	ieOctetTotalCount        uint16 = 85
 	ieForwardingStatus       uint16 = 89
 	iePacketTotalCount       uint16 = 86

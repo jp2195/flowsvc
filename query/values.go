@@ -70,6 +70,10 @@ func (q *Q) Values(ctx context.Context, r ValuesRequest) (*Values, error) {
 			out.From.UnixNano(), out.To.UnixNano())
 	}
 
+	if d.Name != "flow_direction" {
+		where += " AND " + once(q.db, out.From, out.To)
+	}
+
 	label := "''"
 	if d.Name == "exporter_ip" {
 		label = "dictGetOrDefault('" + q.db + ".devices_dict', 'name', tuple(exporter_ip), '')"

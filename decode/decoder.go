@@ -312,12 +312,12 @@ func (d *Decoder) decodeSFlow() (*Packet, error) {
 	for _, s := range d.sf.Samples {
 		switch s := s.(type) {
 		case sflow.FlowSample:
-			d.sflowSample(s.SamplingRate,
+			d.sflowSample(&s.Header, s.SamplingRate,
 				s.Input>>30, s.Input&0x3fffffff,
 				s.Output>>30, s.Output&0x3fffffff,
 				s.Records)
 		case sflow.ExpandedFlowSample:
-			d.sflowSample(s.SamplingRate,
+			d.sflowSample(&s.Header, s.SamplingRate,
 				s.InputIfFormat, s.InputIfValue,
 				s.OutputIfFormat, s.OutputIfValue,
 				s.Records)
@@ -330,7 +330,7 @@ func (d *Decoder) decodeSFlow() (*Packet, error) {
 	return p, nil
 }
 
-func (d *Decoder) sflowSample(rate, inFmt, in, outFmt, out uint32, records []sflow.FlowRecord) {
+func (d *Decoder) sflowSample(h *sflow.SampleHeader, rate, inFmt, in, outFmt, out uint32, records []sflow.FlowRecord) {
 	start := len(d.fields)
 	var flags Flag
 	d.u32(IESamplingInterval, rate)
@@ -340,6 +340,13 @@ func (d *Decoder) sflowSample(rate, inFmt, in, outFmt, out uint32, records []sfl
 	}
 	if outFmt == sflowIfIndex {
 		d.u32(IEEgressInterface, out)
+		// The source ID names the interface that sampled the packet (type
+		// 0, an ifIndex). When that is the output, the packet was sampled
+		// leaving, and an agent that samples it entering too reports it
+		// twice.
+		if h.SourceIdType == 0 && h.SourceIdValue == out && (inFmt != sflowIfIndex || in != out) {
+			d.u8(IEFlowDirection, 1)
+		}
 	}
 	for i := range records {
 		switch r := records[i].Data.(type) {

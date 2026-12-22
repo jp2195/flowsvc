@@ -33,6 +33,7 @@ const (
 	IESourceMacAddress            uint16 = 56
 	IEVlanID                      uint16 = 58
 	IEPostVlanID                  uint16 = 59
+	IEFlowDirection               uint16 = 61
 	IEIPNextHopIPv6Address        uint16 = 62
 	IEBGPNextHopIPv6Address       uint16 = 63
 	IEDestinationMacAddress       uint16 = 80

@@ -176,7 +176,7 @@ func TestWholeRangeRouting(t *testing.T) {
 		{TimeRange{From: day.From.Add(time.Minute), To: day.To}, SourceRollup1m},
 		{TimeRange{From: day.From.Add(30 * time.Second), To: day.To}, SourceRollup1h}, // widened to the minute, which is on the hour
 	} {
-		pl, err := planQuery(c.tr, "", []string{"src_as"}, 1, 3, MetricBytes, nil)
+		pl, err := planQuery("flows", c.tr, "", []string{"src_as"}, 1, 3, MetricBytes, nil)
 		if err != nil || pl.source != c.want {
 			t.Errorf("%s..%s: %v %v, want %s", c.tr.From, c.tr.To, pl.source, err, c.want)
 		}

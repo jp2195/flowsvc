@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -314,6 +315,13 @@ func TestEnrichment(t *testing.T) {
 		t.Errorf("exporter's AS: %s\nwant          %s", got, want)
 	}
 
+	// 23456 stands for a 4-byte AS the exporter could not send: it is no
+	// AS, so the RIB answers.
+	want = "64501|64502|[64500,64502]|[4259840100]|dc1|branch|servers|users|edge-1|dc1"
+	if got := enrichedRow(t, c, db, 23456, 23456); got != want {
+		t.Errorf("AS_TRANS: %s\nwant      %s", got, want)
+	}
+
 	// Deleting the operator's row brings the import's back.
 	chtest.Exec(t, c, "INSERT INTO "+db+".ref_prefixes (prefix, site, role, source, generation, deleted) "+
 		"VALUES ('198.51.100.0/24', '', '', 'manual', 0, 1)")
@@ -332,12 +340,42 @@ func TestEnrichment(t *testing.T) {
 	}
 }
 
+// TestIPv6DefaultRouteIsNotIPv4s: an IPv6 default route, in the RIB and in
+// reference data, says nothing about an IPv4 address, while an IPv4 one does.
+func TestIPv6DefaultRouteIsNotIPv4s(t *testing.T) {
+	c, db := chtest.Require(t)
+	deploy(t, c, db)
+	chtest.Exec(t, c, "INSERT INTO "+db+".rib_routes VALUES ('::/0', 64510, [64510], [])")
+	chtest.Exec(t, c, "INSERT INTO "+db+".ref_prefixes (prefix, site, role, source, generation) VALUES ('::/0', 'internet-v6', '', 'manual', 0)")
+	reload(t, c, db)
+	// The source is IPv4, the destination IPv6.
+	if got, want := enrichedRow(t, c, db, 0, 0), "0|64510|[64510]|[]||internet-v6||||"; got != want {
+		t.Errorf("with an IPv6 default only: %s, want %s", got, want)
+	}
+	chtest.Exec(t, c, "INSERT INTO "+db+".rib_routes VALUES ('0.0.0.0/0', 64499, [64499], [])")
+	chtest.Exec(t, c, "INSERT INTO "+db+".ref_prefixes (prefix, site, role, source, generation) VALUES ('0.0.0.0/0', 'internet-v4', '', 'manual', 0)")
+	reload(t, c, db)
+	if got, want := enrichedRow(t, c, db, 0, 0), "64499|64510|[64510]|[]|internet-v4|internet-v6||||"; got != want {
+		t.Errorf("with both defaults: %s, want %s", got, want)
+	}
+}
+
 // shape describes every object in db as the server sees it: each table's,
 // view's and dictionary's CREATE with the database name taken out, and
 // every column with its position and type.
 func shape(t *testing.T, c *ch.Client, db string) []string {
 	t.Helper()
-	norm := func(s string) string { return strings.ReplaceAll(s, db+".", "DB.") }
+	norm := func(s string) string {
+		s = strings.ReplaceAll(s, db+".", "DB.")
+		// Settings are listed in the order they were set; the order means
+		// nothing.
+		if head, settings, ok := strings.Cut(s, " SETTINGS "); ok {
+			list := strings.Split(settings, ", ")
+			slices.Sort(list)
+			s = head + " SETTINGS " + strings.Join(list, ", ")
+		}
+		return s
+	}
 	var out []string
 	for _, s := range chtest.Strings(t, c, "SELECT concat(name, ' ', create_table_query) FROM system.tables WHERE database = '"+db+"' ORDER BY name") {
 		out = append(out, norm(s))

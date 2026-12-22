@@ -309,6 +309,27 @@ func TestSFlow(t *testing.T) {
 	wantAbsent(t, r, IEEgressInterface, IESourceMacAddress, IETCPControlBits)
 }
 
+// TestSFlowDirection: a sample taken by the interface the packet left by is
+// an egress one; every other says nothing, which reads as ingress.
+func TestSFlowDirection(t *testing.T) {
+	d := NewDecoder(NewTemplates())
+	hdr := sflowRawHeader(sflowHeaderEthernet, 64, ethernet(etherTypeIPv4, nil,
+		ipv4Header(17, 0, ip4("198.51.100.7"), ip4("203.0.113.9"), 0, udpHeader(1, 2))))
+	p := mustDecode(t, d, exporterA, sflowDatagram(ip4("192.0.2.9"), 0,
+		sflowFlowSampleFrom(20, 1, 10, 20, hdr),
+		sflowFlowSampleFrom(10, 1, 10, 20, hdr),
+		sflowFlowSampleFrom(10, 1, 10, 10, hdr),
+		sflowFlowSampleFrom(1<<24|20, 1, 10, 20, hdr), // a VLAN, not an ifIndex
+	))
+	if len(p.Records) != 4 {
+		t.Fatalf("%d records, want 4", len(p.Records))
+	}
+	wantUints(t, p.Records[0], map[uint16]uint64{IEFlowDirection: 1})
+	for _, r := range p.Records[1:] {
+		wantAbsent(t, r, IEFlowDirection)
+	}
+}
+
 func TestSFlowHeaderFlags(t *testing.T) {
 	d := NewDecoder(NewTemplates())
 	full := ethernet(etherTypeIPv4, nil,

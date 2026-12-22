@@ -34,7 +34,7 @@ CREATE DATABASE IF NOT EXISTS flows;
 
 -- schema_version lets flow-writer refuse to start against a shape it does
 -- not expect, rather than insert into the wrong columns quietly. This file
--- is version 7; it must equal clickhouse.ExpectedSchemaVersion, and
+-- is version 8; it must equal clickhouse.ExpectedSchemaVersion, and
 -- TestSchemaVersionMatches fails if either moves alone.
 CREATE TABLE IF NOT EXISTS flows.schema_version
 (
@@ -44,7 +44,7 @@ CREATE TABLE IF NOT EXISTS flows.schema_version
 ENGINE = MergeTree ORDER BY version;
 
 INSERT INTO flows.schema_version (version)
-SELECT 7 WHERE (SELECT count() FROM flows.schema_version) = 0;
+SELECT 8 WHERE (SELECT count() FROM flows.schema_version) = 0;
 
 -- ingest is the one table flow-writer writes. Its columns are flow.v1's, one
 -- for one, plus the batch fields every record of a batch shares.
@@ -102,6 +102,10 @@ ENGINE = Null;
 -- explicitly so a server profile cannot turn it off. 1000 blocks is about a
 -- quarter of an hour of inserts at one a second. A ReplicatedMergeTree
 -- deduplicates by default.
+--
+-- ttl_only_drop_parts makes expiry drop whole parts instead of rewriting
+-- them without their oldest rows, so a day of flows goes at once, when its
+-- newest row expires.
 CREATE TABLE IF NOT EXISTS flows.raw
 (
     ts                     DateTime64(9) CODEC(DoubleDelta, ZSTD(1)),
@@ -151,7 +155,7 @@ ENGINE = MergeTree
 PARTITION BY toDate(ts)
 ORDER BY (toStartOfMinute(ts), exporter_ip, in_if, out_if)
 TTL toDateTime(ts) + INTERVAL 14 DAY
-SETTINGS non_replicated_deduplication_window = 1000;
+SETTINGS non_replicated_deduplication_window = 1000, ttl_only_drop_parts = 1;
 
 -- REFERENCE DATA
 --
@@ -299,6 +303,11 @@ ORDER BY prefix;
 
 -- DICTIONARIES
 --
+-- prefixes_dict and rib_dict hold an empty 0.0.0.0/0 unless their source
+-- has one. The trie keeps IPv4 as ::ffff:0:0/96, which a default route for
+-- IPv6, ::/0, also covers: without the empty one, every IPv4 address no
+-- prefix covers would take the IPv6 default's site and AS path.
+--
 -- Each reads a local table or view as flowsvc_dict, a read-only user with
 -- no password that can log in from the server itself and nowhere else
 -- (roles.sql creates it): a source query needs a user, and this way no
@@ -311,7 +320,7 @@ CREATE DICTIONARY IF NOT EXISTS flows.prefixes_dict
     role   String
 )
 PRIMARY KEY prefix
-SOURCE(CLICKHOUSE(USER 'flowsvc_dict' QUERY 'SELECT prefix, site, role FROM flows.prefixes_current'))
+SOURCE(CLICKHOUSE(USER 'flowsvc_dict' QUERY 'SELECT prefix, site, role FROM flows.prefixes_current UNION ALL SELECT \'0.0.0.0/0\', \'\', \'\' WHERE \'0.0.0.0/0\' NOT IN (SELECT prefix FROM flows.prefixes_current)'))
 LAYOUT(IP_TRIE)
 LIFETIME(MIN 30 MAX 60);
 
@@ -350,14 +359,15 @@ CREATE DICTIONARY IF NOT EXISTS flows.rib_dict
     communities Array(UInt32)
 )
 PRIMARY KEY prefix
-SOURCE(CLICKHOUSE(USER 'flowsvc_dict' QUERY 'SELECT prefix, origin_as, as_path, communities FROM flows.rib_routes'))
+SOURCE(CLICKHOUSE(USER 'flowsvc_dict' QUERY 'SELECT prefix, origin_as, as_path, communities FROM flows.rib_routes UNION ALL SELECT \'0.0.0.0/0\', 0, [], [] WHERE \'0.0.0.0/0\' NOT IN (SELECT prefix FROM flows.rib_routes)'))
 LAYOUT(IP_TRIE)
 LIFETIME(MIN 60 MAX 120);
 
 -- ingest_mv copies each block inserted into ingest to raw, enriching it.
 --
--- AS: the exporter's number when it sent one (nonzero), else the RIB's
--- origin for the address, else 0. The destination's path and communities
+-- AS: the exporter's number when it sent one, else the RIB's origin for the
+-- address, else 0. 0 is no number, and neither is 23456 (AS_TRANS), which an
+-- exporter with 2-byte AS fields sends for every AS that needs 4. The destination's path and communities
 -- are the RIB's. Sites and roles come from ref_prefixes, the exporter's
 -- name and site from ref_devices; unknown is ''.
 CREATE MATERIALIZED VIEW IF NOT EXISTS flows.ingest_mv TO flows.raw AS
@@ -365,8 +375,8 @@ SELECT
     ts, flow_start, flow_end, collector_id, exporter_ip, observation_domain_id, flow_type,
     bytes, packets, sampling_rate, src_addr, dst_addr, src_port, dst_port, proto,
     tcp_flags, ip_tos, icmp_type, icmp_code, in_if, out_if,
-    if(i.src_as != 0, i.src_as, dictGetOrDefault('flows.rib_dict', 'origin_as', src_addr, toUInt32(0))) AS src_as,
-    if(i.dst_as != 0, i.dst_as, dictGetOrDefault('flows.rib_dict', 'origin_as', dst_addr, toUInt32(0))) AS dst_as,
+    if(i.src_as NOT IN (0, 23456), i.src_as, dictGetOrDefault('flows.rib_dict', 'origin_as', src_addr, toUInt32(0))) AS src_as,
+    if(i.dst_as NOT IN (0, 23456), i.dst_as, dictGetOrDefault('flows.rib_dict', 'origin_as', dst_addr, toUInt32(0))) AS dst_as,
     next_hop, bgp_next_hop, src_vlan, dst_vlan, etype, flow_direction,
     forwarding_status, parse_flags,
     dictGetOrDefault('flows.rib_dict', 'as_path', dst_addr, CAST([], 'Array(UInt32)')) AS dst_as_path,
@@ -383,7 +393,7 @@ FROM flows.ingest AS i;
 --
 -- rollup_1m and rollup_1h hold raw summed by minute and by hour over the
 -- dimensions most queries split or filter by: exporter, interfaces, AS
--- numbers, protocol, sites, EtherType. Ports and addresses stay in raw
+-- numbers, protocol, sites, EtherType, flow direction. Ports and addresses stay in raw
 -- alone, which keeps the rollups small. bytes and packets are already
 -- scaled by the sampling rate; flows counts flow records as exported.
 --
@@ -401,7 +411,8 @@ FROM flows.ingest AS i;
 -- Retention: 90 days by the minute, two years by the hour. A deployment
 -- that wants others changes them with ALTER TABLE ... MODIFY TTL, and
 -- storage/tiered.sql moves rollup_1h to a cold volume after 30 days where
--- one exists.
+-- one exists. Expiry drops whole parts, so the last hours of a day, and of a
+-- month in rollup_1h, keep the rest of it until they expire too.
 CREATE TABLE IF NOT EXISTS flows.rollup_1m
 (
     ts           DateTime CODEC(DoubleDelta, ZSTD(1)),
@@ -414,15 +425,17 @@ CREATE TABLE IF NOT EXISTS flows.rollup_1m
     src_site     LowCardinality(String),
     dst_site     LowCardinality(String),
     etype        UInt16,
+    flow_direction UInt8,
     bytes        UInt64 CODEC(ZSTD(1)),
     packets      UInt64 CODEC(ZSTD(1)),
     flows        UInt64 CODEC(ZSTD(1))
 )
 ENGINE = SummingMergeTree((bytes, packets, flows))
 PARTITION BY toDate(ts)
-ORDER BY (ts, exporter_ip, in_if, out_if, src_as, dst_as, proto, src_site, dst_site, etype)
+PRIMARY KEY (ts, exporter_ip, in_if, out_if, src_as, dst_as, proto, src_site, dst_site, etype)
+ORDER BY (ts, exporter_ip, in_if, out_if, src_as, dst_as, proto, src_site, dst_site, etype, flow_direction)
 TTL ts + INTERVAL 90 DAY
-SETTINGS non_replicated_deduplication_window = 1000;
+SETTINGS non_replicated_deduplication_window = 1000, ttl_only_drop_parts = 1;
 
 CREATE TABLE IF NOT EXISTS flows.rollup_1h
 (
@@ -436,29 +449,63 @@ CREATE TABLE IF NOT EXISTS flows.rollup_1h
     src_site     LowCardinality(String),
     dst_site     LowCardinality(String),
     etype        UInt16,
+    flow_direction UInt8,
     bytes        UInt64 CODEC(ZSTD(1)),
     packets      UInt64 CODEC(ZSTD(1)),
     flows        UInt64 CODEC(ZSTD(1))
 )
 ENGINE = SummingMergeTree((bytes, packets, flows))
 PARTITION BY toYYYYMM(ts)
-ORDER BY (ts, exporter_ip, in_if, out_if, src_as, dst_as, proto, src_site, dst_site, etype)
+PRIMARY KEY (ts, exporter_ip, in_if, out_if, src_as, dst_as, proto, src_site, dst_site, etype)
+ORDER BY (ts, exporter_ip, in_if, out_if, src_as, dst_as, proto, src_site, dst_site, etype, flow_direction)
 TTL ts + INTERVAL 2 YEAR
-SETTINGS non_replicated_deduplication_window = 1000;
+SETTINGS non_replicated_deduplication_window = 1000, ttl_only_drop_parts = 1;
 
 CREATE MATERIALIZED VIEW IF NOT EXISTS flows.rollup_1m_mv TO flows.rollup_1m
 DEFINER = CURRENT_USER SQL SECURITY DEFINER AS
-SELECT toStartOfMinute(ts) AS ts, exporter_ip, in_if, out_if, src_as, dst_as, proto, src_site, dst_site, etype,
+SELECT toStartOfMinute(ts) AS ts, exporter_ip, in_if, out_if, src_as, dst_as, proto, src_site, dst_site, etype, flow_direction,
        sum(bytes) AS bytes, sum(packets) AS packets, count() AS flows
 FROM flows.raw
-GROUP BY ts, exporter_ip, in_if, out_if, src_as, dst_as, proto, src_site, dst_site, etype;
+GROUP BY ts, exporter_ip, in_if, out_if, src_as, dst_as, proto, src_site, dst_site, etype, flow_direction;
 
 CREATE MATERIALIZED VIEW IF NOT EXISTS flows.rollup_1h_mv TO flows.rollup_1h
 DEFINER = CURRENT_USER SQL SECURITY DEFINER AS
-SELECT toStartOfHour(ts) AS ts, exporter_ip, in_if, out_if, src_as, dst_as, proto, src_site, dst_site, etype,
+SELECT toStartOfHour(ts) AS ts, exporter_ip, in_if, out_if, src_as, dst_as, proto, src_site, dst_site, etype, flow_direction,
        sum(bytes) AS bytes, sum(packets) AS packets, count() AS flows
 FROM flows.raw
-GROUP BY ts, exporter_ip, in_if, out_if, src_as, dst_as, proto, src_site, dst_site, etype;
+GROUP BY ts, exporter_ip, in_if, out_if, src_as, dst_as, proto, src_site, dst_site, etype, flow_direction;
+
+-- COUNTING A FLOW ONCE
+--
+-- An exporter that meters flows both where they enter and where they leave
+-- reports most of them twice: once with flow_direction 0 (ingress), once
+-- with 1 (egress). Adding up both doubles the traffic. Leaving out every
+-- egress flow is no better: a router often meters both directions on its
+-- WAN interface alone, and there each flow is reported once.
+--
+-- What tells them apart is where the flow came in. An egress flow is a
+-- second report exactly when its input interface is metered on ingress.
+-- ingress_metered lists those interfaces by UTC day, for exporters that
+-- report egress flows at all (for any other it has nothing to say, and
+-- stays small). Any total over raw or a rollup leaves out the second
+-- reports with
+--
+--   AND (flow_direction != 1 OR (toDate(ts, 'UTC'), exporter_ip, in_if) NOT IN
+--        (SELECT day, exporter_ip, in_if FROM flows.ingress_metered WHERE day BETWEEN ... AND ...))
+--
+-- which flow-api and the Grafana dashboards do. An interface index of 0 is
+-- never listed: it is what a flow the router itself sent carries, and that
+-- one is only ever reported on egress.
+CREATE VIEW IF NOT EXISTS flows.ingress_metered AS
+SELECT day, exporter_ip, arrayJoin(interfaces) AS in_if
+FROM
+(
+    SELECT toDate(ts, 'UTC') AS day, exporter_ip,
+           groupUniqArrayIf(in_if, flow_direction != 1 AND in_if != 0) AS interfaces
+    FROM flows.rollup_1h
+    GROUP BY day, exporter_ip
+    HAVING countIf(flow_direction = 1) > 0
+);
 
 -- EXPORTS
 --

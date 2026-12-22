@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/netip"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -110,6 +111,15 @@ func (f *Filter) validate() (bool, error) {
 		return false, err
 	}
 	return info.rollup, nil
+}
+
+// uses reports whether any condition of the tree names dimension dim.
+func (f *Filter) uses(dim string) bool {
+	if f == nil {
+		return false
+	}
+	has := func(n Filter) bool { return n.uses(dim) }
+	return f.Dimension == dim || slices.ContainsFunc(f.And, has) || slices.ContainsFunc(f.Or, has)
 }
 
 func (f *Filter) check(info *filterInfo, path string, depth int) error {

@@ -133,6 +133,15 @@ Flows are kept 14 days in `raw`, 90 days by the minute in `rollup_1m` and two
 years by the hour in `rollup_1h`; `ALTER TABLE ... MODIFY TTL` changes any of
 them.
 
+An exporter that meters flows both entering and leaving its interfaces reports
+most of them twice. The API and the dashboards count each once. SQL of your own
+that adds up `raw` or a rollup must do the same, with the condition that
+`schema.sql` gives at `flows.ingress_metered`.
+
+Traffic that crosses several exporters is counted once by each, so a total
+over all of them is not the traffic of the network: filter by exporter, or by
+the interfaces at its edge.
+
 `roles.sql` is not optional: it creates `flowsvc_dict`, the password-less,
 localhost-only, read-only user the dictionaries read as, and grants the
 writer's role what `ingest_mv` needs. To upgrade an existing database, stop

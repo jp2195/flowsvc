@@ -40,6 +40,7 @@ var dimensions = []Dimension{
 	{"src_site", KindString, true, "Site of the source address, from reference data."},
 	{"dst_site", KindString, true, "Site of the destination address, from reference data."},
 	{"etype", KindInteger, true, "EtherType."},
+	{"flow_direction", KindInteger, true, "Where the exporter metered the flow: 0 entering it, or not said; 1 leaving it. A query that splits or filters by this counts a flow reported both ways twice; any other counts it once."},
 	{"src_addr", KindIP, false, "Source address."},
 	{"dst_addr", KindIP, false, "Destination address."},
 	{"src_port", KindInteger, false, "Source port."},

@@ -58,13 +58,20 @@ type Series struct {
 
 // Timeseries runs r.
 func (q *Q) Timeseries(ctx context.Context, r TimeseriesRequest) (*Timeseries, error) {
+	return q.timeseries(ctx, r, false)
+}
+
+// timeseries is Timeseries, or with everyRecord one that counts every flow
+// record received, for an exporter's own rate of them.
+func (q *Q) timeseries(ctx context.Context, r TimeseriesRequest, everyRecord bool) (*Timeseries, error) {
 	if r.Granularity == "" {
 		return nil, invalid("granularity: required")
 	}
-	pl, err := planQuery(r.TimeRange, r.Granularity, r.Dimensions, 0, maxTimeseriesDims, r.Metric, r.Filter)
+	pl, err := planQuery(q.db, r.TimeRange, r.Granularity, r.Dimensions, 0, maxTimeseriesDims, r.Metric, r.Filter)
 	if err != nil {
 		return nil, err
 	}
+	pl.everyRecord = everyRecord
 	limit := r.Limit
 	if limit == 0 {
 		limit = DefaultLimit

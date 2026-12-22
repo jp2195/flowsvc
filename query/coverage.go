@@ -72,7 +72,7 @@ func (q *Q) Coverage(ctx context.Context, r CoverageRequest) (*Coverage, error) 
 	var total, src, dst proto.ColUInt64
 	if err := q.do(ctx, ch.Query{
 		Body: "SELECT sum(bytes) AS total, sumIf(bytes, src_site != '') AS src, sumIf(bytes, dst_site != '') AS dst " +
-			"FROM " + rollup + " WHERE " + window,
+			"FROM " + rollup + " WHERE " + window + " AND " + once(q.db, out.From, out.To),
 		Result: proto.Results{{Name: "total", Data: &total}, {Name: "src", Data: &src}, {Name: "dst", Data: &dst}},
 	}); err != nil {
 		return nil, fmt.Errorf("query: coverage: %w", err)
@@ -106,6 +106,7 @@ func (q *Q) Coverage(ctx context.Context, r CoverageRequest) (*Coverage, error) 
 	// cut to a /24 (IPv4, stored v4-mapped: /120) or a /48.
 	raw := fmt.Sprintf("ts >= fromUnixTimestamp64Nano(toInt64(%d)) AND ts < fromUnixTimestamp64Nano(toInt64(%d))",
 		out.UnmatchedFrom.UnixNano(), out.UnmatchedTo.UnixNano())
+	first := once(q.db, out.UnmatchedFrom, out.UnmatchedTo)
 	block := func(col string) string {
 		mapped := col + " BETWEEN toIPv6('::ffff:0.0.0.0') AND toIPv6('::ffff:255.255.255.255')"
 		return "tupleElement(IPv6CIDRToRange(" + col + ", if(" + mapped + ", 120, 48)), 1) AS block, toUInt8(if(" + mapped + ", 120, 48)) AS bits"
@@ -116,9 +117,9 @@ func (q *Q) Coverage(ctx context.Context, r CoverageRequest) (*Coverage, error) 
 	out.Blocks = []Block{}
 	err = q.rows(ctx, ch.Query{
 		Body: "SELECT block, bits, sum(b) AS sum FROM (" +
-			"SELECT " + block("src_addr") + ", bytes AS b FROM " + q.db + ".raw WHERE " + raw + " AND src_site = '' AND src_addr != toIPv6('::') " +
+			"SELECT " + block("src_addr") + ", bytes AS b FROM " + q.db + ".raw WHERE " + raw + " AND " + first + " AND src_site = '' AND src_addr != toIPv6('::') " +
 			"UNION ALL " +
-			"SELECT " + block("dst_addr") + ", bytes AS b FROM " + q.db + ".raw WHERE " + raw + " AND dst_site = '' AND dst_addr != toIPv6('::')" +
+			"SELECT " + block("dst_addr") + ", bytes AS b FROM " + q.db + ".raw WHERE " + raw + " AND " + first + " AND dst_site = '' AND dst_addr != toIPv6('::')" +
 			") GROUP BY block, bits ORDER BY sum DESC, block LIMIT " + fmt.Sprint(n),
 	}, proto.Results{{Name: "block", Data: &addr}, {Name: "bits", Data: &bits}, {Name: "sum", Data: &sum}}, func(i int) {
 		a := netip.AddrFrom16(addr.Row(i))
