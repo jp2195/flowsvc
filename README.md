@@ -189,10 +189,12 @@ returns none of keeps what was imported before unless `-allow-empty`.
 
 Where Vantage writes to the same ClickHouse, apply
 `deploy/clickhouse/feeds/rib_vantage.sql` too: every 60 s it replaces
-`rib_routes` with one reference router's current Loc-RIB (the lowest
-address, unless you name one in the file), so flows the exporter sent
-without AS numbers get them from routing. If Vantage goes away, the last RIB
-stays.
+`rib_routes` with one reference router's current Loc-RIB, so flows the
+exporter sent without AS numbers get them from routing. It takes the lowest
+router address with a full table, unless you name one in the file. If that
+router's session drops, the next one takes its place; with none left, or
+Vantage gone, the last RIB stays. It needs Vantage's schema version 3 or
+later. To replace a feed applied before, `DROP VIEW flows.rib_feed` first.
 
 `flow-writer -config writer.yaml`, where every key is optional:
 
