@@ -27,6 +27,12 @@ used up, or the tenant has too many queries running, it answers 429 without
 one, since when a quota's interval ends is ClickHouse's to know. None of
 these answers carries ClickHouse's own message.
 
+**A tenant is a set of limits, not a wall.** Unless you say otherwise, every
+tenant can read every flow, and the names, sites and interfaces of the whole
+network. That suits teams of one organization. For tenants that must not see
+each other's traffic, such as customers, add what
+[Keeping tenants apart](#keeping-tenants-apart) describes.
+
 ## Creating a tenant
 
 Run this as an administrator, once per tenant, after `schema.sql` and
@@ -71,6 +77,37 @@ GRANT flow_export TO flowsvc_noc;
 SET DEFAULT ROLE flow_read, flow_export TO flowsvc_noc;
 ```
 
+## Keeping tenants apart
+
+Two things together limit what a tenant sees.
+
+A ClickHouse row policy limits its flows. It applies to everything the
+tenant's user reads: queries, exports, and the interfaces and exporters
+`flow-api` lists. Put it on `raw` and on both rollups, with one condition on
+columns all three have: `exporter_ip`, `in_if`, `out_if`, `src_as`, `dst_as`,
+`src_site` and `dst_site`. This one shows `noc` the traffic of one site:
+
+```sql
+CREATE ROW POLICY IF NOT EXISTS flowsvc_tenant_noc ON flows.raw, flows.rollup_1m, flows.rollup_1h
+    USING src_site = 'ams1' OR dst_site = 'ams1' TO flowsvc_noc;
+```
+
+A user no policy names still sees every row, which is ClickHouse's default
+(`users_without_row_policies_can_read_rows`); check that the server's
+configuration has not turned it off, or every other user will see nothing.
+Sites are written with each flow as it is stored, so a policy on them does
+not cover flows stored before the site was in the reference data.
+
+`reference: false` on the tenant in `flow-api`'s configuration refuses its
+tokens the reference data (`/v1/reference/prefixes`, `devices`, `interfaces`
+and `imports`), which describes the whole network whatever the row policy.
+Names of the exporters and sites in the tenant's own flows still show in its
+answers.
+
+What still crosses: `/v1/exporters` gives, for an exporter in the tenant's
+flows, the collector's counts of all it sends. Leave `collector_status_urls`
+unset on a `flow-api` whose tenants must not know that.
+
 ## Configuring flow-api
 
 The top-level `clickhouse_dsn` is the `default` tenant, which every token
@@ -86,6 +123,7 @@ tenants:
     clickhouse_max_conns: 4
     requests_per_second: 2
     burst: 10
+    reference: false          # unset, the tenant may read the reference data
 tokens:
   - name: ops
     token: ...

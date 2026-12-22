@@ -18,6 +18,10 @@ type Tenant struct {
 	// its tokens together. RequestsPerSecond 0 means no limit.
 	RequestsPerSecond float64
 	Burst             int
+	// NoReference refuses the tenant's tokens the reference listings, which
+	// describe the whole network and not only what the tenant's ClickHouse
+	// user may read.
+	NoReference bool
 }
 
 // newLimiter returns t's limiter, or nil for none.

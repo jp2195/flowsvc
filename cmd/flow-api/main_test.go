@@ -76,37 +76,38 @@ func TestLoadConfig(t *testing.T) {
 		t.Errorf("collectors: %+v, %v", colls.CollectorStatusURLs, err)
 	}
 	for name, body := range map[string]string{
-		"no tokens":      "",
-		"empty list":     "tokens: []\n",
-		"misspelt key":   oneToken + "listn: :1\n",
-		"bad log level":  oneToken + "log_level: loud\n",
-		"no connections": oneToken + "clickhouse_max_conns: -1\n",
-		"unknown tenant": "tokens:\n  - {name: a, token: " + opsToken + ", tenant: noc}\n",
-		"short token":    "tokens:\n  - {name: a, token: 0123456789abcde}\n",
-		"negative rate":  oneToken + "requests_per_second: -1\n",
-		"no burst":       oneToken + "requests_per_second: 5\nburst: -1\n",
-		"negative ttl":   oneToken + "query_cache_ttl: -1s\n",
-		"tenant rate":    oneToken + "tenants:\n  - {name: noc, clickhouse_dsn: clickhouse://u@h/flows, requests_per_second: -2}\n",
-		"default tenant": oneToken + "tenants:\n  - {name: default, clickhouse_dsn: clickhouse://u@h/flows}\n",
-		"tenant twice":   oneToken + "tenants:\n  - {name: noc, clickhouse_dsn: clickhouse://u@h/flows}\n  - {name: noc, clickhouse_dsn: clickhouse://u@h/flows}\n",
-		"tenant no dsn":  oneToken + "tenants:\n  - {name: noc}\n",
-		"tenant unnamed": oneToken + "tenants:\n  - {clickhouse_dsn: clickhouse://u@h/flows}\n",
-		"collector path": oneToken + "collector_status_urls: [collector:9480/status]\n",
-		"collector ftp":  oneToken + "collector_status_urls: ['ftp://collector/status']\n",
-		"collector user": oneToken + "collector_status_urls: ['http://u:p@collector:9480/status']\n",
-		"collector dup":  oneToken + "collector_status_urls: [http://c:9480/status, http://c:9480/status]\n",
-		"zero timeout":   oneToken + "collector_status_timeout: 0s\n",
-		"collection sql": oneToken + "export_named_collection: \"x, url = 'http://example.com/'\"\n",
-		"collection dot": oneToken + "export_named_collection: flows.x\n",
-		"short timeout":  oneToken + "export_timeout: 10ms\n",
-		"long timeout":   oneToken + "export_timeout: 25h\n",
-		"no running":     oneToken + "exports_running: -1\n",
-		"many running":   oneToken + "exports_running: 65\n",
-		"many waiting":   oneToken + "exports_waiting: 1025\n",
-		"link no id":     oneToken + "linked_modules:\n  - {url: https://vantage.example.com}\n",
-		"link slash":     oneToken + "linked_modules:\n  - {id: routing, url: https://vantage.example.com/}\n",
-		"link self":      oneToken + "linked_modules:\n  - {id: flows, url: https://vantage.example.com}\n",
-		"link twice":     oneToken + "linked_modules:\n  - {id: routing, url: https://a.example}\n  - {id: routing, url: https://b.example}\n",
+		"no tokens":                "",
+		"empty list":               "tokens: []\n",
+		"misspelt key":             oneToken + "listn: :1\n",
+		"bad log level":            oneToken + "log_level: loud\n",
+		"no connections":           oneToken + "clickhouse_max_conns: -1\n",
+		"unknown tenant":           "tokens:\n  - {name: a, token: " + opsToken + ", tenant: noc}\n",
+		"short token":              "tokens:\n  - {name: a, token: 0123456789abcde}\n",
+		"negative rate":            oneToken + "requests_per_second: -1\n",
+		"no burst":                 oneToken + "requests_per_second: 5\nburst: -1\n",
+		"negative ttl":             oneToken + "query_cache_ttl: -1s\n",
+		"tenant rate":              oneToken + "tenants:\n  - {name: noc, clickhouse_dsn: clickhouse://u@h/flows, requests_per_second: -2}\n",
+		"default tenant":           oneToken + "tenants:\n  - {name: default, clickhouse_dsn: clickhouse://u@h/flows}\n",
+		"editor without reference": "tenants:\n  - {name: noc, clickhouse_dsn: clickhouse://u@h/flows, reference: false}\ntokens:\n  - {name: a, token: " + opsToken + ", tenant: noc, role: editor}\n",
+		"tenant twice":             oneToken + "tenants:\n  - {name: noc, clickhouse_dsn: clickhouse://u@h/flows}\n  - {name: noc, clickhouse_dsn: clickhouse://u@h/flows}\n",
+		"tenant no dsn":            oneToken + "tenants:\n  - {name: noc}\n",
+		"tenant unnamed":           oneToken + "tenants:\n  - {clickhouse_dsn: clickhouse://u@h/flows}\n",
+		"collector path":           oneToken + "collector_status_urls: [collector:9480/status]\n",
+		"collector ftp":            oneToken + "collector_status_urls: ['ftp://collector/status']\n",
+		"collector user":           oneToken + "collector_status_urls: ['http://u:p@collector:9480/status']\n",
+		"collector dup":            oneToken + "collector_status_urls: [http://c:9480/status, http://c:9480/status]\n",
+		"zero timeout":             oneToken + "collector_status_timeout: 0s\n",
+		"collection sql":           oneToken + "export_named_collection: \"x, url = 'http://example.com/'\"\n",
+		"collection dot":           oneToken + "export_named_collection: flows.x\n",
+		"short timeout":            oneToken + "export_timeout: 10ms\n",
+		"long timeout":             oneToken + "export_timeout: 25h\n",
+		"no running":               oneToken + "exports_running: -1\n",
+		"many running":             oneToken + "exports_running: 65\n",
+		"many waiting":             oneToken + "exports_waiting: 1025\n",
+		"link no id":               oneToken + "linked_modules:\n  - {url: https://vantage.example.com}\n",
+		"link slash":               oneToken + "linked_modules:\n  - {id: routing, url: https://vantage.example.com/}\n",
+		"link self":                oneToken + "linked_modules:\n  - {id: flows, url: https://vantage.example.com}\n",
+		"link twice":               oneToken + "linked_modules:\n  - {id: routing, url: https://a.example}\n  - {id: routing, url: https://b.example}\n",
 	} {
 		if _, err := LoadConfig(writeFile(t, "a.yaml", body)); err == nil {
 			t.Errorf("%s: accepted", name)
@@ -525,6 +526,72 @@ func TestTenants(t *testing.T) {
 	}
 	if code, body := post(t, base+"/v1/query/timeseries", opsToken, q); code != 200 {
 		t.Errorf("default tenant after the others: %d %s", code, body)
+	}
+}
+
+// TestTenantRowPolicy: with docs/tenants.md's row policy a tenant sees the
+// flows of its site in raw and in the rollups, and every other user still
+// sees all of them.
+func TestTenantRowPolicy(t *testing.T) {
+	cfg, c, db := liveConfig(t)
+	doc, err := os.ReadFile("../../docs/tenants.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var policy string
+	for _, part := range strings.Split(string(doc), "```sql\n")[1:] {
+		if b, _, _ := strings.Cut(part, "```"); strings.Contains(b, "CREATE ROW POLICY") {
+			policy = b
+		}
+	}
+	if policy == "" {
+		t.Fatal("docs/tenants.md has no sql block creating a row policy")
+	}
+	var b [4]byte
+	_, _ = rand.Read(b[:])
+	name := "scoped" + hex.EncodeToString(b[:])
+	cfg.Tenants = []TenantConfig{{Name: "scoped", ClickHouseMaxConns: 2, Reference: new(false), ClickHouseDSN: createTenant(t, c, db, name, nil)}}
+	cfg.Tokens = append(cfg.Tokens, api.Token{Name: "scoped", Token: secret.NewAPIToken("scoped-token"), Tenant: "scoped"})
+	chtest.Exec(t, c, strings.NewReplacer("flows.", db+".", "_noc", "_"+name, ";", "").Replace(policy))
+
+	now := time.Now().UTC().Truncate(time.Hour)
+	chtest.Exec(t, c, "INSERT INTO "+db+".raw (ts, exporter_ip, flow_type, bytes, packets, src_port, src_site, dst_site) SELECT toDateTime64("+
+		fmt.Sprint(now.Unix())+", 9), toIPv6('192.0.2.1'), 'ipfix', 1, 1, 1000 + number, ['ams1', 'fra1', 'lon1'][number + 1], ['fra1', 'ams1', 'fra1'][number + 1] FROM numbers(3)")
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ready := make(chan string, 1)
+	done := make(chan error, 1)
+	go func() { done <- run(ctx, cfg, func(a, _ string) { ready <- a }) }()
+	var base string
+	select {
+	case a := <-ready:
+		base = "http://" + a
+	case err := <-done:
+		t.Fatalf("run returned before listening: %v", err)
+	case <-time.After(15 * time.Second):
+		t.Fatal("run did not start listening")
+	}
+	// By source port the query reads raw, by site a rollup.
+	for _, dim := range []string{"src_port", "src_site"} {
+		q := fmt.Sprintf(`{"time_range": {"from": %q, "to": %q}, "metric": "flows", "dimensions": [%q]}`,
+			now.Add(-6*time.Hour).Format(time.RFC3339), now.Add(time.Hour).Format(time.RFC3339), dim)
+		for token, want := range map[string]int{opsToken: 3, "scoped-token": 2} {
+			code, body := post(t, base+"/v1/query/topn", token, q)
+			var got struct {
+				Data struct {
+					Rows []struct {
+						Other bool `json:"other"`
+					} `json:"rows"`
+				} `json:"data"`
+			}
+			if err := json.Unmarshal([]byte(body), &got); err != nil || code != 200 || len(got.Data.Rows) != want {
+				t.Errorf("%s by %s: %d %s; want %d rows", token, dim, code, body, want)
+			}
+		}
+	}
+	if code, body := get(t, base+"/v1/reference/devices", "scoped-token"); code != 403 {
+		t.Errorf("reference data for the scoped tenant: %d %s, want 403", code, body)
 	}
 }
 

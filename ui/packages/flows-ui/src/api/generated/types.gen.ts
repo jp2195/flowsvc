@@ -1331,6 +1331,11 @@ export type GetReferencePrefixesErrors = {
      */
     401: ErrorResponse;
     /**
+     * This token may not read reference data, because its tenant is configured not to, or may read it and not change it, which takes a token with role editor.
+     *
+     */
+    403: ErrorResponse;
+    /**
      * The tenant may not run this query now: it is sending query requests faster than its limit, its ClickHouse quota is used up, it has too many queries running, or, starting an export, it or this server has as many under way as it may.
      *
      */
@@ -1377,7 +1382,7 @@ export type SetPrefixesErrors = {
      */
     401: ErrorResponse;
     /**
-     * This token may read but not change reference data. Changing it takes a token with role editor.
+     * This token may not read reference data, because its tenant is configured not to, or may read it and not change it, which takes a token with role editor.
      *
      */
     403: ErrorResponse;
@@ -1441,6 +1446,11 @@ export type GetReferenceDevicesErrors = {
      */
     401: ErrorResponse;
     /**
+     * This token may not read reference data, because its tenant is configured not to, or may read it and not change it, which takes a token with role editor.
+     *
+     */
+    403: ErrorResponse;
+    /**
      * The tenant may not run this query now: it is sending query requests faster than its limit, its ClickHouse quota is used up, it has too many queries running, or, starting an export, it or this server has as many under way as it may.
      *
      */
@@ -1487,7 +1497,7 @@ export type SetDevicesErrors = {
      */
     401: ErrorResponse;
     /**
-     * This token may read but not change reference data. Changing it takes a token with role editor.
+     * This token may not read reference data, because its tenant is configured not to, or may read it and not change it, which takes a token with role editor.
      *
      */
     403: ErrorResponse;
@@ -1551,6 +1561,11 @@ export type GetReferenceInterfacesErrors = {
      */
     401: ErrorResponse;
     /**
+     * This token may not read reference data, because its tenant is configured not to, or may read it and not change it, which takes a token with role editor.
+     *
+     */
+    403: ErrorResponse;
+    /**
      * The tenant may not run this query now: it is sending query requests faster than its limit, its ClickHouse quota is used up, it has too many queries running, or, starting an export, it or this server has as many under way as it may.
      *
      */
@@ -1597,7 +1612,7 @@ export type SetInterfacesErrors = {
      */
     401: ErrorResponse;
     /**
-     * This token may read but not change reference data. Changing it takes a token with role editor.
+     * This token may not read reference data, because its tenant is configured not to, or may read it and not change it, which takes a token with role editor.
      *
      */
     403: ErrorResponse;
@@ -1645,7 +1660,7 @@ export type DeletePrefixesErrors = {
      */
     401: ErrorResponse;
     /**
-     * This token may read but not change reference data. Changing it takes a token with role editor.
+     * This token may not read reference data, because its tenant is configured not to, or may read it and not change it, which takes a token with role editor.
      *
      */
     403: ErrorResponse;
@@ -1701,7 +1716,7 @@ export type ImportPrefixesErrors = {
      */
     401: ErrorResponse;
     /**
-     * This token may read but not change reference data. Changing it takes a token with role editor.
+     * This token may not read reference data, because its tenant is configured not to, or may read it and not change it, which takes a token with role editor.
      *
      */
     403: ErrorResponse;
@@ -1749,7 +1764,7 @@ export type DeleteDevicesErrors = {
      */
     401: ErrorResponse;
     /**
-     * This token may read but not change reference data. Changing it takes a token with role editor.
+     * This token may not read reference data, because its tenant is configured not to, or may read it and not change it, which takes a token with role editor.
      *
      */
     403: ErrorResponse;
@@ -1805,7 +1820,7 @@ export type ImportDevicesErrors = {
      */
     401: ErrorResponse;
     /**
-     * This token may read but not change reference data. Changing it takes a token with role editor.
+     * This token may not read reference data, because its tenant is configured not to, or may read it and not change it, which takes a token with role editor.
      *
      */
     403: ErrorResponse;
@@ -1853,7 +1868,7 @@ export type DeleteInterfacesErrors = {
      */
     401: ErrorResponse;
     /**
-     * This token may read but not change reference data. Changing it takes a token with role editor.
+     * This token may not read reference data, because its tenant is configured not to, or may read it and not change it, which takes a token with role editor.
      *
      */
     403: ErrorResponse;
@@ -1909,7 +1924,7 @@ export type ImportInterfacesErrors = {
      */
     401: ErrorResponse;
     /**
-     * This token may read but not change reference data. Changing it takes a token with role editor.
+     * This token may not read reference data, because its tenant is configured not to, or may read it and not change it, which takes a token with role editor.
      *
      */
     403: ErrorResponse;
@@ -1959,6 +1974,11 @@ export type GetReferenceImportsErrors = {
      *
      */
     401: ErrorResponse;
+    /**
+     * This token may not read reference data, because its tenant is configured not to, or may read it and not change it, which takes a token with role editor.
+     *
+     */
+    403: ErrorResponse;
     /**
      * The tenant may not run this query now: it is sending query requests faster than its limit, its ClickHouse quota is used up, it has too many queries running, or, starting an export, it or this server has as many under way as it may.
      *
