@@ -88,10 +88,10 @@ func (s *Server) handleSankey(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// answer serves a query, POSTed or linked with GET: decode it, answer
-// from the cache if the tenant asked the same within its TTL, and
-// otherwise ask the tenant's Querier and remember the answer. Only answers
-// are cached, never errors. ask is given the query's canonical q, for its
+// answer serves a query, POSTed or linked with GET: decode it, answer from
+// the cache if the same was asked within its TTL, and otherwise ask the
+// Querier and remember the answer. Only answers are cached, never errors.
+// ask is given the query's canonical q, for its
 // answer's meta.
 //
 // align widens a request's range to the whole buckets it is answered for.
@@ -102,13 +102,12 @@ func answer[Req any](s *Server, w http.ResponseWriter, r *http.Request, align fu
 	if !s.decode(w, r, &req) {
 		return
 	}
-	tenant, q := s.tenant(r)
 	link := Link(req)
 	// By path, not pattern: a GET with q and the POST it encodes are the
 	// same query.
 	aligned := req
 	align(&aligned)
-	key := tenant + "\x00" + r.URL.Path + "\x00" + Link(aligned)
+	key := r.URL.Path + "\x00" + Link(aligned)
 	if s.cache != nil {
 		if body, ok := s.cache.get(key); ok {
 			s.metrics.cache.WithLabelValues("hit").Inc()
@@ -119,7 +118,7 @@ func answer[Req any](s *Server, w http.ResponseWriter, r *http.Request, align fu
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), queryTimeout)
 	defer cancel()
-	resp, err := ask(ctx, q, req, link)
+	resp, err := ask(ctx, s.opts.Query, req, link)
 	if err != nil {
 		s.writeQueryError(w, r, err)
 		return
@@ -139,8 +138,7 @@ func (s *Server) handleFlows(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), queryTimeout)
 	defer cancel()
-	_, q := s.tenant(r)
-	f, err := q.Flows(ctx, req)
+	f, err := s.opts.Query.Flows(ctx, req)
 	if err != nil {
 		s.writeQueryError(w, r, err)
 		return
@@ -368,18 +366,17 @@ func (s *Server) writeQueryError(w http.ResponseWriter, r *http.Request, err err
 		return
 	case errors.As(err, &limit):
 		writeError(w, http.StatusUnprocessableEntity, ErrLimitExceeded,
-			"the query exceeded this tenant's "+limit.Limit+" limit; narrow its time range or filter, or use a coarser granularity")
+			"the query exceeded the "+limit.Limit+" limit; narrow its time range or filter, or use a coarser granularity")
 		return
 	case errors.As(err, &quota):
 		writeError(w, http.StatusTooManyRequests, ErrRateLimited,
-			"this tenant's query quota is used up, or it has too many queries running; try again later")
+			"the query quota is used up, or too many queries are running; try again later")
 		return
 	}
 	var b [8]byte
 	_, _ = rand.Read(b[:])
 	ref := hex.EncodeToString(b[:])
-	tenant, _ := s.tenant(r)
-	s.logger.Error("query failed", "ref", ref, "route", r.Pattern, "caller", Caller(r.Context()), "tenant", tenant, "err", redact.Err(err))
+	s.logger.Error("query failed", "ref", ref, "route", r.Pattern, "caller", Caller(r.Context()), "err", redact.Err(err))
 	writeError(w, http.StatusInternalServerError, ErrInternal,
 		"internal error; the server log records the cause under ref="+ref)
 }
@@ -669,7 +666,7 @@ var valuesParams = []string{"q", "limit"}
 
 // handleValues answers GET /v1/dimensions/{dim}/values: a dimension's
 // values that saw traffic, matching what was typed, busiest first, for a
-// filter's autocomplete. It runs as the caller's tenant, like any query.
+// filter's autocomplete.
 func (s *Server) handleValues(w http.ResponseWriter, r *http.Request) {
 	q, err := params(r, valuesParams)
 	req := query.ValuesRequest{Dimension: r.PathValue("dim")}
@@ -686,8 +683,7 @@ func (s *Server) handleValues(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), queryTimeout)
 	defer cancel()
-	_, qr := s.tenant(r)
-	v, err := qr.Values(ctx, req)
+	v, err := s.opts.Query.Values(ctx, req)
 	if err != nil {
 		s.writeQueryError(w, r, err)
 		return

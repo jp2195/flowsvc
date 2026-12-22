@@ -276,8 +276,7 @@ type WireImport struct {
 var coverageParams = []string{"hours", "unmatched"}
 
 // handleCoverage answers GET /v1/reference/coverage: how much of the
-// tenant's traffic reference data describes. It runs as the caller's
-// tenant, like any query.
+// traffic reference data describes.
 func (s *Server) handleCoverage(w http.ResponseWriter, r *http.Request) {
 	q, err := params(r, coverageParams)
 	var req query.CoverageRequest
@@ -293,8 +292,7 @@ func (s *Server) handleCoverage(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), queryTimeout)
 	defer cancel()
-	_, qr := s.tenant(r)
-	c, err := qr.Coverage(ctx, req)
+	c, err := s.opts.Query.Coverage(ctx, req)
 	if err != nil {
 		s.writeQueryError(w, r, err)
 		return

@@ -50,10 +50,10 @@ describe('AboutView', () => {
   it("shows flow-api's own sentence when the catalog fails, not an empty table", async () => {
     serve({
       '/v1/module': [200, module],
-      '/v1/dimensions': [429, { error: { code: 'rate_limited', message: 'this tenant is over its request limit' } }],
+      '/v1/dimensions': [429, { error: { code: 'rate_limited', message: 'this token is over its request limit' } }],
     })
     const w = await about()
-    expect(w.find('[role=alert]').text()).toBe('this tenant is over its request limit')
+    expect(w.find('[role=alert]').text()).toBe('this token is over its request limit')
     expect(w.find('[data-empty]').exists()).toBe(false)
   })
 })

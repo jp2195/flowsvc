@@ -345,21 +345,21 @@ func (fakeQuerier) Export(_ context.Context, r query.ExportRequest) (*query.Expo
 	return &query.ExportResult{Rows: 1212, Bytes: 34567}, nil
 }
 
-// exampleExportID is the job fakeJobs holds for the default tenant from
-// the start, so GET /v1/exports/{id} has one to answer.
+// exampleExportID is the job fakeJobs holds from the
+// start, so GET /v1/exports/{id} has one to answer.
 const exampleExportID = "0123456789abcdef0123456789abcdef"
 
 // fakeJobs is an in-memory export_jobs: the newest put of each job wins.
 type fakeJobs struct {
 	mu   sync.Mutex
-	jobs map[string]exports.Job // by tenant and id
+	jobs map[string]exports.Job // by id
 	err  error
 	puts []exports.Job
 }
 
 func newFakeJobs() *fakeJobs {
 	j := goldenExport(exports.Done)
-	return &fakeJobs{jobs: map[string]exports.Job{DefaultTenant + "/" + j.ID: j}}
+	return &fakeJobs{jobs: map[string]exports.Job{j.ID: j}}
 }
 
 func (f *fakeJobs) Put(_ context.Context, j exports.Job) error {
@@ -369,26 +369,26 @@ func (f *fakeJobs) Put(_ context.Context, j exports.Job) error {
 		return f.err
 	}
 	f.puts = append(f.puts, j)
-	if old, ok := f.jobs[j.Tenant+"/"+j.ID]; !ok || j.UpdatedAt.After(old.UpdatedAt) {
-		f.jobs[j.Tenant+"/"+j.ID] = j
+	if old, ok := f.jobs[j.ID]; !ok || j.UpdatedAt.After(old.UpdatedAt) {
+		f.jobs[j.ID] = j
 	}
 	return nil
 }
 
-func (f *fakeJobs) Get(_ context.Context, tenant, id string) (*exports.Job, error) {
+func (f *fakeJobs) Get(_ context.Context, id string) (*exports.Job, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.err != nil {
 		return nil, f.err
 	}
-	j, ok := f.jobs[tenant+"/"+id]
+	j, ok := f.jobs[id]
 	if !ok {
 		return nil, nil
 	}
 	return &j, nil
 }
 
-func (f *fakeJobs) List(_ context.Context, tenant string, limit int) ([]exports.Job, error) {
+func (f *fakeJobs) List(_ context.Context, limit int) ([]exports.Job, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.err != nil {
@@ -396,34 +396,25 @@ func (f *fakeJobs) List(_ context.Context, tenant string, limit int) ([]exports.
 	}
 	var out []exports.Job
 	for _, j := range f.jobs {
-		if j.Tenant == tenant {
-			out = append(out, j)
-		}
+		out = append(out, j)
 	}
 	slices.SortFunc(out, func(a, b exports.Job) int { return b.CreatedAt.Compare(a.CreatedAt) })
 	return out[:min(limit, len(out))], nil
 }
 
-// get returns the newest state of tenant's job id.
-func (f *fakeJobs) get(tenant, id string) exports.Job {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.jobs[tenant+"/"+id]
-}
-
 // goldenExport is the example job in state st.
 func goldenExport(st exports.State) exports.Job {
 	t0 := goldenTime()
-	j := exports.Job{Tenant: DefaultTenant, ID: exampleExportID, CreatedBy: "ops", State: st, Format: query.ExportParquet,
+	j := exports.Job{ID: exampleExportID, CreatedBy: "ops", State: st, Format: query.ExportParquet,
 		From: t0.Add(-time.Hour), To: t0.Add(123456789), Filter: `{"dimension":"dst_port","op":"in","values":[443]}`,
-		ObjectKey: "default/2026-11-30/" + exampleExportID + ".parquet", CreatedAt: t0, Deadline: t0.Add(10 * time.Minute), UpdatedAt: t0}
+		ObjectKey: "2026-11-30/" + exampleExportID + ".parquet", CreatedAt: t0, Deadline: t0.Add(10 * time.Minute), UpdatedAt: t0}
 	switch st {
 	case exports.Running:
 		j.StartedAt = t0.Add(time.Second)
 	case exports.Done:
 		j.StartedAt, j.FinishedAt, j.Rows, j.Bytes = t0.Add(time.Second), t0.Add(time.Minute), 1212, 34567
 	case exports.Failed:
-		j.StartedAt, j.FinishedAt, j.Error = t0.Add(time.Second), t0.Add(time.Minute), "the export exceeded this tenant's memory limit; narrow its time range or filter"
+		j.StartedAt, j.FinishedAt, j.Error = t0.Add(time.Second), t0.Add(time.Minute), "the export exceeded the memory limit; narrow its time range or filter"
 	}
 	return j
 }
@@ -433,12 +424,11 @@ func testExports(jobs *fakeJobs) ExportOptions {
 	return ExportOptions{Jobs: jobs, Collection: "flowsvc_exports"}
 }
 
-// goldenSavedQuery is the saved query fakeSaved holds for the default
-// tenant, under exampleExportID, the id every {id} example uses.
+// goldenSavedQuery is the saved query fakeSaved holds, under exampleExportID, the id every {id} example uses.
 func goldenSavedQuery() savedqueries.Query {
 	t0 := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
 	return savedqueries.Query{
-		Tenant: DefaultTenant, ID: exampleExportID, Name: "Web traffic, ams1 to fra1",
+		ID: exampleExportID, Name: "Web traffic, ams1 to fra1",
 		Link:      "/flows/explore?q=eyJ3aW5kb3ciOiIyNGgiLCJtZXRyaWMiOiJicHMifQ&view=top",
 		CreatedBy: "test", CreatedAt: t0, UpdatedBy: "test", UpdatedAt: t0.Add(time.Minute),
 	}
@@ -458,7 +448,7 @@ type fakeSaved struct {
 
 func newFakeSaved() *fakeSaved {
 	q := goldenSavedQuery()
-	return &fakeSaved{queries: map[string]savedqueries.Query{q.Tenant + "/" + q.ID: q}}
+	return &fakeSaved{queries: map[string]savedqueries.Query{q.ID: q}}
 }
 
 func (f *fakeSaved) Put(_ context.Context, q savedqueries.Query) error {
@@ -471,26 +461,26 @@ func (f *fakeSaved) Put(_ context.Context, q savedqueries.Query) error {
 	if f.sticky && q.ID == exampleExportID {
 		return nil
 	}
-	if old, ok := f.queries[q.Tenant+"/"+q.ID]; !ok || q.UpdatedAt.After(old.UpdatedAt) {
-		f.queries[q.Tenant+"/"+q.ID] = q
+	if old, ok := f.queries[q.ID]; !ok || q.UpdatedAt.After(old.UpdatedAt) {
+		f.queries[q.ID] = q
 	}
 	return nil
 }
 
-func (f *fakeSaved) Get(_ context.Context, tenant, id string) (*savedqueries.Query, error) {
+func (f *fakeSaved) Get(_ context.Context, id string) (*savedqueries.Query, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.err != nil {
 		return nil, f.err
 	}
-	q, ok := f.queries[tenant+"/"+id]
+	q, ok := f.queries[id]
 	if !ok || q.Deleted {
 		return nil, nil
 	}
 	return &q, nil
 }
 
-func (f *fakeSaved) List(_ context.Context, tenant string, limit int) ([]savedqueries.Query, error) {
+func (f *fakeSaved) List(_ context.Context, limit int) ([]savedqueries.Query, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.err != nil {
@@ -498,7 +488,7 @@ func (f *fakeSaved) List(_ context.Context, tenant string, limit int) ([]savedqu
 	}
 	var out []savedqueries.Query
 	for _, q := range f.queries {
-		if q.Tenant == tenant && !q.Deleted {
+		if !q.Deleted {
 			out = append(out, q)
 		}
 	}

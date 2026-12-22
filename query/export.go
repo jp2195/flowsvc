@@ -62,7 +62,7 @@ type ExportResult struct {
 type DeniedError struct{ Err error }
 
 func (e *DeniedError) Error() string {
-	return "this tenant's ClickHouse user may not write exports"
+	return "the ClickHouse user may not write exports"
 }
 func (e *DeniedError) Unwrap() error { return e.Err }
 

@@ -66,7 +66,7 @@ func collectorStatus(t *testing.T, id string, exporters ...collector.Exporter) s
 func serverWithCollectors(t *testing.T, timeout time.Duration, urls ...string) *Server {
 	t.Helper()
 	s, err := NewServer(Options{Reference: fakeRef{}, Tokens: []Token{{Name: "test", Token: apiToken(testToken)}},
-		Tenants:    map[string]Tenant{DefaultTenant: {Query: fakeQuerier{}}},
+		Query:      fakeQuerier{},
 		Collectors: urls, CollectorTimeout: timeout, Logger: slog.New(slog.DiscardHandler)})
 	if err != nil {
 		t.Fatal(err)
@@ -206,7 +206,7 @@ func TestExportersJoinTheCollectors(t *testing.T) {
 func TestExporterRoutesReadTheirParameters(t *testing.T) {
 	rec := &recQuerier{}
 	s, err := NewServer(Options{Reference: fakeRef{}, Tokens: []Token{{Name: "test", Token: apiToken(testToken)}},
-		Tenants: map[string]Tenant{DefaultTenant: {Query: rec}}})
+		Query: rec})
 	if err != nil {
 		t.Fatal(err)
 	}

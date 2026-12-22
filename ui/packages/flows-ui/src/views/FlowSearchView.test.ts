@@ -234,12 +234,12 @@ describe('FlowSearchView', () => {
 
   it('says why an export failed', async () => {
     capabilities = ['exports']
-    exportStates = [exportOf('failed', { error: 'the tenant export quota is used up' })]
+    exportStates = [exportOf('failed', { error: 'the query quota was used up' })]
     const { w } = await screen()
     await w.find('[data-start-export]').trigger('click')
     await flushPromises()
     expect(w.find('[data-export-state]').text()).toBe('Failed')
-    expect(w.find('[data-export-current]').text()).toContain('the tenant export quota is used up')
+    expect(w.find('[data-export-current]').text()).toContain('the query quota was used up')
   })
 
   it('says why an export could not start', async () => {

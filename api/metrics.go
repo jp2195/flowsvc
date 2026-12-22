@@ -33,8 +33,8 @@ func newHTTPMetrics(mux *http.ServeMux) *httpMetrics {
 		}, []string{"route"}),
 		rejected: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Namespace: "flowsvc", Subsystem: "api", Name: "rate_limited_total",
-			Help: "Query requests refused for exceeding their tenant's request limit, by tenant.",
-		}, []string{"tenant"}),
+			Help: "Query requests refused for exceeding their token's request limit, by token name.",
+		}, []string{"token"}),
 		cache: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Namespace: "flowsvc", Subsystem: "api", Name: "cache_lookups_total",
 			Help: "Query answers looked up in the response cache, by result (hit or miss).",

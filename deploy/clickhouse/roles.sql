@@ -56,16 +56,16 @@ GRANT SELECT, INSERT, ALTER DELETE ON flows.ref_devices TO flow_ref;
 GRANT SELECT, INSERT, ALTER DELETE ON flows.ref_interfaces TO flow_ref;
 GRANT SELECT, INSERT ON flows.ref_imports TO flow_ref;
 -- flow-api's reference connection also records export jobs: their state is
--- flow-api's own bookkeeping, written whatever the tenant, and kept out of
--- reach of tenants' users, which read flows and nothing else.
+-- flow-api's own bookkeeping, and the user its queries run as reads flows
+-- and nothing else.
 GRANT SELECT, INSERT ON flows.export_jobs TO flow_ref;
--- And it keeps tenants' saved queries, for the same reason.
+-- And it keeps saved queries, for the same reason.
 GRANT SELECT, INSERT ON flows.saved_queries TO flow_ref;
 
--- flow_export lets a tenant's user write an export's file: flow-api runs
+-- flow_export lets flow-api's query user write an export's file: flow-api runs
 -- INSERT INTO FUNCTION s3(<named collection>, ...) SELECT ... FROM raw as
--- the tenant's user, so the tenant's profile and quota bound the export as
--- they bound its queries. A table function needs CREATE TEMPORARY TABLE.
+-- that user, so its profile and quota bound the export as they bound any
+-- query. A table function needs CREATE TEMPORARY TABLE.
 -- The rest of what it needs names the deployment's storage, so the
 -- deployment grants it to this role when it creates the named collection
 -- (docs/exports.md):
@@ -90,7 +90,7 @@ GRANT CREATE TEMPORARY TABLE ON *.* TO flow_export;
 -- a process on the ClickHouse host or in its network namespace (a sidecar
 -- in the same pod), or a ClickHouse user allowed the remote(), url() or
 -- similar table functions, which can connect back to localhost. Grant no
--- such function to API or tenant users (flowsvc's roles never do; the S3
+-- such function to API users (flowsvc's roles never do; the S3
 -- grant docs/exports.md gives flow_export writes only, and only under the
 -- export bucket's URL, which must not be this server's). Where
 -- that is not enough, give this user a password, and the dictionaries'

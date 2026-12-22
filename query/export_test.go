@@ -181,7 +181,7 @@ func TestExportRowsLive(t *testing.T) {
 	}
 }
 
-// exportUser creates a tenant's user the way docs/tenants.md does
+// exportUser creates a user the way docs/api-access.md does
 // (readonly = 2, flow_read and flow_export), given the export grants
 // docs/exports.md has a deployment add when grant is set, and returns a Q
 // running as it.
@@ -213,7 +213,7 @@ func exportUser(t *testing.T, l *live, grant func(user string)) *Q {
 }
 
 // TestExportLive: ClickHouse writes the file to object storage as the
-// tenant's user, through the named collection, and Export reports the
+// querying user, through the named collection, and Export reports the
 // rows and the object's size exactly. Without the grants the export is
 // denied, and the file is nowhere.
 func TestExportLive(t *testing.T) {
@@ -282,16 +282,16 @@ func TestExportLive(t *testing.T) {
 	err = q.do(context.Background(), ch.Query{Body: "SELECT count() FROM s3(" + nc + ", filename = 'noc/1.parquet', format = 'Parquet')",
 		Result: proto.Results{{Name: "count()", Data: new(proto.ColUInt64)}}})
 	if !ch.IsErr(err, proto.ErrAccessDenied) {
-		t.Errorf("tenant reading object storage: %v, want ACCESS_DENIED", err)
+		t.Errorf("reading object storage: %v, want ACCESS_DENIED", err)
 	}
 	elsewhere := strings.Replace(s3.URL, "/"+chtest.Bucket+"/", "/other-bucket/", 1)
 	err = q.do(context.Background(), ch.Query{Body: "INSERT INTO FUNCTION s3('" + elsewhere + "x.csv', 'k', 's', 'CSV') SELECT 1"})
 	if !ch.IsErr(err, proto.ErrAccessDenied) {
-		t.Errorf("tenant writing outside the collection's URL: %v, want ACCESS_DENIED", err)
+		t.Errorf("writing outside the collection's URL: %v, want ACCESS_DENIED", err)
 	}
 	err = q.do(context.Background(), ch.Query{Body: "INSERT INTO FUNCTION s3(" + nc + ", url = '" + elsewhere + "', filename = 'x.csv', format = 'CSV') SELECT 1"})
 	if err == nil {
-		t.Error("tenant overrode the collection's url")
+		t.Error("a query overrode the collection's url")
 	}
 	if keys := s3.Keys(); strings.Join(keys, ",") != "empty.csv,noc/1.parquet,noc/2026-12-01/~2e2e_x-1.csv" {
 		t.Errorf("objects %v", keys)

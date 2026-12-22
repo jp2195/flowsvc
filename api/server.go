@@ -38,9 +38,12 @@ type Options struct {
 	Tokens []Token
 	// Version is the build version /v1/module reports.
 	Version string
-	// Tenants answer the query endpoints, each under its own ClickHouse
-	// user and request limit. Every token's tenant must be here.
-	Tenants map[string]Tenant
+	// Query answers the query endpoints. Required.
+	Query Querier
+	// RequestsPerSecond and Burst bound each token's query requests.
+	// RequestsPerSecond 0 means no limit.
+	RequestsPerSecond float64
+	Burst             int
 	// Reference reads reference data. Required.
 	Reference Reference
 	// Collectors are flow-collector /status URLs, asked for their view of
@@ -60,11 +63,11 @@ type Options struct {
 	// LinkClient asks linked modules' discovery; nil is a client with a
 	// short timeout.
 	LinkClient *http.Client
-	// SavedQueries keeps tenants' saved queries; nil keeps none, and
+	// SavedQueries keeps the saved queries; nil keeps none, and
 	// saving one answers 503.
 	SavedQueries SavedQueries
-	// CacheTTL is how long a query answer is reused for the same tenant
-	// and request; 0 caches nothing.
+	// CacheTTL is how long a query answer is reused for the same request;
+	// 0 caches nothing.
 	CacheTTL time.Duration
 	// Logger records failures; nil means slog.Default().
 	Logger *slog.Logger
@@ -74,9 +77,8 @@ type Options struct {
 type Server struct {
 	opts     Options
 	logger   *slog.Logger
-	tenantOf map[string]string // token name to tenant
-	roleOf   map[string]string // token name to role
-	limiters map[string]*rate.Limiter
+	roleOf   map[string]string        // token name to role
+	limiters map[string]*rate.Limiter // by token name
 	cache    *responseCache
 	handler  http.Handler
 	metrics  *httpMetrics
@@ -94,11 +96,11 @@ type route struct {
 	// contract's per-operation `security: []`, which
 	// TestAuthGateMatchesTheContractsSecurity checks. The zero value gates.
 	public bool
-	// queries is true for a route that runs a tenant's queries, and so can
+	// queries is true for a route that runs flow queries, and so can
 	// answer every query error; TestQueryErrorsAreDocumented checks the
 	// contract says so. A query route is also limited.
 	queries bool
-	// limited puts the route behind its caller's tenant's request limit:
+	// limited puts the route behind its caller's request limit:
 	// every route that reads ClickHouse. TestLimitedRoutesDocument429
 	// checks the contract documents the 429 it can answer.
 	limited bool
@@ -109,11 +111,8 @@ type route struct {
 	// owned is true for a route that changes something a token made, which
 	// only that token or an editor may: its handler answers the 403, and
 	// TestEditRoutesAreEditorsOnly checks the contract documents it.
-	owned bool
-	// reference is true for a route that reads or changes reference data
-	// itself, which a tenant may be refused (Tenant.NoReference).
-	reference bool
-	handler   http.HandlerFunc
+	owned   bool
+	handler http.HandlerFunc
 }
 
 // maxCacheEntries and maxCacheBytes bound the response cache.
@@ -134,32 +133,31 @@ func (s *Server) routes() []route {
 		{pattern: "GET /v1/flows", queries: true, handler: s.handleFlows},
 		{pattern: "GET /v1/dimensions", handler: s.handleDimensions},
 		{pattern: "GET /v1/dimensions/{dim}/values", queries: true, handler: s.handleValues},
-		{pattern: "GET /v1/reference/prefixes", reference: true, limited: true, handler: s.handlePrefixes},
-		{pattern: "GET /v1/reference/devices", reference: true, limited: true, handler: s.handleDevices},
-		{pattern: "GET /v1/reference/interfaces", reference: true, limited: true, handler: s.handleInterfaces},
-		{pattern: "PUT /v1/reference/prefixes", reference: true, edits: true, handler: s.handleSetPrefixes},
-		{pattern: "POST /v1/reference/prefixes/delete", reference: true, edits: true, handler: s.handleDeletePrefixes},
-		{pattern: "POST /v1/reference/prefixes/import", reference: true, edits: true, handler: s.handleImportPrefixes},
-		{pattern: "PUT /v1/reference/devices", reference: true, edits: true, handler: s.handleSetDevices},
-		{pattern: "POST /v1/reference/devices/delete", reference: true, edits: true, handler: s.handleDeleteDevices},
-		{pattern: "POST /v1/reference/devices/import", reference: true, edits: true, handler: s.handleImportDevices},
-		{pattern: "PUT /v1/reference/interfaces", reference: true, edits: true, handler: s.handleSetInterfaces},
-		{pattern: "POST /v1/reference/interfaces/delete", reference: true, edits: true, handler: s.handleDeleteInterfaces},
-		{pattern: "POST /v1/reference/interfaces/import", reference: true, edits: true, handler: s.handleImportInterfaces},
-		{pattern: "GET /v1/reference/imports", reference: true, limited: true, handler: s.handleImports},
+		{pattern: "GET /v1/reference/prefixes", limited: true, handler: s.handlePrefixes},
+		{pattern: "GET /v1/reference/devices", limited: true, handler: s.handleDevices},
+		{pattern: "GET /v1/reference/interfaces", limited: true, handler: s.handleInterfaces},
+		{pattern: "PUT /v1/reference/prefixes", edits: true, handler: s.handleSetPrefixes},
+		{pattern: "POST /v1/reference/prefixes/delete", edits: true, handler: s.handleDeletePrefixes},
+		{pattern: "POST /v1/reference/prefixes/import", edits: true, handler: s.handleImportPrefixes},
+		{pattern: "PUT /v1/reference/devices", edits: true, handler: s.handleSetDevices},
+		{pattern: "POST /v1/reference/devices/delete", edits: true, handler: s.handleDeleteDevices},
+		{pattern: "POST /v1/reference/devices/import", edits: true, handler: s.handleImportDevices},
+		{pattern: "PUT /v1/reference/interfaces", edits: true, handler: s.handleSetInterfaces},
+		{pattern: "POST /v1/reference/interfaces/delete", edits: true, handler: s.handleDeleteInterfaces},
+		{pattern: "POST /v1/reference/interfaces/import", edits: true, handler: s.handleImportInterfaces},
+		{pattern: "GET /v1/reference/imports", limited: true, handler: s.handleImports},
 		{pattern: "GET /v1/reference/coverage", queries: true, handler: s.handleCoverage},
-		// Exporters: traffic from ClickHouse as the tenant, health from
-		// the collectors.
+		// Exporters: traffic from ClickHouse, health from the collectors.
 		{pattern: "GET /v1/exporters", queries: true, handler: s.handleExporters},
 		{pattern: "GET /v1/exporters/{ip}", queries: true, handler: s.handleExporter},
 		{pattern: "GET /v1/exporters/{ip}/interfaces", queries: true, handler: s.handleExporterInterfaces},
-		// Exports: an export runs as its tenant, so starting one is a
+		// Exports: an export runs a flow query, so starting one is a
 		// query; reading jobs reads ClickHouse, so it is limited too.
 		{pattern: "POST /v1/exports", queries: true, handler: s.handleStartExport},
 		{pattern: "GET /v1/exports", limited: true, handler: s.handleExports},
 		{pattern: "GET /v1/exports/{id}", limited: true, handler: s.handleExport},
 		// Saved queries: flow-api's own bookkeeping, read and written
-		// through the reference connection; any token of the tenant may
+		// through the reference connection; any token may
 		// save one, and its creator or an editor change or delete it.
 		{pattern: "GET /v1/saved-queries", limited: true, handler: s.handleSavedQueries},
 		{pattern: "POST /v1/saved-queries", limited: true, handler: s.handleSaveQuery},
@@ -177,23 +175,19 @@ func NewServer(opts Options) (*Server, error) {
 	if err != nil {
 		return nil, fmt.Errorf("api: %w", err)
 	}
+	if opts.Query == nil {
+		return nil, errors.New("api: no Querier")
+	}
 	if opts.Reference == nil {
 		return nil, errors.New("api: no Reference")
 	}
-	s := &Server{opts: opts, logger: opts.Logger, tenantOf: map[string]string{}, roleOf: map[string]string{}, limiters: map[string]*rate.Limiter{}, now: time.Now}
-	for _, t := range opts.Tokens {
-		if opts.Tenants[t.tenant()].Query == nil {
-			return nil, fmt.Errorf("api: token %q: no tenant %q", t.Name, t.tenant())
-		}
-		s.tenantOf[t.Name] = t.tenant()
-		s.roleOf[t.Name] = t.role()
+	limiters, err := newLimiters(opts.Tokens, opts.RequestsPerSecond, opts.Burst)
+	if err != nil {
+		return nil, fmt.Errorf("api: %w", err)
 	}
-	for name, t := range opts.Tenants {
-		lim, err := t.newLimiter()
-		if err != nil {
-			return nil, fmt.Errorf("api: tenant %q: %w", name, err)
-		}
-		s.limiters[name] = lim
+	s := &Server{opts: opts, logger: opts.Logger, roleOf: map[string]string{}, limiters: limiters, now: time.Now}
+	for _, t := range opts.Tokens {
+		s.roleOf[t.Name] = t.role()
 	}
 	if opts.CacheTTL > 0 {
 		s.cache = newResponseCache(opts.CacheTTL, maxCacheEntries, maxCacheBytes)
@@ -204,7 +198,7 @@ func NewServer(opts Options) (*Server, error) {
 	if opts.Exports.Collection != "" && !query.ValidCollection(opts.Exports.Collection) {
 		return nil, fmt.Errorf("api: export named collection %q is not an identifier", opts.Exports.Collection)
 	}
-	s.exports = newExporter(opts.Exports, len(opts.Tenants), s.logger)
+	s.exports = newExporter(opts.Exports, s.logger)
 	if err := CheckLinkedModules(opts.LinkedModules); err != nil {
 		return nil, fmt.Errorf("api: %w", err)
 	}
@@ -215,9 +209,6 @@ func NewServer(opts Options) (*Server, error) {
 		h := rt.handler
 		if rt.edits {
 			h = s.requireEditor(h)
-		}
-		if rt.reference {
-			h = s.requireReference(h)
 		}
 		if rt.queries || rt.limited || rt.edits {
 			h = s.limit(h)
@@ -232,30 +223,12 @@ func NewServer(opts Options) (*Server, error) {
 	return s, nil
 }
 
-// tenant returns the tenant and Querier of an authenticated request.
-func (s *Server) tenant(r *http.Request) (string, Querier) {
-	name := s.tenantOf[Caller(r.Context())]
-	return name, s.opts.Tenants[name].Query
-}
-
 // requireEditor answers 403 to a token whose role is not editor.
 func (s *Server) requireEditor(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if s.roleOf[Caller(r.Context())] != RoleEditor {
 			writeError(w, http.StatusForbidden, ErrForbidden,
 				"this token may read but not change reference data; changing it takes a token with role editor")
-			return
-		}
-		next(w, r)
-	}
-}
-
-// requireReference answers 403 to a token whose tenant is refused reference
-// data.
-func (s *Server) requireReference(next http.HandlerFunc) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		if s.opts.Tenants[s.tenantOf[Caller(r.Context())]].NoReference {
-			writeError(w, http.StatusForbidden, ErrForbidden, "this token's tenant may not read reference data")
 			return
 		}
 		next(w, r)

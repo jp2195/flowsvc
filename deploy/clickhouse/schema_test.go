@@ -446,6 +446,36 @@ func TestMigrationMatchesFresh(t *testing.T) {
 	}
 }
 
+// TestOneOrganizationKeepsRows: moving to version 9 keeps every saved query
+// and export, whichever tenant had it, and a second run changes nothing.
+func TestOneOrganizationKeepsRows(t *testing.T) {
+	c, db := chtest.Require(t)
+	v1, err := os.ReadFile("testdata/schema-v1.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	apply(t, c, Statements(inDatabase(string(v1), db)))
+	ms, err := migrations()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range ms {
+		if m.to == 9 {
+			chtest.Exec(t, c, "INSERT INTO "+db+".saved_queries (tenant, id, name, updated_at) VALUES ('default', 'a', 'old name', 1), ('noc', 'b', 'theirs', 1)")
+			chtest.Exec(t, c, "INSERT INTO "+db+".saved_queries (tenant, id, name, updated_at) VALUES ('default', 'a', 'new name', 2)")
+			chtest.Exec(t, c, "INSERT INTO "+db+".export_jobs (tenant, id, state, format, object_key, created_at) VALUES ('noc', 'c', 'done', 'csv', 'noc/2026-12-01/c.csv', now64(3))")
+			apply(t, c, Statements(inDatabase(m.sql, db)))
+		}
+		apply(t, c, Statements(inDatabase(m.sql, db)))
+	}
+	if got := chtest.Strings(t, c, "SELECT concat(id, ' ', name) FROM "+db+".saved_queries FINAL ORDER BY id"); strings.Join(got, ", ") != "a new name, b theirs" {
+		t.Errorf("saved queries: %q", got)
+	}
+	if got := chtest.Strings(t, c, "SELECT concat(id, ' ', object_key) FROM "+db+".export_jobs FINAL"); strings.Join(got, ", ") != "c noc/2026-12-01/c.csv" {
+		t.Errorf("exports: %q", got)
+	}
+}
+
 // TestRIBFeed: on Vantage's own schema, feeds/rib_vantage.sql takes one
 // router's current Loc-RIB from one collector, and with none to take it
 // leaves rib_routes as it was.

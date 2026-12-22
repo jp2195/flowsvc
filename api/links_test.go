@@ -85,7 +85,7 @@ func linkedServer(t *testing.T, modules ...LinkedModule) *Server {
 	t.Helper()
 	s, err := NewServer(Options{Reference: fakeRef{},
 		Tokens:        []Token{{Name: "test", Token: apiToken(testToken)}},
-		Tenants:       map[string]Tenant{DefaultTenant: {Query: fakeQuerier{}}},
+		Query:         fakeQuerier{},
 		LinkedModules: modules,
 		Logger:        slog.New(slog.NewTextHandler(io.Discard, nil)),
 	})
@@ -184,7 +184,7 @@ func TestLinksRun(t *testing.T) {
 func TestNewServerRefusesBadLinks(t *testing.T) {
 	_, err := NewServer(Options{Reference: fakeRef{},
 		Tokens:        []Token{{Name: "test", Token: apiToken(testToken)}},
-		Tenants:       map[string]Tenant{DefaultTenant: {Query: fakeQuerier{}}},
+		Query:         fakeQuerier{},
 		LinkedModules: []LinkedModule{{ID: "routing", URL: "https://vantage.example.com/"}},
 	})
 	if err == nil || !strings.Contains(err.Error(), "linked_modules[0]") {

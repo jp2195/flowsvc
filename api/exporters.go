@@ -57,7 +57,7 @@ func readExporter(r *http.Request) (netip.Addr, error) {
 	return a.Unmap(), nil
 }
 
-// withCollectors runs ask, a tenant query, while the collectors are
+// withCollectors runs ask, a flow query, while the collectors are
 // polled, and returns both once both are done.
 func (s *Server) withCollectors(ctx context.Context, ask func(context.Context) error) (collectorView, error) {
 	done := make(chan collectorView, 1)
@@ -75,10 +75,9 @@ func (s *Server) handleExporters(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), queryTimeout)
 	defer cancel()
-	_, qr := s.tenant(r)
 	var ex *query.Exporters
 	view, err := s.withCollectors(ctx, func(ctx context.Context) (err error) {
-		ex, err = qr.Exporters(ctx, query.ExportersRequest{Window: window})
+		ex, err = s.opts.Query.Exporters(ctx, query.ExportersRequest{Window: window})
 		return err
 	})
 	if err != nil {
@@ -105,10 +104,9 @@ func (s *Server) handleExporter(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), queryTimeout)
 	defer cancel()
-	_, qr := s.tenant(r)
 	var d *query.ExporterDetail
 	view, err := s.withCollectors(ctx, func(ctx context.Context) (err error) {
-		d, err = qr.Exporter(ctx, query.ExporterRequest{Exporter: ip, Window: window})
+		d, err = s.opts.Query.Exporter(ctx, query.ExporterRequest{Exporter: ip, Window: window})
 		return err
 	})
 	if err != nil {
@@ -138,8 +136,7 @@ func (s *Server) handleExporterInterfaces(w http.ResponseWriter, r *http.Request
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), queryTimeout)
 	defer cancel()
-	_, qr := s.tenant(r)
-	ifs, err := qr.ExporterInterfaces(ctx, query.InterfacesRequest{Exporter: ip, Window: window})
+	ifs, err := s.opts.Query.ExporterInterfaces(ctx, query.InterfacesRequest{Exporter: ip, Window: window})
 	if err != nil {
 		s.writeExporterError(w, r, ip, window, err)
 		return

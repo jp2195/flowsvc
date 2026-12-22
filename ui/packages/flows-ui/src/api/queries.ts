@@ -169,7 +169,7 @@ export function useExport(id: Ref<string | undefined>) {
   })
 }
 
-/** GET /v1/exports: this tenant's recent exports, newest first. */
+/** GET /v1/exports: recent exports, newest first. */
 export function useExports() {
   return useQuery({ key: ['flows', 'exports'], query: async () => unwrap(await getExports({ query: { limit: 10 } })).data })
 }
@@ -177,7 +177,7 @@ export function useExports() {
 /** The key every saved-query read is under, invalidated by every change. */
 export const SAVED_KEY = ['flows', 'saved-queries']
 
-/** GET /v1/saved-queries: this tenant's saved views, by name. */
+/** GET /v1/saved-queries: the saved views, by name. */
 export function useSavedQueries() {
   return useQuery({ key: SAVED_KEY, query: async () => unwrap(await getSavedQueries()).data })
 }

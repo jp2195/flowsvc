@@ -89,7 +89,7 @@ func TestLinkRefusals(t *testing.T) {
 func TestLinkAndPostShareTheCache(t *testing.T) {
 	var n atomic.Int64
 	s, err := NewServer(Options{Reference: fakeRef{}, Tokens: []Token{{Name: "a", Token: apiToken(testToken)}},
-		Tenants: map[string]Tenant{DefaultTenant: {Query: countingQuerier{n: &n}}}, CacheTTL: time.Minute})
+		Query: countingQuerier{n: &n}, CacheTTL: time.Minute})
 	if err != nil {
 		t.Fatal(err)
 	}

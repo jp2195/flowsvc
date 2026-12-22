@@ -8,7 +8,7 @@ import { describe, screenOf } from '../lib/saved'
 import { utcClock } from '../lib/format'
 
 /**
- * The tenant's saved views, by name: each opens its link. Any token may
+ * The saved views, everyone's, by name: each opens its link. Any token may
  * save one; its creator or an editor rename or delete it, and flow-api
  * says so when this token may not. A deletion can be undone, by saving
  * the same name and link again.
@@ -87,7 +87,7 @@ const changed = (iso: string) => {
 
 <template>
   <div class="page">
-    <ScreenHeader :eyebrow="['Flows', 'this tenant']" title="Saved queries">
+    <ScreenHeader :eyebrow="['Flows', 'shared']" title="Saved queries">
       <template #lede>
         Views saved with Save view on the Explorer, Flow search and Site to site, by name. Each opens as it was saved; one saved with a
         window shows the latest each time.
@@ -130,7 +130,7 @@ const changed = (iso: string) => {
         </span>
         <span v-else></span>
       </template>
-      <template #footer>{{ rows.length }} saved {{ rows.length === 1 ? 'query' : 'queries' }}; a tenant keeps up to 500.</template>
+      <template #footer>{{ rows.length }} saved {{ rows.length === 1 ? 'query' : 'queries' }}; up to 500 are kept.</template>
     </DataTable>
   </div>
 </template>

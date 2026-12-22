@@ -41,16 +41,15 @@ func (b blockQuerier) Export(ctx context.Context, r query.ExportRequest) (*query
 
 const otherToken = "other-token-0123456789"
 
-// exportServer has two tenants: default, whose token is testToken (a
-// reader), and other, whose token is otherToken.
+// exportServer has two readers, whose tokens are testToken and otherToken.
 func exportServer(t *testing.T, q Querier, o ExportOptions, logger *slog.Logger) *Server {
 	t.Helper()
 	if logger == nil {
 		logger = slog.New(slog.DiscardHandler)
 	}
 	s, err := NewServer(Options{Reference: fakeRef{},
-		Tokens:  []Token{{Name: "reader", Token: apiToken(testToken)}, {Name: "theirs", Token: apiToken(otherToken), Tenant: "other"}},
-		Tenants: map[string]Tenant{DefaultTenant: {Query: q}, "other": {Query: q}},
+		Tokens:  []Token{{Name: "reader", Token: apiToken(testToken)}, {Name: "theirs", Token: apiToken(otherToken)}},
+		Query:   q,
 		Exports: o, Logger: logger})
 	if err != nil {
 		t.Fatal(err)
@@ -106,9 +105,8 @@ func waitState(t *testing.T, s *Server, token, id string, state exports.State) W
 	}
 }
 
-// TestExportLifecycle: a reader's export is queued, runs as its tenant
-// with the request it made, the server's collection and a key of the
-// tenant's, and ends done with what it wrote. Each state is recorded in
+// TestExportLifecycle: a reader's export is queued, runs with
+// the request it made, the server's collection and a dated key, and ends done with what it wrote. Each state is recorded in
 // order, each newer than the last.
 func TestExportLifecycle(t *testing.T) {
 	q := newBlockQuerier()
@@ -121,7 +119,7 @@ func TestExportLifecycle(t *testing.T) {
 		t.Errorf("queued = %+v", j)
 	}
 	r := <-q.started
-	key := "default/" + time.Now().UTC().Format("2006-01-02") + "/" + j.ID + ".csv"
+	key := time.Now().UTC().Format("2006-01-02") + "/" + j.ID + ".csv"
 	if r.Collection != "flowsvc_exports" || r.Key != key || r.Format != query.ExportCSV || r.Filter == nil ||
 		r.Filter.Dimension != "dst_port" || !r.TimeRange.To.Equal(time.Date(2026, 11, 30, 1, 0, 0, 0, time.UTC)) {
 		t.Errorf("export request = %+v", r)
@@ -146,7 +144,7 @@ func TestExportLifecycle(t *testing.T) {
 			t.Errorf("%s's updated_at %s is not after the previous %s", p.State, p.UpdatedAt, last)
 		}
 		last = p.UpdatedAt
-		if p.Tenant != DefaultTenant || p.CreatedBy != "reader" || !p.Deadline.Equal(p.CreatedAt.Add(DefaultExportTimeout)) {
+		if p.CreatedBy != "reader" || !p.Deadline.Equal(p.CreatedAt.Add(DefaultExportTimeout)) {
 			t.Errorf("recorded %+v", p)
 		}
 	}
@@ -155,25 +153,20 @@ func TestExportLifecycle(t *testing.T) {
 	}
 }
 
-// TestExportsAreTheTenants: another tenant's job is not found, the same as
-// none; each tenant lists only its own.
-func TestExportsAreTheTenants(t *testing.T) {
+// TestExportReads: every token reads and lists every job, newest first, and
+// an id that is no job's is not found.
+func TestExportReads(t *testing.T) {
 	jobs := newFakeJobs()
 	s := exportServer(t, fakeQuerier{}, testExports(jobs), nil)
 	mine := startExport(t, s, testToken, exportBody)
 	waitState(t, s, testToken, mine.ID, exports.Done)
-	theirs := startExport(t, s, otherToken, exportBody)
-	waitState(t, s, otherToken, theirs.ID, exports.Done)
-	if j := jobs.get("other", theirs.ID); !strings.HasPrefix(j.ObjectKey, "other/") {
-		t.Errorf("other's key %q", j.ObjectKey)
+	if code, j := getExport(t, s, otherToken, mine.ID); code != 200 || j.CreatedBy != "reader" {
+		t.Errorf("GET with another token: %d %+v", code, j)
 	}
-	for _, c := range []struct{ token, id string }{
-		{otherToken, mine.ID}, {testToken, theirs.ID}, {otherToken, exampleExportID},
-		{testToken, exports.NewID()}, {testToken, "not-an-id"}, {testToken, strings.ToUpper(mine.ID)},
-	} {
-		rec := send(s, c.token, "GET", "/v1/exports/"+c.id, "")
+	for _, id := range []string{exports.NewID(), "not-an-id", strings.ToUpper(mine.ID)} {
+		rec := send(s, testToken, "GET", "/v1/exports/"+id, "")
 		if rec.Code != 404 || errorOf(t, rec).Code != ErrNotFound {
-			t.Errorf("GET %s with %s: %d %s", c.id, c.token, rec.Code, rec.Body)
+			t.Errorf("GET %s: %d %s", id, rec.Code, rec.Body)
 		}
 	}
 	if rec := send(s, testToken, "GET", "/v1/exports/"+mine.ID+"?x=1", ""); rec.Code != 400 {
@@ -191,14 +184,13 @@ func TestExportsAreTheTenants(t *testing.T) {
 		}
 		return ids
 	}
-	if got := list(testToken, ""); len(got) != 2 || got[0] != mine.ID || got[1] != exampleExportID {
-		t.Errorf("default's list = %v", got)
+	for _, token := range []string{testToken, otherToken} {
+		if got := list(token, ""); len(got) != 2 || got[0] != mine.ID || got[1] != exampleExportID {
+			t.Errorf("list = %v", got)
+		}
 	}
 	if got := list(testToken, "?limit=1"); len(got) != 1 || got[0] != mine.ID {
-		t.Errorf("default's list, limit 1 = %v", got)
-	}
-	if got := list(otherToken, ""); len(got) != 1 || got[0] != theirs.ID {
-		t.Errorf("other's list = %v", got)
+		t.Errorf("list, limit 1 = %v", got)
 	}
 	for _, q := range []string{"?limit=0", "?limit=101", "?limit=x", "?offset=1"} {
 		if rec := send(s, testToken, "GET", "/v1/exports"+q, ""); rec.Code != 400 {
@@ -257,21 +249,21 @@ func TestExportsOff(t *testing.T) {
 		}
 	}
 	if _, err := NewServer(Options{Reference: fakeRef{}, Tokens: []Token{{Name: "a", Token: apiToken(testToken)}},
-		Tenants: map[string]Tenant{DefaultTenant: {Query: fakeQuerier{}}},
+		Query:   fakeQuerier{},
 		Exports: ExportOptions{Jobs: newFakeJobs(), Collection: "x, url = 'http://example.com/'"}}); err == nil {
 		t.Error("a collection name that is not an identifier was accepted")
 	}
 }
 
 // TestExportFailureReasons: a failed export says why in words of its own,
-// never the driver's: the tenant's limits and quota, missing grants, a
+// never the driver's: limits and quota, missing grants, a
 // timeout; anything else is logged under a ref the reason names.
 func TestExportFailureReasons(t *testing.T) {
 	for name, c := range map[string]struct {
 		err  error
 		want string
 	}{
-		"limit":    {fmt.Errorf("query: export: %w", &query.LimitError{Limit: "rows read", Err: errDatabase}), "the export exceeded this tenant's rows read limit"},
+		"limit":    {fmt.Errorf("query: export: %w", &query.LimitError{Limit: "rows read", Err: errDatabase}), "the export exceeded the rows read limit"},
 		"quota":    {&query.QuotaError{Err: errDatabase}, "quota was used up"},
 		"denied":   {&query.DeniedError{Err: errDatabase}, "may not write exports"},
 		"invalid":  {invalidErr, invalidErr.Error()},
@@ -329,56 +321,6 @@ func TestExportsAreBounded(t *testing.T) {
 	q.release <- nil
 	waitState(t, s, testToken, third.ID, exports.Done)
 	waitState(t, s, otherToken, second.ID, exports.Done)
-}
-
-// TestExportsAreShared: one tenant's exports leave the other's share of the
-// slots and places free, and a tenant alone on the server has them all.
-func TestExportsAreShared(t *testing.T) {
-	q := newBlockQuerier()
-	o := testExports(newFakeJobs())
-	o.Running, o.Waiting = 2, 4
-	s := exportServer(t, q, o, nil)
-	var mine []string
-	for range 3 {
-		mine = append(mine, startExport(t, s, testToken, exportBody).ID)
-	}
-	if rec := send(s, testToken, "POST", "/v1/exports", exportBody); rec.Code != 429 || !strings.Contains(rec.Body.String(), "this tenant has 3 exports") {
-		t.Errorf("past its share: %d %s", rec.Code, rec.Body)
-	}
-	<-q.started
-	select {
-	case <-q.started:
-		t.Fatal("one tenant took both slots")
-	case <-time.After(100 * time.Millisecond):
-	}
-	// The other tenant's starts at once, ahead of the two waiting.
-	theirs := startExport(t, s, otherToken, exportBody)
-	<-q.started
-	waitState(t, s, otherToken, theirs.ID, exports.Running)
-	for range 4 {
-		q.release <- nil
-	}
-	for _, id := range mine {
-		waitState(t, s, testToken, id, exports.Done)
-	}
-	waitState(t, s, otherToken, theirs.ID, exports.Done)
-	e := s.exports
-	e.wg.Wait()
-	if e.inFlight != 0 || len(e.of) != 0 || len(e.running) != 0 || len(e.waiting) != 0 || e.free != 2 {
-		t.Errorf("all done, yet %d in flight, %v, %v running, %d waiting, %d slots free", e.inFlight, e.of, e.running, len(e.waiting), e.free)
-	}
-
-	alone := newExporter(o, 1, slog.New(slog.DiscardHandler))
-	for range 6 {
-		if why := alone.reserve("only"); why != "" {
-			t.Fatal(why)
-		}
-	}
-	for range 2 {
-		if err := alone.acquire(context.Background(), "only"); err != nil {
-			t.Fatal(err)
-		}
-	}
 }
 
 // TestExportTimeout: an export is cut off at its timeout, running or
@@ -505,7 +447,7 @@ func TestExportJobStoreFailures(t *testing.T) {
 // TestStampOrdersAJobsRows: each state a job records is newer than the
 // last, even when the clock has not moved, or has moved back.
 func TestStampOrdersAJobsRows(t *testing.T) {
-	e := newExporter(ExportOptions{}, 1, slog.New(slog.DiscardHandler))
+	e := newExporter(ExportOptions{}, slog.New(slog.DiscardHandler))
 	t0 := goldenTime()
 	e.now = func() time.Time { return t0 }
 	var j exports.Job

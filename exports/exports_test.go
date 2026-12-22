@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
-	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -30,28 +29,15 @@ func TestIDs(t *testing.T) {
 }
 
 func TestObjectKey(t *testing.T) {
+	// 23:59 an hour west of UTC is the next day there.
 	at := time.Date(2026, 11, 30, 23, 59, 0, 0, time.FixedZone("x", -3600))
-	for tenant, want := range map[string]string{
-		"noc":      "noc/2026-12-01/ab.parquet",
-		"a-b_C9":   "a-b_C9/2026-12-01/ab.parquet",
-		"default":  "default/2026-12-01/ab.parquet",
-		"..":       "~2e2e/2026-12-01/ab.parquet",
-		"a/b c":    "~612f622063/2026-12-01/ab.parquet",
-		"":         "~/2026-12-01/ab.parquet",
-		"déjà":     "~64c3a96ac3a0/2026-12-01/ab.parquet",
-		"%2E":      "~253245/2026-12-01/ab.parquet",
-		"~6e6f63":  "~7e366536663633/2026-12-01/ab.parquet",
-		"x\x00y\n": "~780079" + "0a/2026-12-01/ab.parquet",
+	for f, want := range map[query.ExportFormat]string{
+		query.ExportParquet: "2026-12-01/ab.parquet",
+		query.ExportCSV:     "2026-12-01/ab.csv",
 	} {
-		if got := ObjectKey(tenant, at, "ab", query.ExportParquet); got != want {
-			t.Errorf("ObjectKey(%q) = %q, want %q", tenant, got, want)
+		if got := ObjectKey(at, "ab", f); got != want {
+			t.Errorf("ObjectKey(%s) = %q, want %q", f, got, want)
 		}
-		if seg, _, _ := strings.Cut(ObjectKey(tenant, at, "ab", query.ExportParquet), "/"); !regexp.MustCompile(`^~?[A-Za-z0-9_-]*$`).MatchString(seg) {
-			t.Errorf("ObjectKey(%q)'s tenant segment %q needs escaping in a URL", tenant, seg)
-		}
-	}
-	if got := ObjectKey("noc", at, "ab", query.ExportCSV); got != "noc/2026-12-01/ab.csv" {
-		t.Errorf("csv key = %q", got)
 	}
 }
 
@@ -110,8 +96,8 @@ func deploy(t *testing.T) (*ch.Client, string) {
 	return c, db
 }
 
-// TestStore: a job's newest row is the job, a tenant sees only its own
-// jobs, newest first, and every field survives the round trip, through a
+// TestStore: a job's newest row is the job, jobs list newest first,
+// and every field survives the round trip, through a
 // flow_ref user as flow-api writes them.
 func TestStore(t *testing.T) {
 	c, db := deploy(t)
@@ -119,9 +105,9 @@ func TestStore(t *testing.T) {
 	ctx := context.Background()
 	t0 := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
 	queued := Job{
-		Tenant: "noc", ID: NewID(), CreatedBy: "ops", State: Queued, Format: query.ExportCSV,
+		ID: NewID(), CreatedBy: "ops", State: Queued, Format: query.ExportCSV,
 		From: t0.Add(-time.Hour), To: t0.Add(123456789), Filter: `{"dimension":"dst_port","op":"in","values":[443]}`,
-		ObjectKey: "noc/2026-11-30/x.csv", CreatedAt: t0, Deadline: t0.Add(10 * time.Minute), UpdatedAt: t0.Add(1),
+		ObjectKey: "2026-11-30/x.csv", CreatedAt: t0, Deadline: t0.Add(10 * time.Minute), UpdatedAt: t0.Add(1),
 	}
 	running := queued
 	running.State, running.StartedAt, running.UpdatedAt = Running, t0.Add(time.Second), t0.Add(2)
@@ -133,55 +119,48 @@ func TestStore(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	got, err := st.Get(ctx, "noc", queued.ID)
+	got, err := st.Get(ctx, queued.ID)
 	if err != nil || got == nil {
 		t.Fatalf("Get = %v, %v", got, err)
 	}
 	if *got != done {
 		t.Errorf("Get =\n %+v\nwant\n %+v", *got, done)
 	}
-	for _, q := range [][2]string{{"other", queued.ID}, {"noc", NewID()}, {"noc", "' OR 1 = 1 --"}, {"noc' OR '1' = '1", queued.ID}} {
-		if j, err := st.Get(ctx, q[0], q[1]); err != nil || j != nil {
-			t.Errorf("Get(%q, %q) = %+v, %v; want none", q[0], q[1], j, err)
+	for _, id := range []string{NewID(), "' OR 1 = 1 --"} {
+		if j, err := st.Get(ctx, id); err != nil || j != nil {
+			t.Errorf("Get(%q) = %+v, %v; want none", id, j, err)
 		}
 	}
 
-	older := Job{Tenant: "noc", ID: NewID(), State: Failed, Format: query.ExportParquet, From: t0, To: t0.Add(time.Hour),
+	older := Job{ID: NewID(), State: Failed, Format: query.ExportParquet, From: t0, To: t0.Add(time.Hour),
 		Error: "no", CreatedAt: t0.Add(-time.Minute), Deadline: t0, UpdatedAt: t0}
-	other := older
-	other.Tenant, other.ID = "other", NewID()
-	for _, j := range []Job{older, other} {
-		if err := st.Put(ctx, j); err != nil {
-			t.Fatal(err)
-		}
+	if err := st.Put(ctx, older); err != nil {
+		t.Fatal(err)
 	}
-	list, err := st.List(ctx, "noc", 10)
+	list, err := st.List(ctx, 10)
 	if err != nil || len(list) != 2 || list[0].ID != done.ID || list[1].ID != older.ID || list[0].State != Done {
 		t.Errorf("List = %+v, %v", list, err)
 	}
-	if list, err := st.List(ctx, "noc", 1); err != nil || len(list) != 1 || list[0].ID != done.ID {
+	if list, err := st.List(ctx, 1); err != nil || len(list) != 1 || list[0].ID != done.ID {
 		t.Errorf("List limit 1 = %+v, %v", list, err)
-	}
-	if list, err := st.List(ctx, "nobody", 10); err != nil || len(list) != 0 {
-		t.Errorf("List of a tenant with none = %+v, %v", list, err)
 	}
 }
 
-// TestTenantsCannotReadJobs: a tenant's user, holding flow_read and
-// flow_export, can neither read nor write export_jobs.
-func TestTenantsCannotReadJobs(t *testing.T) {
+// TestQueryUserCannotReadJobs: the user flow-api's queries run as, holding
+// flow_read and flow_export, can neither read nor write export_jobs.
+func TestQueryUserCannotReadJobs(t *testing.T) {
 	c, db := deploy(t)
 	u := user(t, c, "flow_read, flow_export")
 	var n proto.ColUInt64
 	err := u.Do(context.Background(), ch.Query{Body: "SELECT count() FROM " + db + ".export_jobs", Result: proto.Results{{Name: "count()", Data: &n}}})
 	if !ch.IsErr(err, proto.ErrAccessDenied) {
-		t.Errorf("tenant reading export_jobs: %v, want ACCESS_DENIED", err)
+		t.Errorf("reading export_jobs: %v, want ACCESS_DENIED", err)
 	}
 	// Plain SQL, so the refusal is the server's: a native insert can fail
 	// in the client first, preparing its columns against the header.
-	err = u.Do(context.Background(), ch.Query{Body: "INSERT INTO " + db + ".export_jobs (tenant, id) VALUES ('noc', 'x')"})
+	err = u.Do(context.Background(), ch.Query{Body: "INSERT INTO " + db + ".export_jobs (id) VALUES ('x')"})
 	if !ch.IsErr(err, proto.ErrAccessDenied) {
 		grants := chtest.Strings(t, c, "SHOW GRANTS FOR flow_read, flow_export")
-		t.Errorf("tenant writing export_jobs: %v, want ACCESS_DENIED; the roles' grants: %q", err, grants)
+		t.Errorf("writing export_jobs: %v, want ACCESS_DENIED; the roles' grants: %q", err, grants)
 	}
 }

@@ -114,8 +114,8 @@ func deploy(t *testing.T) (*ch.Client, string) {
 	return c, db
 }
 
-// TestStore: a query's newest row is the query, a deleted one is gone, a
-// tenant sees only its own, by name, and every field survives the round
+// TestStore: a query's newest row is the query, a deleted one is gone,
+// they list by name, and every field survives the round
 // trip, through a flow_ref user as flow-api writes them.
 func TestStore(t *testing.T) {
 	c, db := deploy(t)
@@ -123,7 +123,7 @@ func TestStore(t *testing.T) {
 	ctx := context.Background()
 	t0 := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
 	saved := Query{
-		Tenant: "noc", ID: NewID(), Name: "web, ams1 to fra1", Link: "/flows/explore?q=eyJ9&view=top",
+		ID: NewID(), Name: "web, ams1 to fra1", Link: "/flows/explore?q=eyJ9&view=top",
 		CreatedBy: "ops", CreatedAt: t0, UpdatedBy: "ops", UpdatedAt: t0.Add(1),
 	}
 	renamed := saved
@@ -134,24 +134,22 @@ func TestStore(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	got, err := st.Get(ctx, "noc", saved.ID)
+	got, err := st.Get(ctx, saved.ID)
 	if err != nil || got == nil {
 		t.Fatalf("Get = %v, %v", got, err)
 	}
 	if *got != renamed {
 		t.Errorf("Get =\n %+v\nwant\n %+v", *got, renamed)
 	}
-	for _, q := range [][2]string{{"other", saved.ID}, {"noc", NewID()}, {"noc", "' OR 1 = 1 --"}, {"noc' OR '1' = '1", saved.ID}} {
-		if got, err := st.Get(ctx, q[0], q[1]); err != nil || got != nil {
-			t.Errorf("Get(%q, %q) = %+v, %v; want none", q[0], q[1], got, err)
+	for _, id := range []string{NewID(), "' OR 1 = 1 --"} {
+		if got, err := st.Get(ctx, id); err != nil || got != nil {
+			t.Errorf("Get(%q) = %+v, %v; want none", id, got, err)
 		}
 	}
 
-	another := Query{Tenant: "noc", ID: NewID(), Name: "all TCP", Link: "/flows/sites", CreatedBy: "ops", CreatedAt: t0, UpdatedBy: "ops", UpdatedAt: t0}
-	gone := Query{Tenant: "noc", ID: NewID(), Name: "old", Link: "/flows/search", CreatedBy: "ops", CreatedAt: t0, UpdatedBy: "ops", UpdatedAt: t0}
-	elsewhere := another
-	elsewhere.Tenant, elsewhere.ID = "other", NewID()
-	for _, q := range []Query{another, gone, elsewhere} {
+	another := Query{ID: NewID(), Name: "all TCP", Link: "/flows/sites", CreatedBy: "ops", CreatedAt: t0, UpdatedBy: "ops", UpdatedAt: t0}
+	gone := Query{ID: NewID(), Name: "old", Link: "/flows/search", CreatedBy: "ops", CreatedAt: t0, UpdatedBy: "ops", UpdatedAt: t0}
+	for _, q := range []Query{another, gone} {
 		if err := st.Put(ctx, q); err != nil {
 			t.Fatal(err)
 		}
@@ -161,33 +159,30 @@ func TestStore(t *testing.T) {
 	if err := st.Put(ctx, deleted); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := st.Get(ctx, "noc", gone.ID); err != nil || got != nil {
+	if got, err := st.Get(ctx, gone.ID); err != nil || got != nil {
 		t.Errorf("Get of a deleted query = %+v, %v; want none", got, err)
 	}
-	list, err := st.List(ctx, "noc", 10)
+	list, err := st.List(ctx, 10)
 	if err != nil || len(list) != 2 || list[0].ID != another.ID || list[1].ID != saved.ID {
 		t.Errorf("List = %+v, %v; want all TCP, then Web (by name, ignoring case)", list, err)
 	}
-	if list, err := st.List(ctx, "noc", 1); err != nil || len(list) != 1 {
+	if list, err := st.List(ctx, 1); err != nil || len(list) != 1 {
 		t.Errorf("List limit 1 = %+v, %v", list, err)
-	}
-	if list, err := st.List(ctx, "nobody", 10); err != nil || len(list) != 0 {
-		t.Errorf("List of a tenant with none = %+v, %v", list, err)
 	}
 }
 
-// TestTenantsCannotReadSavedQueries: a tenant's user, holding flow_read
-// and flow_export, can neither read nor write saved_queries.
-func TestTenantsCannotReadSavedQueries(t *testing.T) {
+// TestQueryUserCannotReadSavedQueries: the user flow-api's queries run as,
+// holding flow_read and flow_export, can neither read nor write saved_queries.
+func TestQueryUserCannotReadSavedQueries(t *testing.T) {
 	c, db := deploy(t)
 	u := user(t, c, "flow_read, flow_export")
 	var n proto.ColUInt64
 	err := u.Do(context.Background(), ch.Query{Body: "SELECT count() FROM " + db + ".saved_queries", Result: proto.Results{{Name: "count()", Data: &n}}})
 	if !ch.IsErr(err, proto.ErrAccessDenied) {
-		t.Errorf("tenant reading saved_queries: %v, want ACCESS_DENIED", err)
+		t.Errorf("reading saved_queries: %v, want ACCESS_DENIED", err)
 	}
-	err = u.Do(context.Background(), ch.Query{Body: "INSERT INTO " + db + ".saved_queries (tenant, id) VALUES ('noc', 'x')"})
+	err = u.Do(context.Background(), ch.Query{Body: "INSERT INTO " + db + ".saved_queries (id) VALUES ('x')"})
 	if !ch.IsErr(err, proto.ErrAccessDenied) {
-		t.Errorf("tenant writing saved_queries: %v, want ACCESS_DENIED", err)
+		t.Errorf("writing saved_queries: %v, want ACCESS_DENIED", err)
 	}
 }
