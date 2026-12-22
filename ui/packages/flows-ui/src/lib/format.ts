@@ -37,6 +37,12 @@ export function utcClock(iso: string | number | Date): string {
   return `${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')}`
 }
 
+/** "1 Dec 13:42 UTC". */
+export function utcMoment(iso: string): string {
+  const d = new Date(iso)
+  return `${d.getUTCDate()} ${d.toLocaleDateString('en-GB', { month: 'short', timeZone: 'UTC' })} ${utcClock(d)} UTC`
+}
+
 /** "Tue 1 Dec, 13:00–14:00 UTC", or with both dates when the range crosses midnight. */
 export function utcRange(from: string, to: string): string {
   const a = new Date(from)

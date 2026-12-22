@@ -148,7 +148,7 @@ type ExporterDetail struct {
 	Exporters
 	Exporter ExporterTraffic
 	// Granularity is the series' bucket, Timestamps the buckets' starts
-	// and FlowsPerSecond one value each.
+	// and FlowsPerSecond one value each, up to the last bucket that is over.
 	Granularity    string
 	Timestamps     []time.Time
 	FlowsPerSecond []float64
@@ -195,10 +195,15 @@ func (q *Q) Exporter(ctx context.Context, r ExporterRequest) (*ExporterDetail, e
 	if err != nil {
 		return nil, fmt.Errorf("query: exporter: %w", err)
 	}
-	out.Granularity, out.Timestamps = gran, ts.Timestamps
-	out.FlowsPerSecond = make([]float64, len(ts.Timestamps))
+	// The bucket still filling would read as a drop, so it is left off.
+	n := len(ts.Timestamps)
+	for n > 0 && ts.Timestamps[n-1].Add(step).After(ex.Now) {
+		n--
+	}
+	out.Granularity, out.Timestamps = gran, ts.Timestamps[:n]
+	out.FlowsPerSecond = make([]float64, n)
 	if len(ts.Series) > 0 {
-		for i, v := range ts.Series[0].Values {
+		for i, v := range ts.Series[0].Values[:n] {
 			out.FlowsPerSecond[i] = v / step.Seconds()
 		}
 	}

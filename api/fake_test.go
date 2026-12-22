@@ -63,7 +63,8 @@ func goldenTimeseries() query.Timeseries {
 	t0 := goldenTime()
 	return query.Timeseries{
 		Source: query.SourceRollup1m, Granularity: "5m", From: t0, To: t0.Add(10 * time.Minute),
-		Metric: query.MetricBPS, Dimensions: []string{"src_as", "exporter_ip"},
+		Complete: query.TimeRange{From: t0, To: t0.Add(7 * time.Minute)},
+		Metric:   query.MetricBPS, Dimensions: []string{"src_as", "exporter_ip"},
 		Timestamps: []time.Time{t0, t0.Add(5 * time.Minute)},
 		Series: []query.Series{
 			{Key: []any{uint64(64496), "192.0.2.1"}, Values: []float64{1200.5, 0}},
@@ -78,7 +79,8 @@ func goldenTotal() query.Timeseries {
 	t0 := goldenTime()
 	return query.Timeseries{
 		Source: query.SourceRaw, Granularity: "10s", From: t0, To: t0.Add(10 * time.Second),
-		Metric: query.MetricFlows, Dimensions: []string{},
+		Complete: query.TimeRange{From: t0, To: t0},
+		Metric:   query.MetricFlows, Dimensions: []string{},
 		Timestamps: []time.Time{t0}, Series: []query.Series{},
 	}
 }
@@ -102,7 +104,8 @@ func (fakeQuerier) Sankey(_ context.Context, r query.SankeyRequest) (*query.Sank
 func goldenTopN() query.TopN {
 	other := 12.5
 	return query.TopN{
-		Source: query.SourceRollup1h, From: goldenTime(), To: goldenTime().Add(time.Hour), Metric: query.MetricBytes,
+		Source: query.SourceRollup1h, From: goldenTime(), To: goldenTime().Add(time.Hour),
+		Complete: query.TimeRange{From: goldenTime().Add(time.Minute), To: goldenTime().Add(time.Hour)}, Metric: query.MetricBytes,
 		Dimensions: []string{"src_as", "dst_addr"},
 		Rows: []query.Row{
 			{Key: []any{uint64(64496), "203.0.113.1"}, Value: 3000},
@@ -115,6 +118,7 @@ func goldenTopN() query.TopN {
 func goldenSankey() query.Sankey {
 	return query.Sankey{
 		Source: query.SourceRaw, From: goldenTime(), To: goldenTime().Add(time.Hour), Metric: query.MetricFlows,
+		Complete:   query.TimeRange{From: goldenTime(), To: goldenTime().Add(time.Hour)},
 		Dimensions: []string{"src_site", "dst_as"},
 		Nodes:      []query.Node{{Dimension: "src_site", Value: "ams1"}, {Dimension: "dst_as", Value: uint64(64511)}},
 		Links:      []query.Link{{Source: 0, Target: 1, Value: 7}},

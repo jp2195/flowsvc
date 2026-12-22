@@ -41,7 +41,7 @@ const timeseries = (body: Record<string, unknown>) => ({
       { key: null, other: true, values: [1e9, 1e9] },
     ],
   },
-  meta: { q: 'x', source: 'raw', granularity: body.granularity, metric: body.metric, dimensions: body.dimensions, time_range: body.time_range },
+  meta: { q: 'x', source: 'raw', granularity: body.granularity, metric: body.metric, dimensions: body.dimensions, time_range: body.time_range, complete_range: body.time_range },
 })
 
 let asked: { path: string; search: URLSearchParams; body?: Record<string, unknown> }[]

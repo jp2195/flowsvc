@@ -40,7 +40,10 @@ func writeFile(t *testing.T, name, body string) string {
 	return p
 }
 
-const oneToken = "tokens:\n  - name: ops\n    token: ops-token\n"
+const (
+	opsToken = "ops-token-0123456789"
+	oneToken = "tokens:\n  - name: ops\n    token: " + opsToken + "\n"
+)
 
 func TestLoadConfig(t *testing.T) {
 	cfg, err := LoadConfig(writeFile(t, "a.yaml", oneToken))
@@ -49,7 +52,7 @@ func TestLoadConfig(t *testing.T) {
 	}
 	if cfg.Listen != "0.0.0.0:9482" || cfg.MetricsListen != "0.0.0.0:9483" ||
 		cfg.ClickHouseDSN.RevealSecret() != "clickhouse://flowsvc_api@127.0.0.1:9000/flows" ||
-		len(cfg.Tokens) != 1 || cfg.Tokens[0].Name != "ops" || cfg.Tokens[0].Token.RevealSecret() != "ops-token" {
+		len(cfg.Tokens) != 1 || cfg.Tokens[0].Name != "ops" || cfg.Tokens[0].Token.RevealSecret() != opsToken {
 		t.Errorf("defaults = %+v", cfg)
 	}
 	limits, err := LoadConfig(writeFile(t, "a.yaml", oneToken+"requests_per_second: 0\nquery_cache_ttl: 0s\n"+
@@ -78,7 +81,8 @@ func TestLoadConfig(t *testing.T) {
 		"misspelt key":   oneToken + "listn: :1\n",
 		"bad log level":  oneToken + "log_level: loud\n",
 		"no connections": oneToken + "clickhouse_max_conns: -1\n",
-		"unknown tenant": "tokens:\n  - {name: a, token: b, tenant: noc}\n",
+		"unknown tenant": "tokens:\n  - {name: a, token: " + opsToken + ", tenant: noc}\n",
+		"short token":    "tokens:\n  - {name: a, token: 0123456789abcde}\n",
 		"negative rate":  oneToken + "requests_per_second: -1\n",
 		"no burst":       oneToken + "requests_per_second: 5\nburst: -1\n",
 		"negative ttl":   oneToken + "query_cache_ttl: -1s\n",
@@ -160,7 +164,7 @@ func liveConfig(t *testing.T) (Config, *ch.Client, string) {
 		MetricsListen:          "127.0.0.1:0",
 		ClickHouseDSN:          secret.NewClickHouseDSN("clickhouse://" + user + ":" + pass + "@" + o.Address + "/" + db),
 		ReferenceClickHouseDSN: secret.NewClickHouseDSN("clickhouse://" + refUser + ":" + pass + "@" + o.Address + "/" + db),
-		Tokens:                 []api.Token{{Name: "ops", Token: secret.NewAPIToken("ops-token")}},
+		Tokens:                 []api.Token{{Name: "ops", Token: secret.NewAPIToken(opsToken)}},
 	}, c, db
 }
 
@@ -230,7 +234,7 @@ func TestRun(t *testing.T) {
 	}
 	base, metrics := "http://"+a.api, "http://"+a.metrics
 
-	if code, body := get(t, base+"/v1/module", "ops-token"); code != 200 || !strings.Contains(body, `"id":"flows"`) {
+	if code, body := get(t, base+"/v1/module", opsToken); code != 200 || !strings.Contains(body, `"id":"flows"`) {
 		t.Errorf("/v1/module = %d %s", code, body)
 	}
 	if code, _ := get(t, base+"/v1/module", ""); code != 401 {
@@ -239,23 +243,23 @@ func TestRun(t *testing.T) {
 	from := time.Now().UTC().Truncate(time.Hour)
 	q := fmt.Sprintf(`{"time_range": {"from": %q, "to": %q}, "granularity": "1m", "metric": "bps", "dimensions": ["src_as"]}`,
 		from.Format(time.RFC3339), from.Add(time.Hour).Format(time.RFC3339))
-	if code, body := post(t, base+"/v1/query/timeseries", "ops-token", q); code != 200 || !strings.Contains(body, `"source":"rollup_1m"`) {
+	if code, body := post(t, base+"/v1/query/timeseries", opsToken, q); code != 200 || !strings.Contains(body, `"source":"rollup_1m"`) {
 		t.Errorf("/v1/query/timeseries = %d %s", code, body)
 	}
-	if code, body := post(t, base+"/v1/query/timeseries", "ops-token", q[:len(q)-1]+`, "dimensions": ["src_port"]}`); code != 400 {
+	if code, body := post(t, base+"/v1/query/timeseries", opsToken, q[:len(q)-1]+`, "dimensions": ["src_port"]}`); code != 400 {
 		t.Errorf("a duplicate key: %d %s", code, body)
 	}
 	whole := fmt.Sprintf(`{"time_range": {"from": %q, "to": %q}, "metric": "bytes", "dimensions": ["src_as", "dst_addr"]}`,
 		from.Format(time.RFC3339), from.Add(time.Hour).Format(time.RFC3339))
-	if code, body := post(t, base+"/v1/query/topn", "ops-token", whole); code != 200 || !strings.Contains(body, `"source":"raw"`) {
+	if code, body := post(t, base+"/v1/query/topn", opsToken, whole); code != 200 || !strings.Contains(body, `"source":"raw"`) {
 		t.Errorf("/v1/query/topn = %d %s", code, body)
 	}
-	if code, body := post(t, base+"/v1/query/sankey", "ops-token", whole); code != 200 || !strings.Contains(body, `"nodes":[]`) {
+	if code, body := post(t, base+"/v1/query/sankey", opsToken, whole); code != 200 || !strings.Contains(body, `"nodes":[]`) {
 		t.Errorf("/v1/query/sankey = %d %s", code, body)
 	}
 	flowsURL := base + "/v1/flows?from=" + from.Format(time.RFC3339) + "&to=" + from.Add(time.Hour).Format(time.RFC3339) +
 		"&filter=" + url.QueryEscape(`{"dimension": "dst_port", "op": "in", "values": [443]}`)
-	if code, body := get(t, flowsURL, "ops-token"); code != 200 || !strings.Contains(body, `"data":[]`) {
+	if code, body := get(t, flowsURL, opsToken); code != 200 || !strings.Contains(body, `"data":[]`) {
 		t.Errorf("/v1/flows = %d %s", code, body)
 	}
 	// Reference data through the flow_ref connection: a row an operator set
@@ -273,11 +277,11 @@ func TestRun(t *testing.T) {
 		Prefixes: []refdata.Prefix{{Prefix: netip.MustParsePrefix("192.0.2.0/24"), Site: "ams1"}}}); err != nil {
 		t.Fatal(err)
 	}
-	if code, body := get(t, base+"/v1/reference/prefixes?q=192.0.2.9", "ops-token"); code != 200 ||
+	if code, body := get(t, base+"/v1/reference/prefixes?q=192.0.2.9", opsToken); code != 200 ||
 		!strings.Contains(body, `"prefix":"192.0.2.0/24","site":"ams1"`) || !strings.Contains(body, `"changed_by":"someone"`) {
 		t.Errorf("/v1/reference/prefixes = %d %s", code, body)
 	}
-	if code, body := get(t, base+"/v1/reference/imports", "ops-token"); code != 200 || body != "{\"data\":[]}\n" {
+	if code, body := get(t, base+"/v1/reference/imports", opsToken); code != 200 || body != "{\"data\":[]}\n" {
 		t.Errorf("/v1/reference/imports = %d %q", code, body)
 	}
 	// Writes: a reader is refused; an editor's change is recorded as its.
@@ -293,37 +297,37 @@ func TestRun(t *testing.T) {
 		b, _ := io.ReadAll(resp.Body)
 		return resp.StatusCode, string(b)
 	}
-	if code, body := send("PUT", "/v1/reference/prefixes", "ops-token", `{"rows": [{"prefix": "198.51.100.0/24", "site": "fra1"}]}`); code != 403 {
+	if code, body := send("PUT", "/v1/reference/prefixes", opsToken, `{"rows": [{"prefix": "198.51.100.0/24", "site": "fra1"}]}`); code != 403 {
 		t.Errorf("a reader's write = %d %s", code, body)
 	}
 	if code, body := send("PUT", "/v1/reference/prefixes", "edit-token", `{"rows": [{"prefix": "198.51.100.0/24", "site": "fra1"}]}`); code != 200 {
 		t.Errorf("an editor's write = %d %s", code, body)
 	}
-	if code, body := get(t, base+"/v1/reference/prefixes?q=198.51.100.1", "ops-token"); !strings.Contains(body, `"site":"fra1","role":"","source":"manual","changed_by":"editor"`) {
+	if code, body := get(t, base+"/v1/reference/prefixes?q=198.51.100.1", opsToken); !strings.Contains(body, `"site":"fra1","role":"","source":"manual","changed_by":"editor"`) {
 		t.Errorf("after the write = %d %s", code, body)
 	}
 	if code, body := send("POST", "/v1/reference/devices/import?source=ipam", "edit-token", "exporter_ip,name\n192.0.2.1,edge1\n"); code != 200 {
 		t.Errorf("import = %d %s", code, body)
 	}
-	if code, body := get(t, base+"/v1/reference/imports", "ops-token"); !strings.Contains(body, `"kind":"devices","source":"ipam"`) || !strings.Contains(body, `"changed_by":"editor","current":true`) {
+	if code, body := get(t, base+"/v1/reference/imports", opsToken); !strings.Contains(body, `"kind":"devices","source":"ipam"`) || !strings.Contains(body, `"changed_by":"editor","current":true`) {
 		t.Errorf("imports after one = %d %s", code, body)
 	}
 	if code, body := send("POST", "/v1/reference/prefixes/delete", "edit-token", `{"keys": [{"prefix": "198.51.100.0/24"}]}`); code != 200 {
 		t.Errorf("delete = %d %s", code, body)
 	}
-	if _, body := get(t, base+"/v1/reference/prefixes?q=198.51.100.1", "ops-token"); strings.Contains(body, "198.51.100.0/24") {
+	if _, body := get(t, base+"/v1/reference/prefixes?q=198.51.100.1", opsToken); strings.Contains(body, "198.51.100.0/24") {
 		t.Errorf("after the delete: %s", body)
 	}
 	// Coverage reads rollups, raw and two dictionaries as the tenant's
 	// flow_read user: an empty database answers zeros.
-	if code, body := get(t, base+"/v1/reference/coverage?hours=1", "ops-token"); code != 200 ||
+	if code, body := get(t, base+"/v1/reference/coverage?hours=1", opsToken); code != 200 ||
 		!strings.Contains(body, `"bytes":0,"src_site_known":null`) || !strings.Contains(body, `"blocks":[]`) {
 		t.Errorf("/v1/reference/coverage = %d %s", code, body)
 	}
 	// Autocomplete reads the rollup with the devices dictionary, and raw,
 	// as the tenant's flow_read user.
 	for _, dim := range []string{"exporter_ip", "src_port"} {
-		if code, body := get(t, base+"/v1/dimensions/"+dim+"/values?q=1", "ops-token"); code != 200 || !strings.Contains(body, `"data":[]`) {
+		if code, body := get(t, base+"/v1/dimensions/"+dim+"/values?q=1", opsToken); code != 200 || !strings.Contains(body, `"data":[]`) {
 			t.Errorf("/v1/dimensions/%s/values = %d %s", dim, code, body)
 		}
 	}
@@ -337,7 +341,7 @@ func TestRun(t *testing.T) {
 		"(toDateTime64('"+older+"', 9, 'UTC'), toIPv6('2001:db8::1'), 'netflow_v9', 0, 600, 1, 0, 0)")
 	// The import above named 192.0.2.1; dictionaries reload within a minute.
 	chtest.Exec(t, c, "SYSTEM RELOAD DICTIONARY "+db+".devices_dict")
-	if code, body := get(t, base+"/v1/exporters", "ops-token"); code != 200 ||
+	if code, body := get(t, base+"/v1/exporters", opsToken); code != 200 ||
 		!strings.Contains(body, `"exporter_ip":"192.0.2.1","name":"edge1","site":"","state":"missing_templates","flow_types":["ipfix"],"sampling_rates":[1000]`) ||
 		!strings.Contains(body, `"collector_id":"edge-1"`) || !strings.Contains(body, `"templates":3,"decode_errors":5,"template_misses":2}`) ||
 		!strings.Contains(body, `"exporter_ip":"2001:db8::1","name":"","site":"","state":"silent","flow_types":[],"sampling_rates":[]`) ||
@@ -345,19 +349,19 @@ func TestRun(t *testing.T) {
 		!strings.Contains(body, `"collectors":{"configured":2,"answered":1}`) {
 		t.Errorf("/v1/exporters = %d %s", code, body)
 	}
-	if code, body := get(t, base+"/v1/exporters/192.0.2.1?window=2h", "ops-token"); code != 200 ||
+	if code, body := get(t, base+"/v1/exporters/192.0.2.1?window=2h", opsToken); code != 200 ||
 		!strings.Contains(body, `"series":{"granularity":"1m","timestamps":["`) {
 		t.Errorf("/v1/exporters/192.0.2.1 = %d %s", code, body)
 	}
-	if code, body := get(t, base+"/v1/exporters/192.0.2.1/interfaces", "ops-token"); code != 200 ||
+	if code, body := get(t, base+"/v1/exporters/192.0.2.1/interfaces", opsToken); code != 200 ||
 		!strings.Contains(body, `"if_index":512,"name":"","description":"","speed_bps":null`) ||
 		!strings.Contains(body, `"if_index":7,`) || !strings.Contains(body, `"meta":{"exporter_ip":"192.0.2.1"`) {
 		t.Errorf("/v1/exporters/192.0.2.1/interfaces = %d %s", code, body)
 	}
-	if code, body := get(t, base+"/v1/exporters/198.51.100.77/interfaces", "ops-token"); code != 404 || !strings.Contains(body, `"code":"not_found"`) {
+	if code, body := get(t, base+"/v1/exporters/198.51.100.77/interfaces", opsToken); code != 404 || !strings.Contains(body, `"code":"not_found"`) {
 		t.Errorf("an exporter with no flows = %d %s", code, body)
 	}
-	if code, body := get(t, base+"/v1/dimensions", "ops-token"); code != 200 || !strings.Contains(body, `"name":"src_as"`) {
+	if code, body := get(t, base+"/v1/dimensions", opsToken); code != 200 || !strings.Contains(body, `"name":"src_as"`) {
 		t.Errorf("/v1/dimensions = %d %s", code, body)
 	}
 	if code, body := get(t, metrics+"/readyz", ""); code != 200 {
@@ -500,7 +504,7 @@ func TestTenants(t *testing.T) {
 	// By source port, so the query reads raw: all ten rows.
 	q := fmt.Sprintf(`{"time_range": {"from": %q, "to": %q}, "granularity": "1m", "metric": "flows", "dimensions": ["src_port"]}`,
 		now.Format(time.RFC3339), now.Add(time.Hour).Format(time.RFC3339))
-	if code, body := post(t, base+"/v1/query/timeseries", "ops-token", q); code != 200 {
+	if code, body := post(t, base+"/v1/query/timeseries", opsToken, q); code != 200 {
 		t.Errorf("default tenant: %d %s", code, body)
 	}
 	if code, body := post(t, base+"/v1/query/timeseries", "small-token", q); code != 422 || !strings.Contains(body, "rows read") {
@@ -519,7 +523,7 @@ func TestTenants(t *testing.T) {
 	if code, body := post(t, base+"/v1/query/timeseries", "metered-token", q1); code != 200 {
 		t.Errorf("a cached answer after the quota ran out: %d %s", code, body)
 	}
-	if code, body := post(t, base+"/v1/query/timeseries", "ops-token", q); code != 200 {
+	if code, body := post(t, base+"/v1/query/timeseries", opsToken, q); code != 200 {
 		t.Errorf("default tenant after the others: %d %s", code, body)
 	}
 }
@@ -695,17 +699,17 @@ func TestExports(t *testing.T) {
 		!strings.Contains(lines[1], `"192.0.2.1","","","ipfix"`) {
 		t.Errorf("the file at %s (%v): %d bytes, %q", key, s3.Keys(), len(file), file)
 	}
-	if code, _ := get(t, base+"/v1/exports/"+id, "ops-token"); code != 404 {
+	if code, _ := get(t, base+"/v1/exports/"+id, opsToken); code != 404 {
 		t.Errorf("another tenant's GET: %d", code)
 	}
 	if _, body := get(t, base+"/v1/exports", "noc-token"); !strings.Contains(body, `"id":"`+id+`"`) {
 		t.Errorf("noc's list: %s", body)
 	}
-	if _, body := get(t, base+"/v1/exports", "ops-token"); body != "{\"data\":[]}\n" {
+	if _, body := get(t, base+"/v1/exports", opsToken); body != "{\"data\":[]}\n" {
 		t.Errorf("default's list: %s", body)
 	}
 
-	denied := wait("ops-token", start("ops-token"))
+	denied := wait(opsToken, start(opsToken))
 	if denied.State != "failed" || denied.Error == nil || !strings.Contains(*denied.Error, "may not write exports") {
 		t.Errorf("the default tenant's export: %+v", denied)
 	}

@@ -30,8 +30,10 @@ const (
 // Sankey is a SankeyRequest's answer: the top paths drawn as nodes, one per
 // dimension and value, and links between consecutive dimensions.
 type Sankey struct {
-	Source     Source
-	From, To   time.Time
+	Source   Source
+	From, To time.Time
+	// Complete is the part of From..To whose flows are all stored.
+	Complete   TimeRange
 	Metric     Metric
 	Dimensions []string
 	Nodes      []Node
@@ -66,11 +68,17 @@ func (q *Q) Sankey(ctx context.Context, r SankeyRequest) (*Sankey, error) {
 	if err != nil {
 		return nil, err
 	}
+	complete, err := q.complete(ctx, pl)
+	if err != nil {
+		return nil, fmt.Errorf("query: sankey: %w", err)
+	}
 	res, err := q.ranked(ctx, pl, limit)
 	if err != nil {
 		return nil, fmt.Errorf("query: sankey: %w", err)
 	}
-	return buildSankey(pl, r.Dimensions, res), nil
+	out := buildSankey(pl, r.Dimensions, res)
+	out.Complete = complete
+	return out, nil
 }
 
 func buildSankey(pl plan, dims []string, res rankedResult) *Sankey {

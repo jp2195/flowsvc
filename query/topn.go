@@ -31,8 +31,10 @@ const (
 
 // TopN is a TopNRequest's answer.
 type TopN struct {
-	Source     Source
-	From, To   time.Time
+	Source   Source
+	From, To time.Time
+	// Complete is the part of From..To whose flows are all stored.
+	Complete   TimeRange
 	Metric     Metric
 	Dimensions []string
 	// Rows are the top keys, largest first.
@@ -61,11 +63,15 @@ func (q *Q) TopN(ctx context.Context, r TopNRequest) (*TopN, error) {
 	if err != nil {
 		return nil, err
 	}
+	complete, err := q.complete(ctx, pl)
+	if err != nil {
+		return nil, fmt.Errorf("query: topn: %w", err)
+	}
 	res, err := q.ranked(ctx, pl, limit)
 	if err != nil {
 		return nil, fmt.Errorf("query: topn: %w", err)
 	}
-	out := &TopN{Source: pl.source, From: pl.from, To: pl.to, Metric: pl.metric,
+	out := &TopN{Source: pl.source, From: pl.from, To: pl.to, Complete: complete, Metric: pl.metric,
 		Dimensions: slices.Clone(r.Dimensions), Rows: make([]Row, len(res.keys)), Total: pl.scale(res.total)}
 	inRows := uint64(0)
 	for i := range res.keys {

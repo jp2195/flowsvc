@@ -6,6 +6,7 @@ import { useCatalog, useTopN } from '../api/queries'
 import type { Filter, Metric } from '../api/generated'
 import { METRICS, WINDOWS, decode, encode, rangeOf, type ExplorerQuery, type Window } from '../lib/explorer'
 import { formatValue, utcRange } from '../lib/format'
+import { missing } from '../lib/complete'
 import { OTHER_SITES, cellKey, drillable, matrixOf, pairFilter, pickedOf, shade, siteLabel, siteRequest } from '../lib/sites'
 import FilterLine from '../components/FilterLine.vue'
 import SaveView from '../components/SaveView.vue'
@@ -43,6 +44,7 @@ const metric = computed({ get: () => query.value.metric, set: (m: string) => upd
 const catalog = useCatalog()
 const req = computed(() => siteRequest(query.value, now.value))
 const answer = useTopN(req)
+const gap = computed(() => (answer.data.value ? missing(answer.data.value.meta, now.value) : undefined))
 
 const matrix = computed(() => (answer.data.value ? matrixOf(answer.data.value) : undefined))
 const fmt = (v: number) => formatValue(v, query.value.metric)
@@ -102,6 +104,7 @@ const pct = (f: number) => `${(100 * f).toFixed(1)}%`
     </ScreenHeader>
 
     <Notice v-if="decoded.problem" tone="warn" data-link-problem>{{ decoded.problem }}</Notice>
+    <Notice v-if="gap" tone="warn" data-missing>{{ gap }}</Notice>
 
     <section class="query-card qb" aria-label="Query">
       <div class="line">

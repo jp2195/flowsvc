@@ -1219,8 +1219,9 @@ components:
     RateLimited:
       description: >
         The tenant may not run this query now: it is sending query requests
-        faster than its limit, its ClickHouse quota is used up, or it has
-        too many queries running.
+        faster than its limit, its ClickHouse quota is used up, it has too
+        many queries running, or, starting an export, it or this server has
+        as many under way as it may.
       headers:
         Retry-After:
           description: >
@@ -1616,7 +1617,7 @@ components:
         granularity: { $ref: "#/components/schemas/Granularity" }
         timestamps:
           type: array
-          description: Each bucket's start.
+          description: Each bucket's start. The bucket still filling is left out.
           items: { type: string, format: date-time }
         flows_per_second:
           type: array
@@ -1818,7 +1819,7 @@ components:
 
     RangeMeta:
       type: object
-      required: [q, source, metric, dimensions, time_range]
+      required: [q, source, metric, dimensions, time_range, complete_range]
       properties:
         q:
           type: string
@@ -1840,6 +1841,21 @@ components:
           properties:
             from: { type: string, format: date-time }
             to: { type: string, format: date-time }
+        complete_range: { $ref: "#/components/schemas/CompleteRange" }
+
+    CompleteRange:
+      type: object
+      required: [from, to]
+      description: >
+        The part of time_range whose flows are all stored. It starts later
+        than time_range where flows have expired or were not collected yet,
+        and ends earlier where they are still arriving, or were when
+        flow-writer stopped. Values outside it are missing flows, not
+        traffic that was not there. from equals to when no flow of the range
+        is stored.
+      properties:
+        from: { type: string, format: date-time }
+        to: { type: string, format: date-time }
 
     FlowsResponse:
       type: object
@@ -2037,7 +2053,7 @@ components:
 
     QueryMeta:
       type: object
-      required: [q, source, granularity, metric, dimensions, time_range]
+      required: [q, source, granularity, metric, dimensions, time_range, complete_range]
       properties:
         q:
           type: string
@@ -2060,6 +2076,7 @@ components:
           properties:
             from: { type: string, format: date-time }
             to: { type: string, format: date-time }
+        complete_range: { $ref: "#/components/schemas/CompleteRange" }
 
     Catalog:
       type: object

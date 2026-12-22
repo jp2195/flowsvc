@@ -319,7 +319,7 @@ export type Exporter = {
 export type ExporterSeries = {
     granularity: Granularity;
     /**
-     * Each bucket's start.
+     * Each bucket's start. The bucket still filling is left out.
      */
     timestamps: Array<string>;
     /**
@@ -517,6 +517,16 @@ export type RangeMeta = {
         from: string;
         to: string;
     };
+    complete_range: CompleteRange;
+};
+
+/**
+ * The part of time_range whose flows are all stored. It starts later than time_range where flows have expired or were not collected yet, and ends earlier where they are still arriving, or were when flow-writer stopped. Values outside it are missing flows, not traffic that was not there. from equals to when no flow of the range is stored.
+ *
+ */
+export type CompleteRange = {
+    from: string;
+    to: string;
 };
 
 export type FlowsResponse = {
@@ -685,6 +695,7 @@ export type QueryMeta = {
         from: string;
         to: string;
     };
+    complete_range: CompleteRange;
 };
 
 export type Catalog = {
@@ -932,7 +943,7 @@ export type QueryTimeseriesLinkErrors = {
      */
     422: ErrorResponse;
     /**
-     * The tenant may not run this query now: it is sending query requests faster than its limit, its ClickHouse quota is used up, or it has too many queries running.
+     * The tenant may not run this query now: it is sending query requests faster than its limit, its ClickHouse quota is used up, it has too many queries running, or, starting an export, it or this server has as many under way as it may.
      *
      */
     429: ErrorResponse;
@@ -978,7 +989,7 @@ export type QueryTimeseriesErrors = {
      */
     422: ErrorResponse;
     /**
-     * The tenant may not run this query now: it is sending query requests faster than its limit, its ClickHouse quota is used up, or it has too many queries running.
+     * The tenant may not run this query now: it is sending query requests faster than its limit, its ClickHouse quota is used up, it has too many queries running, or, starting an export, it or this server has as many under way as it may.
      *
      */
     429: ErrorResponse;
@@ -1030,7 +1041,7 @@ export type QueryTopNLinkErrors = {
      */
     422: ErrorResponse;
     /**
-     * The tenant may not run this query now: it is sending query requests faster than its limit, its ClickHouse quota is used up, or it has too many queries running.
+     * The tenant may not run this query now: it is sending query requests faster than its limit, its ClickHouse quota is used up, it has too many queries running, or, starting an export, it or this server has as many under way as it may.
      *
      */
     429: ErrorResponse;
@@ -1076,7 +1087,7 @@ export type QueryTopNErrors = {
      */
     422: ErrorResponse;
     /**
-     * The tenant may not run this query now: it is sending query requests faster than its limit, its ClickHouse quota is used up, or it has too many queries running.
+     * The tenant may not run this query now: it is sending query requests faster than its limit, its ClickHouse quota is used up, it has too many queries running, or, starting an export, it or this server has as many under way as it may.
      *
      */
     429: ErrorResponse;
@@ -1128,7 +1139,7 @@ export type QuerySankeyLinkErrors = {
      */
     422: ErrorResponse;
     /**
-     * The tenant may not run this query now: it is sending query requests faster than its limit, its ClickHouse quota is used up, or it has too many queries running.
+     * The tenant may not run this query now: it is sending query requests faster than its limit, its ClickHouse quota is used up, it has too many queries running, or, starting an export, it or this server has as many under way as it may.
      *
      */
     429: ErrorResponse;
@@ -1174,7 +1185,7 @@ export type QuerySankeyErrors = {
      */
     422: ErrorResponse;
     /**
-     * The tenant may not run this query now: it is sending query requests faster than its limit, its ClickHouse quota is used up, or it has too many queries running.
+     * The tenant may not run this query now: it is sending query requests faster than its limit, its ClickHouse quota is used up, it has too many queries running, or, starting an export, it or this server has as many under way as it may.
      *
      */
     429: ErrorResponse;
@@ -1235,7 +1246,7 @@ export type GetFlowsErrors = {
      */
     422: ErrorResponse;
     /**
-     * The tenant may not run this query now: it is sending query requests faster than its limit, its ClickHouse quota is used up, or it has too many queries running.
+     * The tenant may not run this query now: it is sending query requests faster than its limit, its ClickHouse quota is used up, it has too many queries running, or, starting an export, it or this server has as many under way as it may.
      *
      */
     429: ErrorResponse;
@@ -1320,7 +1331,7 @@ export type GetReferencePrefixesErrors = {
      */
     401: ErrorResponse;
     /**
-     * The tenant may not run this query now: it is sending query requests faster than its limit, its ClickHouse quota is used up, or it has too many queries running.
+     * The tenant may not run this query now: it is sending query requests faster than its limit, its ClickHouse quota is used up, it has too many queries running, or, starting an export, it or this server has as many under way as it may.
      *
      */
     429: ErrorResponse;
@@ -1371,7 +1382,7 @@ export type SetPrefixesErrors = {
      */
     403: ErrorResponse;
     /**
-     * The tenant may not run this query now: it is sending query requests faster than its limit, its ClickHouse quota is used up, or it has too many queries running.
+     * The tenant may not run this query now: it is sending query requests faster than its limit, its ClickHouse quota is used up, it has too many queries running, or, starting an export, it or this server has as many under way as it may.
      *
      */
     429: ErrorResponse;
@@ -1430,7 +1441,7 @@ export type GetReferenceDevicesErrors = {
      */
     401: ErrorResponse;
     /**
-     * The tenant may not run this query now: it is sending query requests faster than its limit, its ClickHouse quota is used up, or it has too many queries running.
+     * The tenant may not run this query now: it is sending query requests faster than its limit, its ClickHouse quota is used up, it has too many queries running, or, starting an export, it or this server has as many under way as it may.
      *
      */
     429: ErrorResponse;
@@ -1481,7 +1492,7 @@ export type SetDevicesErrors = {
      */
     403: ErrorResponse;
     /**
-     * The tenant may not run this query now: it is sending query requests faster than its limit, its ClickHouse quota is used up, or it has too many queries running.
+     * The tenant may not run this query now: it is sending query requests faster than its limit, its ClickHouse quota is used up, it has too many queries running, or, starting an export, it or this server has as many under way as it may.
      *
      */
     429: ErrorResponse;
@@ -1540,7 +1551,7 @@ export type GetReferenceInterfacesErrors = {
      */
     401: ErrorResponse;
     /**
-     * The tenant may not run this query now: it is sending query requests faster than its limit, its ClickHouse quota is used up, or it has too many queries running.
+     * The tenant may not run this query now: it is sending query requests faster than its limit, its ClickHouse quota is used up, it has too many queries running, or, starting an export, it or this server has as many under way as it may.
      *
      */
     429: ErrorResponse;
@@ -1591,7 +1602,7 @@ export type SetInterfacesErrors = {
      */
     403: ErrorResponse;
     /**
-     * The tenant may not run this query now: it is sending query requests faster than its limit, its ClickHouse quota is used up, or it has too many queries running.
+     * The tenant may not run this query now: it is sending query requests faster than its limit, its ClickHouse quota is used up, it has too many queries running, or, starting an export, it or this server has as many under way as it may.
      *
      */
     429: ErrorResponse;
@@ -1639,7 +1650,7 @@ export type DeletePrefixesErrors = {
      */
     403: ErrorResponse;
     /**
-     * The tenant may not run this query now: it is sending query requests faster than its limit, its ClickHouse quota is used up, or it has too many queries running.
+     * The tenant may not run this query now: it is sending query requests faster than its limit, its ClickHouse quota is used up, it has too many queries running, or, starting an export, it or this server has as many under way as it may.
      *
      */
     429: ErrorResponse;
@@ -1695,7 +1706,7 @@ export type ImportPrefixesErrors = {
      */
     403: ErrorResponse;
     /**
-     * The tenant may not run this query now: it is sending query requests faster than its limit, its ClickHouse quota is used up, or it has too many queries running.
+     * The tenant may not run this query now: it is sending query requests faster than its limit, its ClickHouse quota is used up, it has too many queries running, or, starting an export, it or this server has as many under way as it may.
      *
      */
     429: ErrorResponse;
@@ -1743,7 +1754,7 @@ export type DeleteDevicesErrors = {
      */
     403: ErrorResponse;
     /**
-     * The tenant may not run this query now: it is sending query requests faster than its limit, its ClickHouse quota is used up, or it has too many queries running.
+     * The tenant may not run this query now: it is sending query requests faster than its limit, its ClickHouse quota is used up, it has too many queries running, or, starting an export, it or this server has as many under way as it may.
      *
      */
     429: ErrorResponse;
@@ -1799,7 +1810,7 @@ export type ImportDevicesErrors = {
      */
     403: ErrorResponse;
     /**
-     * The tenant may not run this query now: it is sending query requests faster than its limit, its ClickHouse quota is used up, or it has too many queries running.
+     * The tenant may not run this query now: it is sending query requests faster than its limit, its ClickHouse quota is used up, it has too many queries running, or, starting an export, it or this server has as many under way as it may.
      *
      */
     429: ErrorResponse;
@@ -1847,7 +1858,7 @@ export type DeleteInterfacesErrors = {
      */
     403: ErrorResponse;
     /**
-     * The tenant may not run this query now: it is sending query requests faster than its limit, its ClickHouse quota is used up, or it has too many queries running.
+     * The tenant may not run this query now: it is sending query requests faster than its limit, its ClickHouse quota is used up, it has too many queries running, or, starting an export, it or this server has as many under way as it may.
      *
      */
     429: ErrorResponse;
@@ -1903,7 +1914,7 @@ export type ImportInterfacesErrors = {
      */
     403: ErrorResponse;
     /**
-     * The tenant may not run this query now: it is sending query requests faster than its limit, its ClickHouse quota is used up, or it has too many queries running.
+     * The tenant may not run this query now: it is sending query requests faster than its limit, its ClickHouse quota is used up, it has too many queries running, or, starting an export, it or this server has as many under way as it may.
      *
      */
     429: ErrorResponse;
@@ -1949,7 +1960,7 @@ export type GetReferenceImportsErrors = {
      */
     401: ErrorResponse;
     /**
-     * The tenant may not run this query now: it is sending query requests faster than its limit, its ClickHouse quota is used up, or it has too many queries running.
+     * The tenant may not run this query now: it is sending query requests faster than its limit, its ClickHouse quota is used up, it has too many queries running, or, starting an export, it or this server has as many under way as it may.
      *
      */
     429: ErrorResponse;
@@ -2006,7 +2017,7 @@ export type GetReferenceCoverageErrors = {
      */
     422: ErrorResponse;
     /**
-     * The tenant may not run this query now: it is sending query requests faster than its limit, its ClickHouse quota is used up, or it has too many queries running.
+     * The tenant may not run this query now: it is sending query requests faster than its limit, its ClickHouse quota is used up, it has too many queries running, or, starting an export, it or this server has as many under way as it may.
      *
      */
     429: ErrorResponse;
@@ -2063,7 +2074,7 @@ export type GetDimensionValuesErrors = {
      */
     422: ErrorResponse;
     /**
-     * The tenant may not run this query now: it is sending query requests faster than its limit, its ClickHouse quota is used up, or it has too many queries running.
+     * The tenant may not run this query now: it is sending query requests faster than its limit, its ClickHouse quota is used up, it has too many queries running, or, starting an export, it or this server has as many under way as it may.
      *
      */
     429: ErrorResponse;
@@ -2115,7 +2126,7 @@ export type GetExportersErrors = {
      */
     422: ErrorResponse;
     /**
-     * The tenant may not run this query now: it is sending query requests faster than its limit, its ClickHouse quota is used up, or it has too many queries running.
+     * The tenant may not run this query now: it is sending query requests faster than its limit, its ClickHouse quota is used up, it has too many queries running, or, starting an export, it or this server has as many under way as it may.
      *
      */
     429: ErrorResponse;
@@ -2177,7 +2188,7 @@ export type GetExporterErrors = {
      */
     422: ErrorResponse;
     /**
-     * The tenant may not run this query now: it is sending query requests faster than its limit, its ClickHouse quota is used up, or it has too many queries running.
+     * The tenant may not run this query now: it is sending query requests faster than its limit, its ClickHouse quota is used up, it has too many queries running, or, starting an export, it or this server has as many under way as it may.
      *
      */
     429: ErrorResponse;
@@ -2239,7 +2250,7 @@ export type GetExporterInterfacesErrors = {
      */
     422: ErrorResponse;
     /**
-     * The tenant may not run this query now: it is sending query requests faster than its limit, its ClickHouse quota is used up, or it has too many queries running.
+     * The tenant may not run this query now: it is sending query requests faster than its limit, its ClickHouse quota is used up, it has too many queries running, or, starting an export, it or this server has as many under way as it may.
      *
      */
     429: ErrorResponse;
@@ -2285,7 +2296,7 @@ export type GetExportsErrors = {
      */
     401: ErrorResponse;
     /**
-     * The tenant may not run this query now: it is sending query requests faster than its limit, its ClickHouse quota is used up, or it has too many queries running.
+     * The tenant may not run this query now: it is sending query requests faster than its limit, its ClickHouse quota is used up, it has too many queries running, or, starting an export, it or this server has as many under way as it may.
      *
      */
     429: ErrorResponse;
@@ -2382,7 +2393,7 @@ export type GetExportErrors = {
      */
     404: ErrorResponse;
     /**
-     * The tenant may not run this query now: it is sending query requests faster than its limit, its ClickHouse quota is used up, or it has too many queries running.
+     * The tenant may not run this query now: it is sending query requests faster than its limit, its ClickHouse quota is used up, it has too many queries running, or, starting an export, it or this server has as many under way as it may.
      *
      */
     429: ErrorResponse;
@@ -2423,7 +2434,7 @@ export type GetSavedQueriesErrors = {
      */
     401: ErrorResponse;
     /**
-     * The tenant may not run this query now: it is sending query requests faster than its limit, its ClickHouse quota is used up, or it has too many queries running.
+     * The tenant may not run this query now: it is sending query requests faster than its limit, its ClickHouse quota is used up, it has too many queries running, or, starting an export, it or this server has as many under way as it may.
      *
      */
     429: ErrorResponse;
@@ -2468,7 +2479,7 @@ export type SaveQueryErrors = {
      */
     422: ErrorResponse;
     /**
-     * The tenant may not run this query now: it is sending query requests faster than its limit, its ClickHouse quota is used up, or it has too many queries running.
+     * The tenant may not run this query now: it is sending query requests faster than its limit, its ClickHouse quota is used up, it has too many queries running, or, starting an export, it or this server has as many under way as it may.
      *
      */
     429: ErrorResponse;
@@ -2529,7 +2540,7 @@ export type DeleteSavedQueryErrors = {
      */
     404: ErrorResponse;
     /**
-     * The tenant may not run this query now: it is sending query requests faster than its limit, its ClickHouse quota is used up, or it has too many queries running.
+     * The tenant may not run this query now: it is sending query requests faster than its limit, its ClickHouse quota is used up, it has too many queries running, or, starting an export, it or this server has as many under way as it may.
      *
      */
     429: ErrorResponse;
@@ -2585,7 +2596,7 @@ export type UpdateSavedQueryErrors = {
      */
     404: ErrorResponse;
     /**
-     * The tenant may not run this query now: it is sending query requests faster than its limit, its ClickHouse quota is used up, or it has too many queries running.
+     * The tenant may not run this query now: it is sending query requests faster than its limit, its ClickHouse quota is used up, it has too many queries running, or, starting an export, it or this server has as many under way as it may.
      *
      */
     429: ErrorResponse;

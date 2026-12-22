@@ -63,11 +63,13 @@ func (s *Server) limit(next http.HandlerFunc) http.HandlerFunc {
 // is never served to another.
 type responseCache struct {
 	ttl time.Duration
-	max int
-	now func() time.Time
+	// max bounds the entries, maxBytes their keys and bodies together.
+	max, maxBytes int
+	now           func() time.Time
 
 	mu      sync.Mutex
 	entries map[string]cacheEntry
+	bytes   int
 }
 
 type cacheEntry struct {
@@ -75,8 +77,8 @@ type cacheEntry struct {
 	expires time.Time
 }
 
-func newResponseCache(ttl time.Duration, max int) *responseCache {
-	return &responseCache{ttl: ttl, max: max, now: time.Now, entries: map[string]cacheEntry{}}
+func newResponseCache(ttl time.Duration, max, maxBytes int) *responseCache {
+	return &responseCache{ttl: ttl, max: max, maxBytes: maxBytes, now: time.Now, entries: map[string]cacheEntry{}}
 }
 
 func (c *responseCache) get(key string) ([]byte, bool) {
@@ -86,11 +88,22 @@ func (c *responseCache) get(key string) ([]byte, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	e, ok := c.entries[key]
-	if !ok || !c.now().Before(e.expires) {
-		delete(c.entries, key)
+	if !ok {
+		return nil, false
+	}
+	if !c.now().Before(e.expires) {
+		c.drop(key)
 		return nil, false
 	}
 	return e.body, true
+}
+
+// drop forgets key, if it is held. Call it with mu held.
+func (c *responseCache) drop(key string) {
+	if e, ok := c.entries[key]; ok {
+		c.bytes -= len(key) + len(e.body)
+		delete(c.entries, key)
+	}
 }
 
 // put stores body under key. When the cache is full of live answers it
@@ -102,15 +115,19 @@ func (c *responseCache) put(key string, body []byte) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	now := c.now()
-	if len(c.entries) >= c.max {
+	c.drop(key)
+	size := len(key) + len(body)
+	full := func() bool { return len(c.entries) >= c.max || c.bytes+size > c.maxBytes }
+	if full() {
 		for k, e := range c.entries {
 			if !now.Before(e.expires) {
-				delete(c.entries, k)
+				c.drop(k)
 			}
 		}
-		if len(c.entries) >= c.max {
+		if full() {
 			return
 		}
 	}
 	c.entries[key] = cacheEntry{body: body, expires: now.Add(c.ttl)}
+	c.bytes += size
 }

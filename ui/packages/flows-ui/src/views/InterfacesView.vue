@@ -5,6 +5,7 @@ import StatePill from '../components/StatePill.vue'
 import { DataTable, ScreenHeader, StatTile, WindowPicker, type Column } from '@jp2195/ui-kit'
 import { useExporter, useExporterInterfaces, useTimeseries } from '../api/queries'
 import type { DimensionName, ExporterInterface } from '../api/generated'
+import { settled } from '../lib/complete'
 import { DEFAULT_LIMIT, WINDOWS, encode, timeseriesRequest, type ExplorerQuery, type Window } from '../lib/explorer'
 import { protocols, sampling } from '../lib/exporters'
 import { dimensionLabel } from '../lib/dimensions'
@@ -76,6 +77,7 @@ const now = ref(new Date())
 watch(view, () => (now.value = new Date()), { deep: true })
 const req = computed(() => (view.value ? timeseriesRequest(view.value, now.value) : undefined))
 const traffic = useTimeseries(req)
+const chart = computed(() => (traffic.data.value ? settled(traffic.data.value, now.value) : undefined))
 const explore = computed(() => (view.value ? { path: '/flows/explore', query: { q: encode(view.value) } } : undefined))
 
 const e = computed(() => exporter.data.value?.data)
@@ -164,8 +166,8 @@ const bar = (u: number | null) => `${Math.min(100, 100 * (u ?? 0))}%`
           <RouterLink v-if="explore" :to="explore" class="btn small" data-explore>Open in Explorer</RouterLink>
         </header>
         <p v-if="traffic.error.value" class="error" role="alert">{{ traffic.error.value.message }}</p>
-        <p v-else-if="!traffic.data.value" class="loading" role="status">Asking flow-api…</p>
-        <OverTime v-else :answer="traffic.data.value" />
+        <p v-else-if="!chart" class="loading" role="status">Asking flow-api…</p>
+        <OverTime v-else :answer="chart" />
       </section>
 
       <DataTable

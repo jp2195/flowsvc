@@ -48,7 +48,8 @@ const timeFormat = "2006-01-02T15:04:05Z"
 
 // handleTimeseries answers POST /v1/query/timeseries.
 func (s *Server) handleTimeseries(w http.ResponseWriter, r *http.Request) {
-	answer(s, w, r, func(ctx context.Context, q Querier, req query.TimeseriesRequest, link string) (any, error) {
+	align := func(req *query.TimeseriesRequest) { req.TimeRange = query.Align(req.TimeRange, req.Granularity) }
+	answer(s, w, r, align, func(ctx context.Context, q Querier, req query.TimeseriesRequest, link string) (any, error) {
 		ts, err := q.Timeseries(ctx, req)
 		if err != nil {
 			return nil, err
@@ -61,7 +62,8 @@ func (s *Server) handleTimeseries(w http.ResponseWriter, r *http.Request) {
 
 // handleTopN answers POST /v1/query/topn.
 func (s *Server) handleTopN(w http.ResponseWriter, r *http.Request) {
-	answer(s, w, r, func(ctx context.Context, q Querier, req query.TopNRequest, link string) (any, error) {
+	align := func(req *query.TopNRequest) { req.TimeRange = query.Align(req.TimeRange, "") }
+	answer(s, w, r, align, func(ctx context.Context, q Querier, req query.TopNRequest, link string) (any, error) {
 		t, err := q.TopN(ctx, req)
 		if err != nil {
 			return nil, err
@@ -74,7 +76,8 @@ func (s *Server) handleTopN(w http.ResponseWriter, r *http.Request) {
 
 // handleSankey answers POST /v1/query/sankey.
 func (s *Server) handleSankey(w http.ResponseWriter, r *http.Request) {
-	answer(s, w, r, func(ctx context.Context, q Querier, req query.SankeyRequest, link string) (any, error) {
+	align := func(req *query.SankeyRequest) { req.TimeRange = query.Align(req.TimeRange, "") }
+	answer(s, w, r, align, func(ctx context.Context, q Querier, req query.SankeyRequest, link string) (any, error) {
 		sk, err := q.Sankey(ctx, req)
 		if err != nil {
 			return nil, err
@@ -90,7 +93,11 @@ func (s *Server) handleSankey(w http.ResponseWriter, r *http.Request) {
 // otherwise ask the tenant's Querier and remember the answer. Only answers
 // are cached, never errors. ask is given the query's canonical q, for its
 // answer's meta.
-func answer[Req any](s *Server, w http.ResponseWriter, r *http.Request, ask func(context.Context, Querier, Req, string) (any, error)) {
+//
+// align widens a request's range to the whole buckets it is answered for.
+// The cache goes by that: screens showing "the last hour" each ask up to
+// their own second, and are answered alike.
+func answer[Req any](s *Server, w http.ResponseWriter, r *http.Request, align func(*Req), ask func(context.Context, Querier, Req, string) (any, error)) {
 	var req Req
 	if !s.decode(w, r, &req) {
 		return
@@ -99,7 +106,9 @@ func answer[Req any](s *Server, w http.ResponseWriter, r *http.Request, ask func
 	link := Link(req)
 	// By path, not pattern: a GET with q and the POST it encodes are the
 	// same query.
-	key := tenant + "\x00" + r.URL.Path + "\x00" + link
+	aligned := req
+	align(&aligned)
+	key := tenant + "\x00" + r.URL.Path + "\x00" + Link(aligned)
 	if s.cache != nil {
 		if body, ok := s.cache.get(key); ok {
 			s.metrics.cache.WithLabelValues("hit").Inc()
@@ -408,6 +417,8 @@ type QueryMeta struct {
 	Metric      string        `json:"metric"`
 	Dimensions  []string      `json:"dimensions"`
 	TimeRange   WireTimeRange `json:"time_range"`
+	// CompleteRange is the part of TimeRange whose flows are all stored.
+	CompleteRange WireTimeRange `json:"complete_range"`
 }
 
 // WireTimeRange is a half-open interval [from, to).
@@ -416,13 +427,17 @@ type WireTimeRange struct {
 	To   string `json:"to"`
 }
 
+func wireRange(from, to time.Time) WireTimeRange {
+	return WireTimeRange{From: from.UTC().Format(timeFormat), To: to.UTC().Format(timeFormat)}
+}
+
 func newTimeseriesResponse(ts *query.Timeseries) TimeseriesResponse {
 	out := TimeseriesResponse{
 		Data: TimeseriesData{Timestamps: make([]string, len(ts.Timestamps)), Series: make([]WireSeries, len(ts.Series))},
 		Meta: QueryMeta{
 			Source: string(ts.Source), Granularity: ts.Granularity, Metric: string(ts.Metric),
 			Dimensions: ts.Dimensions,
-			TimeRange:  WireTimeRange{From: ts.From.UTC().Format(timeFormat), To: ts.To.UTC().Format(timeFormat)},
+			TimeRange:  wireRange(ts.From, ts.To), CompleteRange: wireRange(ts.Complete.From, ts.Complete.To),
 		},
 	}
 	for i, t := range ts.Timestamps {
@@ -446,11 +461,13 @@ type RangeMeta struct {
 	Metric     string        `json:"metric"`
 	Dimensions []string      `json:"dimensions"`
 	TimeRange  WireTimeRange `json:"time_range"`
+	// CompleteRange is the part of TimeRange whose flows are all stored.
+	CompleteRange WireTimeRange `json:"complete_range"`
 }
 
-func newRangeMeta(src query.Source, m query.Metric, dims []string, from, to time.Time) RangeMeta {
+func newRangeMeta(src query.Source, m query.Metric, dims []string, from, to time.Time, complete query.TimeRange) RangeMeta {
 	return RangeMeta{Source: string(src), Metric: string(m), Dimensions: dims,
-		TimeRange: WireTimeRange{From: from.UTC().Format(timeFormat), To: to.UTC().Format(timeFormat)}}
+		TimeRange: wireRange(from, to), CompleteRange: wireRange(complete.From, complete.To)}
 }
 
 // keyObject maps each dimension to its value in key.
@@ -484,7 +501,7 @@ type WireRow struct {
 func newTopNResponse(t *query.TopN) TopNResponse {
 	out := TopNResponse{
 		Data: TopNData{Rows: make([]WireRow, len(t.Rows)), Other: t.Other, Total: t.Total},
-		Meta: newRangeMeta(t.Source, t.Metric, t.Dimensions, t.From, t.To),
+		Meta: newRangeMeta(t.Source, t.Metric, t.Dimensions, t.From, t.To, t.Complete),
 	}
 	for i, r := range t.Rows {
 		out.Data.Rows[i] = WireRow{Key: keyObject(t.Dimensions, r.Key), Value: r.Value}
@@ -522,7 +539,7 @@ type WireLink struct {
 func newSankeyResponse(s *query.Sankey) SankeyResponse {
 	out := SankeyResponse{
 		Data: SankeyData{Nodes: make([]WireNode, len(s.Nodes)), Links: make([]WireLink, len(s.Links)), Other: s.Other, Total: s.Total},
-		Meta: newRangeMeta(s.Source, s.Metric, s.Dimensions, s.From, s.To),
+		Meta: newRangeMeta(s.Source, s.Metric, s.Dimensions, s.From, s.To, s.Complete),
 	}
 	for i, n := range s.Nodes {
 		out.Data.Nodes[i] = WireNode{Dimension: n.Dimension, Value: n.Value}

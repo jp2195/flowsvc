@@ -33,8 +33,11 @@ collection `flowsvc_exports` describes. So:
 Each job's state is recorded in `flows.export_jobs` through `flow-api`'s
 reference connection (`flow_ref`); tenants' users cannot read it. A
 `flow-api` runs `exports_running` exports at once (default 2) and lets
-`exports_waiting` more (default 8) wait for a slot, answering 429 past that;
-each export has `export_timeout` (default 10m) from its request to its end.
+`exports_waiting` more (default 8) wait for a slot, answering 429 past that.
+Each tenant may use an equal share of both, and always one, so that one
+tenant's exports never hold up another's: with two tenants and the defaults,
+each runs one export at a time. Raise both settings with the number of
+tenants. Each export has `export_timeout` (default 10m) from its request to its end.
 An export running when its `flow-api` stops is recorded as failed when it
 can be; otherwise it reads as failed a minute after its time is up.
 

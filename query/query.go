@@ -119,9 +119,8 @@ func planQuery(db string, tr TimeRange, gran string, dimNames []string, minDims,
 		return p, invalid("time_range: from must be before to")
 	}
 	// Align outward to whole buckets, so every bucket is complete.
-	sec := int64(step.Seconds())
-	from := time.Unix(tr.From.Unix()/sec*sec, 0).UTC()
-	to := time.Unix((tr.To.Unix()+sec-1)/sec*sec, 0).UTC()
+	aligned := Align(tr, gran)
+	from, to := aligned.From, aligned.To
 	if n := to.Sub(from) / step; bucketed && n > maxBuckets {
 		return p, invalid("time_range: %d buckets of %s; at most %d, so use a coarser granularity", n, gran, maxBuckets)
 	}
@@ -161,7 +160,9 @@ func planQuery(db string, tr TimeRange, gran string, dimNames []string, minDims,
 	case rollup && step >= time.Minute:
 		src = SourceRollup1m
 	}
-	if src == SourceRaw && to.Sub(from) > MaxRawRange {
+	// The range asked for, not the one widened to whole buckets: a week
+	// that starts between two of them is still a week.
+	if src == SourceRaw && tr.To.Sub(tr.From) > MaxRawRange {
 		why := "a granularity under 1m"
 		if !rollup {
 			why = "a dimension or filter the rollups do not carry"
@@ -170,6 +171,25 @@ func planQuery(db string, tr TimeRange, gran string, dimNames []string, minDims,
 	}
 	return plan{source: src, gran: gran, step: step, from: from, to: to, dims: dims,
 		metric: metric, filter: filter, db: db}, nil
+}
+
+// Align returns the whole buckets a query over tr at gran is answered for:
+// requests that differ only within one share an answer. gran "" is a query
+// with no buckets, and a range or granularity that would be refused comes
+// back as it was.
+func Align(tr TimeRange, gran string) TimeRange {
+	step := time.Minute
+	if gran != "" {
+		var ok bool
+		if step, ok = granularity(gran); !ok {
+			return tr
+		}
+	}
+	if tr.From.IsZero() || tr.To.IsZero() || !tr.From.Before(tr.To) {
+		return tr
+	}
+	sec := int64(step.Seconds())
+	return TimeRange{From: time.Unix(tr.From.Unix()/sec*sec, 0).UTC(), To: time.Unix((tr.To.Unix()+sec-1)/sec*sec, 0).UTC()}
 }
 
 // where renders the time range and filter, adding values to p. Flows
@@ -201,8 +221,9 @@ func once(db string, from, to time.Time) string {
 
 // Q runs queries against one database through a connection pool.
 type Q struct {
-	pool *chpool.Pool
-	db   string
+	pool   *chpool.Pool
+	db     string
+	heldBy heldCache
 }
 
 // New returns a Q over pool, reading database db. db must be an
@@ -218,7 +239,8 @@ func (q *Q) do(ctx context.Context, query ch.Query) error {
 		return nil
 	case ch.IsErr(err, proto.ErrTooManyRows, proto.ErrTooManyRowsOrBytes):
 		return &LimitError{Limit: "rows read", Err: err}
-	case ch.IsErr(err, proto.ErrTimeoutExceeded):
+	case ch.IsErr(err, proto.ErrTimeoutExceeded), errors.Is(err, context.DeadlineExceeded):
+		// ClickHouse's own limit, or the caller's deadline before it.
 		return &LimitError{Limit: "execution time", Err: err}
 	case ch.IsErr(err, proto.ErrMemoryLimitExceeded):
 		return &LimitError{Limit: "memory", Err: err}

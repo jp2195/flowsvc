@@ -113,8 +113,11 @@ type route struct {
 	handler http.HandlerFunc
 }
 
-// maxCacheEntries bounds the response cache.
-const maxCacheEntries = 4096
+// maxCacheEntries and maxCacheBytes bound the response cache.
+const (
+	maxCacheEntries = 4096
+	maxCacheBytes   = 64 << 20
+)
 
 // routes is the routing table, in contract order.
 func (s *Server) routes() []route {
@@ -190,7 +193,7 @@ func NewServer(opts Options) (*Server, error) {
 		s.limiters[name] = lim
 	}
 	if opts.CacheTTL > 0 {
-		s.cache = newResponseCache(opts.CacheTTL, maxCacheEntries)
+		s.cache = newResponseCache(opts.CacheTTL, maxCacheEntries, maxCacheBytes)
 	}
 	if s.logger == nil {
 		s.logger = slog.Default()
@@ -198,7 +201,7 @@ func NewServer(opts Options) (*Server, error) {
 	if opts.Exports.Collection != "" && !query.ValidCollection(opts.Exports.Collection) {
 		return nil, fmt.Errorf("api: export named collection %q is not an identifier", opts.Exports.Collection)
 	}
-	s.exports = newExporter(opts.Exports, s.logger)
+	s.exports = newExporter(opts.Exports, len(opts.Tenants), s.logger)
 	if err := CheckLinkedModules(opts.LinkedModules); err != nil {
 		return nil, fmt.Errorf("api: %w", err)
 	}

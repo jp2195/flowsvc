@@ -142,7 +142,7 @@ func TestExportersLive(t *testing.T) {
 			t.Fatalf("%s: %v", addr, err)
 		}
 		if d.Exporter.IP.String() != "192.0.2.1" || d.Exporter.Name != "edge1" || d.Granularity != "1m" ||
-			len(d.Timestamps) != 60 || len(d.FlowsPerSecond) != 60 || !d.Timestamps[0].Equal(d.From) {
+			len(d.Timestamps) != 59 || len(d.FlowsPerSecond) != 59 || !d.Timestamps[0].Equal(d.From) {
 			t.Errorf("%s: %+v", addr, d)
 			continue
 		}
@@ -150,11 +150,21 @@ func TestExportersLive(t *testing.T) {
 			t.Errorf("%s: the series adds up to %g flows, want 5", addr, total)
 		}
 	}
-	// A day, in 15-minute buckets aligned outward to cover it.
-	if d, err := l.q.Exporter(context.Background(), ExporterRequest{Exporter: netip.MustParseAddr("2001:db8::1"), Window: 24 * time.Hour}); err != nil ||
-		d.Granularity != "15m" || len(d.FlowsPerSecond) < 96 || len(d.FlowsPerSecond) > 97 || d.Timestamps[0].After(d.From) ||
-		sum(d.FlowsPerSecond)*900 != 3 {
-		t.Errorf("a day's window: %v, %v", d.FlowsPerSecond, err)
+	// A day, in 15-minute buckets aligned outward to cover it, without the
+	// one still filling.
+	d, err := l.q.Exporter(context.Background(), ExporterRequest{Exporter: netip.MustParseAddr("2001:db8::1"), Window: 24 * time.Hour})
+	if err != nil {
+		t.Fatal(err)
+	}
+	counted := 0.0
+	for _, ago := range []time.Duration{4 * time.Minute, 5 * time.Minute, 6 * time.Minute} {
+		if now.Add(-ago).Before(d.Now.Truncate(15 * time.Minute)) {
+			counted++
+		}
+	}
+	if d.Granularity != "15m" || len(d.FlowsPerSecond) < 95 || len(d.FlowsPerSecond) > 96 || d.Timestamps[0].After(d.From) ||
+		d.Timestamps[len(d.Timestamps)-1].Add(15*time.Minute).After(d.Now) || sum(d.FlowsPerSecond)*900 != counted {
+		t.Errorf("a day's window: %v, want %g flows", d.FlowsPerSecond, counted)
 	}
 	if _, err := l.q.Exporter(context.Background(), ExporterRequest{Exporter: netip.MustParseAddr("192.0.2.3")}); !errors.Is(err, ErrNotFound) {
 		t.Errorf("an exporter outside the window: %v, want ErrNotFound", err)
