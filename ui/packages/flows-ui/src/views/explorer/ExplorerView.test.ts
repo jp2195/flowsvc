@@ -19,6 +19,9 @@ const catalog = {
   max_raw_range_seconds: 604800,
 }
 
+/** The complete range the next answers give; undefined is all of what was asked for. */
+let complete: { from: string; to: string } | undefined
+
 function timeseries(body: Record<string, unknown>) {
   return {
     data: {
@@ -35,6 +38,7 @@ function timeseries(body: Record<string, unknown>) {
       metric: body.metric,
       dimensions: body.dimensions,
       time_range: body.time_range,
+      complete_range: complete ?? body.time_range,
     },
   }
 }
@@ -42,7 +46,7 @@ function timeseries(body: Record<string, unknown>) {
 function topn(body: Record<string, unknown>) {
   return {
     data: { rows: [{ key: { src_as: 64496 }, value: 4e9 }, { key: { src_as: 64511 }, value: 2e9 }], other: 1e9, total: 7e9 },
-    meta: { q: 'x', source: 'rollup_1m', metric: body.metric, dimensions: body.dimensions, time_range: body.time_range },
+    meta: { q: 'x', source: 'rollup_1m', metric: body.metric, dimensions: body.dimensions, time_range: body.time_range, complete_range: body.time_range },
   }
 }
 
@@ -61,7 +65,7 @@ function sankey(body: Record<string, unknown>) {
       other: 2e9,
       total: 6e9,
     },
-    meta: { q: 'x', source: 'rollup_1m', metric: body.metric, dimensions: body.dimensions, time_range: body.time_range },
+    meta: { q: 'x', source: 'rollup_1m', metric: body.metric, dimensions: body.dimensions, time_range: body.time_range, complete_range: body.time_range },
   }
 }
 
@@ -104,7 +108,10 @@ beforeEach(() => {
     }),
   )
 })
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => {
+  complete = undefined
+  vi.unstubAllGlobals()
+})
 
 async function explorer(q?: ExplorerQuery | string, view?: string) {
   configureClient({ apiBase: window.location.origin, token: () => 't', onUnauthorized: () => {} })
@@ -132,6 +139,16 @@ describe('ExplorerView', () => {
     expect(w.findAll('path.band')).toHaveLength(2)
     expect(w.find('tbody tr').text()).toContain('4.00 Gb/s') // the average of 3, 4 and 5
     expect(w.find('[data-source]').text()).toContain('Per-minute rollup')
+  })
+
+  it('says when flows of the range are missing, and nothing when none are', async () => {
+    expect((await explorer()).w.find('[data-missing]').exists()).toBe(false)
+    complete = { from: '2026-12-01T13:20:00Z', to: '2026-12-01T14:00:00Z' }
+    const range = { from: '2026-12-01T13:00:00Z', to: '2026-12-01T14:00:00Z' }
+    const { window: _w, ...rest } = DEFAULT_QUERY
+    void _w
+    const { w } = await explorer({ ...rest, time_range: range })
+    expect(w.find('[data-missing]').text()).toContain('Flows are stored from 1 Dec 13:20 UTC')
   })
 
   it('ranks keys on the Top keys tab, and withholds sorting from a ranking with a remainder', async () => {

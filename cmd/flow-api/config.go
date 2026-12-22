@@ -77,7 +77,8 @@ type Config struct {
 	// is 10m.
 	ExportTimeout time.Duration `yaml:"export_timeout"`
 	// ExportsRunning is how many exports this process runs at once, unset
-	// 2; ExportsWaiting how many more may wait for a slot, unset 8.
+	// 2; ExportsWaiting how many more may wait for a slot, unset 8. Each
+	// tenant may use an equal share of both.
 	ExportsRunning int `yaml:"exports_running"`
 	ExportsWaiting int `yaml:"exports_waiting"`
 
@@ -91,6 +92,10 @@ type Config struct {
 	// token. flow-api refuses to start without one.
 	Tokens []api.Token `yaml:"tokens"`
 }
+
+// minTokenBytes is the shortest bearer token LoadConfig accepts. Nothing
+// here slows down a guess, so a token short enough to enumerate is no gate.
+const minTokenBytes = 16
 
 // TenantConfig is one tenant: the ClickHouse user its queries run as.
 type TenantConfig struct {
@@ -248,6 +253,10 @@ func LoadConfig(path string) (Config, error) {
 		}
 	}
 	for i, tok := range cfg.Tokens {
+		if n := len(tok.Token.RevealSecret()); n > 0 && n < minTokenBytes {
+			errs = append(errs, fmt.Errorf("tokens[%d] (%q): token is %d bytes, shorter than the %d-byte minimum; generate one with `openssl rand -hex 32`",
+				i, tok.Name, n, minTokenBytes))
+		}
 		if tok.Tenant != "" && !names[tok.Tenant] {
 			errs = append(errs, fmt.Errorf("tokens[%d] (%q): no tenant %q", i, tok.Name, tok.Tenant))
 		}

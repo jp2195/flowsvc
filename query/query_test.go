@@ -55,6 +55,8 @@ func TestRouting(t *testing.T) {
 		{"raw dimension", day, "1h", []string{"src_port"}, nil, SourceRaw},
 		{"raw filter", day, "1h", []string{"src_as"}, &srcPort, SourceRaw},
 		{"raw, exactly a week", week, "1h", []string{"dst_addr"}, nil, SourceRaw},
+		{"raw, a week between two buckets", TimeRange{From: week.From.Add(7 * time.Second), To: week.To.Add(7 * time.Second)}, "1h", []string{"dst_addr"}, nil, SourceRaw},
+		{"raw, a second over a week", TimeRange{From: week.From, To: week.To.Add(time.Second)}, "1h", []string{"dst_addr"}, nil, ""},
 		{"raw, over a week", month, "1d", []string{"dst_addr"}, nil, ""},
 		{"rollup, a month", month, "1h", []string{"src_as"}, nil, SourceRollup1h},
 	} {

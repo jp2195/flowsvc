@@ -207,6 +207,12 @@ log_level: info
 log_format: text
 ```
 
+Every ClickHouse DSN, `flow-api`'s, `flow-events`' and `flowctl`'s included,
+takes two parameters. `?secure=true` connects over TLS (port 9440 unless the
+DSN names one) and verifies the server's certificate against the system's
+roots; `&ca_file=/tls/ca.crt` verifies it against that file instead. Any
+other parameter is refused.
+
 flow-writer refuses to start without the consumer, or against a database
 whose `schema_version` it does not expect. Replicas share the consumer.
 

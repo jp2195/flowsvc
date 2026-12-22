@@ -269,6 +269,7 @@ func goldens() map[string][]any {
 		"TimeseriesResponse": {newTimeseriesResponse(&full), newTimeseriesResponse(&total)},
 		"Series":             {newTimeseriesResponse(&full).Data.Series[0], newTimeseriesResponse(&full).Data.Series[2]},
 		"QueryMeta":          {newTimeseriesResponse(&full).Meta},
+		"CompleteRange":      {newTimeseriesResponse(&full).Meta.CompleteRange},
 		"Catalog":            {newCatalog()},
 		"TopNRequest": {
 			query.TopNRequest{TimeRange: tr, Metric: query.MetricBytes, Dimensions: []string{"src_as", "dst_as", "proto"}, Filter: &tree, Limit: 1000},

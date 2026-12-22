@@ -95,7 +95,8 @@ tokens:
     tenant: noc
 ```
 
-A token's `role` is `reader` unless it says `editor`. Readers query and
+Tokens are at least 16 bytes long; generate one with
+`openssl rand -hex 32`. A token's `role` is `reader` unless it says `editor`. Readers query and
 read reference data; editors may also change reference data, and each
 change is recorded under the token's name. A tenant limits queries, not
 who may edit.

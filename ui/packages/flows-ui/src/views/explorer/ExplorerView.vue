@@ -22,6 +22,7 @@ import {
 import { dimensionLabel } from '../../lib/dimensions'
 import { utcRange } from '../../lib/format'
 import { flowsRequest } from '../../lib/flows'
+import { missing, settled } from '../../lib/complete'
 import FlowTable from '../../components/FlowTable.vue'
 import QueryBar from './QueryBar.vue'
 import OverTime from './OverTime.vue'
@@ -104,6 +105,8 @@ const sankeyReq = computed(() => (view.value === 'sankey' ? sankeyRequest(query.
 const ts = useTimeseries(tsReq)
 const top = useTopN(topReq)
 const sankey = useSankey(sankeyReq)
+/** What was asked for at `now`, less the bucket that was still filling then. */
+const overTime = computed(() => (ts.data.value ? settled(ts.data.value, now.value) : undefined))
 const active = computed(() => (view.value === 'top' ? top : view.value === 'sankey' ? sankey : ts))
 
 /**
@@ -123,6 +126,7 @@ const needsSecond = computed(() => view.value === 'sankey' && query.value.dimens
  * names a dimension the rollups do not keep, which limits the range.
  */
 const source = computed(() => active.value.data.value?.meta.source)
+const gap = computed(() => (active.value.data.value ? missing(active.value.data.value.meta, now.value) : undefined))
 const rawOnly = computed(() => {
   const named = new Set<DimensionName>([...query.value.dimensions, ...conditionsOf(query.value.filter).map((c) => c.dimension)])
   return (catalog.data.value?.dimensions ?? []).filter((d) => !d.rollup && named.has(d.name)).map((d) => dimensionLabel(d.name))
@@ -203,6 +207,8 @@ async function copyLink() {
         <span v-else>A split or filter on a dimension the rollups do not keep, such as an address or a port, reads raw flows instead.</span>
       </p>
 
+      <Notice v-if="gap && view !== 'flows' && !needsSecond" tone="warn" class="gap" data-missing>{{ gap }}</Notice>
+
       <div class="body">
         <template v-if="view === 'flows'">
           <p v-if="flowsTooLong" class="prompt" data-flows-too-long>
@@ -217,7 +223,7 @@ async function copyLink() {
         <p v-else-if="active.error.value" class="error" role="alert" data-error>{{ active.error.value.message }}</p>
         <p v-else-if="active.isPending.value" class="loading" role="status">Asking flow-api…</p>
         <template v-else>
-          <OverTime v-if="view === 'time' && ts.data.value" :answer="ts.data.value" />
+          <OverTime v-if="view === 'time' && overTime" :answer="overTime" />
           <TopKeys v-else-if="view === 'top' && top.data.value" :answer="top.data.value" />
           <Paths v-else-if="view === 'sankey' && sankey.data.value" :answer="sankey.data.value" />
         </template>
@@ -242,6 +248,7 @@ async function copyLink() {
 .source { margin: 0; padding: 12px 16px 0; display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; color: var(--muted); font: 400 var(--text-sm) / 1.5 var(--font-ui); }
 .badge { padding: 2px 10px; border-radius: 999px; font-weight: 500; border: 1px solid var(--line); background: var(--surface-2); color: var(--ink-2); }
 .badge.raw { background: var(--info-tint); border-color: var(--info-line); color: var(--info); }
+.gap { margin: 12px 16px 0; }
 .body { padding: 16px; min-width: 0; }
 .error { margin: 0; padding: 14px 16px; border-radius: var(--radius-md); background: var(--bad-tint); color: var(--bad-2); font: 400 var(--text-body) var(--font-ui); }
 .prompt { margin: 0; padding: 32px 0; text-align: center; color: var(--muted); font: 400 var(--text-body) / 1.5 var(--font-ui); }

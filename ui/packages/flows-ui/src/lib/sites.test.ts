@@ -11,6 +11,7 @@ const answer = (rows: [string, string, number][], other: number | null = null): 
   meta: {
     q: 'x', source: 'rollup_1m', metric: 'bps', dimensions: ['src_site', 'dst_site'],
     time_range: { from: '2026-12-21T03:00:00Z', to: '2026-12-21T04:00:00Z' },
+    complete_range: { from: '2026-12-21T03:00:00Z', to: '2026-12-21T04:00:00Z' },
   },
 } as TopNResponse)
 

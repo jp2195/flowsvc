@@ -331,6 +331,56 @@ func TestExportsAreBounded(t *testing.T) {
 	waitState(t, s, otherToken, second.ID, exports.Done)
 }
 
+// TestExportsAreShared: one tenant's exports leave the other's share of the
+// slots and places free, and a tenant alone on the server has them all.
+func TestExportsAreShared(t *testing.T) {
+	q := newBlockQuerier()
+	o := testExports(newFakeJobs())
+	o.Running, o.Waiting = 2, 4
+	s := exportServer(t, q, o, nil)
+	var mine []string
+	for range 3 {
+		mine = append(mine, startExport(t, s, testToken, exportBody).ID)
+	}
+	if rec := send(s, testToken, "POST", "/v1/exports", exportBody); rec.Code != 429 || !strings.Contains(rec.Body.String(), "this tenant has 3 exports") {
+		t.Errorf("past its share: %d %s", rec.Code, rec.Body)
+	}
+	<-q.started
+	select {
+	case <-q.started:
+		t.Fatal("one tenant took both slots")
+	case <-time.After(100 * time.Millisecond):
+	}
+	// The other tenant's starts at once, ahead of the two waiting.
+	theirs := startExport(t, s, otherToken, exportBody)
+	<-q.started
+	waitState(t, s, otherToken, theirs.ID, exports.Running)
+	for range 4 {
+		q.release <- nil
+	}
+	for _, id := range mine {
+		waitState(t, s, testToken, id, exports.Done)
+	}
+	waitState(t, s, otherToken, theirs.ID, exports.Done)
+	e := s.exports
+	e.wg.Wait()
+	if e.inFlight != 0 || len(e.of) != 0 || len(e.running) != 0 || len(e.waiting) != 0 || e.free != 2 {
+		t.Errorf("all done, yet %d in flight, %v, %v running, %d waiting, %d slots free", e.inFlight, e.of, e.running, len(e.waiting), e.free)
+	}
+
+	alone := newExporter(o, 1, slog.New(slog.DiscardHandler))
+	for range 6 {
+		if why := alone.reserve("only"); why != "" {
+			t.Fatal(why)
+		}
+	}
+	for range 2 {
+		if err := alone.acquire(context.Background(), "only"); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 // TestExportTimeout: an export is cut off at its timeout, running or
 // still waiting for a slot, and says which.
 func TestExportTimeout(t *testing.T) {
@@ -455,7 +505,7 @@ func TestExportJobStoreFailures(t *testing.T) {
 // TestStampOrdersAJobsRows: each state a job records is newer than the
 // last, even when the clock has not moved, or has moved back.
 func TestStampOrdersAJobsRows(t *testing.T) {
-	e := newExporter(ExportOptions{}, slog.New(slog.DiscardHandler))
+	e := newExporter(ExportOptions{}, 1, slog.New(slog.DiscardHandler))
 	t0 := goldenTime()
 	e.now = func() time.Time { return t0 }
 	var j exports.Job

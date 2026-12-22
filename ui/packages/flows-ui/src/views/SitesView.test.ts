@@ -41,7 +41,7 @@ beforeEach(() => {
         const rows = pairs.map(([src_site, dst_site, value]) => ({ key: { src_site, dst_site }, value }))
         return json(200, {
           data: { rows, other: null, total: pairs.reduce((s, p) => s + p[2], 0) },
-          meta: { q: 'x', source: 'rollup_1m', metric: body!.metric, dimensions: body!.dimensions, time_range: body!.time_range },
+          meta: { q: 'x', source: 'rollup_1m', metric: body!.metric, dimensions: body!.dimensions, time_range: body!.time_range, complete_range: body!.time_range },
         })
       }
       return json(404, { error: { code: 'not_found', message: 'no' } })

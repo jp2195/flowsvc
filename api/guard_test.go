@@ -140,6 +140,8 @@ func TestCache(t *testing.T) {
 		{"again", "a-token", "/v1/query/timeseries", q, 0},
 		{"another token, same tenant", "b-token", "/v1/query/timeseries", q, 0},
 		{"the same, written differently", "a-token", "/v1/query/timeseries", same, 0},
+		{"seconds apart, the same buckets", "a-token", "/v1/query/timeseries",
+			strings.NewReplacer("00:00:00Z", "00:00:07Z", "01:00:00Z", "00:58:07Z").Replace(q), 0},
 		{"another tenant", "c-token", "/v1/query/timeseries", q, 1},
 		{"another endpoint", "a-token", "/v1/query/topn", `{"time_range": {"from": "2026-11-30T00:00:00Z", "to": "2026-11-30T01:00:00Z"}, "metric": "bytes", "dimensions": ["src_as"]}`, 1},
 		{"another request", "a-token", "/v1/query/timeseries", strings.Replace(q, "5m", "1m", 1), 1},
@@ -162,13 +164,13 @@ func TestCache(t *testing.T) {
 			t.Error("a flows page came from the cache")
 		}
 	}
-	if hits := testutil.ToFloat64(s.metrics.cache.WithLabelValues("hit")); hits != 3 {
-		t.Errorf("cache hits = %v, want 3", hits)
+	if hits := testutil.ToFloat64(s.metrics.cache.WithLabelValues("hit")); hits != 4 {
+		t.Errorf("cache hits = %v, want 4", hits)
 	}
 }
 
 func TestCacheFull(t *testing.T) {
-	c := newResponseCache(time.Minute, 2)
+	c := newResponseCache(time.Minute, 2, 1000)
 	now := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
 	c.now = func() time.Time { return now }
 	c.put("a", []byte("A"))
@@ -181,6 +183,33 @@ func TestCacheFull(t *testing.T) {
 	c.put("c", []byte("C")) // a and b have expired, so c fits
 	if b, ok := c.get("c"); !ok || string(b) != "C" || len(c.entries) != 1 {
 		t.Errorf("after expiry: %q %v, %d entries", b, ok, len(c.entries))
+	}
+}
+
+// TestCacheBytes: what is held stays under the byte bound, however an entry
+// leaves or is replaced.
+func TestCacheBytes(t *testing.T) {
+	c := newResponseCache(time.Minute, 100, 100)
+	now := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	c.now = func() time.Time { return now }
+	body := func(n int) []byte { return make([]byte, n) }
+	c.put("a", body(59))
+	c.put("b", body(59)) // 120 bytes in all: not stored
+	if _, ok := c.get("b"); ok || c.bytes != 60 {
+		t.Errorf("stored past the bound: %v, %d bytes", ok, c.bytes)
+	}
+	c.put("a", body(89)) // in place of the first
+	if b, ok := c.get("a"); !ok || len(b) != 89 || c.bytes != 90 {
+		t.Errorf("replaced: %d bytes of body, %d held", len(b), c.bytes)
+	}
+	now = now.Add(time.Minute)
+	c.put("b", body(99))
+	if _, ok := c.get("b"); !ok || c.bytes != 100 {
+		t.Errorf("after expiry: %v, %d bytes", ok, c.bytes)
+	}
+	now = now.Add(time.Minute)
+	if _, ok := c.get("b"); ok || c.bytes != 0 {
+		t.Errorf("an expired entry still counts: %d bytes", c.bytes)
 	}
 }
 

@@ -38,8 +38,10 @@ type Timeseries struct {
 	Source      Source
 	Granularity string
 	From, To    time.Time
-	Metric      Metric
-	Dimensions  []string
+	// Complete is the part of From..To whose flows are all stored.
+	Complete   TimeRange
+	Metric     Metric
+	Dimensions []string
 	// Timestamps are the buckets' starts, From to To by Granularity.
 	Timestamps []time.Time
 	// Series are ranked by total, largest first, with Other last.
@@ -102,6 +104,10 @@ func (q *Q) timeseries(ctx context.Context, r TimeseriesRequest, everyRecord boo
 	}
 	isRate, factor := pl.metric.rate()
 	byKey := map[string]*Series{}
+	// Asked first: what arrives in between is then not called complete.
+	if out.Complete, err = q.complete(ctx, pl); err != nil {
+		return nil, fmt.Errorf("query: timeseries: %w", err)
+	}
 	err = q.rows(ctx, ch.Query{Body: body, Parameters: params}, results, func(row int) {
 		idx := int((int64(t.Row(row)) - pl.from.Unix()) / int64(pl.step.Seconds()))
 		if idx < 0 || idx >= n {
