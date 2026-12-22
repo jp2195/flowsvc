@@ -104,7 +104,7 @@ func run(ctx context.Context, cfg Config, onListen func(apiAddr, metricsAddr str
 		if err := checkSchema(ctx, pool, tc.db); err != nil {
 			return fmt.Errorf("tenant %s: %w", tc.name, err)
 		}
-		tenants[tc.name] = api.Tenant{Query: query.New(pool, tc.db), RequestsPerSecond: tc.rps, Burst: tc.burst}
+		tenants[tc.name] = api.Tenant{Query: query.New(pool, tc.db), RequestsPerSecond: tc.rps, Burst: tc.burst, NoReference: tc.noRef}
 		pings = append(pings, func(ctx context.Context) error { return redact.Err(pool.Ping(ctx)) })
 	}
 	// Reference data has a connection of its own, as a flow_ref user:

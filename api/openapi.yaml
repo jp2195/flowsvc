@@ -277,6 +277,7 @@ paths:
                   meta: { $ref: "#/components/schemas/ListMeta" }
         "400": { $ref: "#/components/responses/InvalidParam" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
         "429": { $ref: "#/components/responses/RateLimited" }
         "500": { $ref: "#/components/responses/Internal" }
 
@@ -345,6 +346,7 @@ paths:
                   meta: { $ref: "#/components/schemas/ListMeta" }
         "400": { $ref: "#/components/responses/InvalidParam" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
         "429": { $ref: "#/components/responses/RateLimited" }
         "500": { $ref: "#/components/responses/Internal" }
 
@@ -413,6 +415,7 @@ paths:
                   meta: { $ref: "#/components/schemas/ListMeta" }
         "400": { $ref: "#/components/responses/InvalidParam" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
         "429": { $ref: "#/components/responses/RateLimited" }
         "500": { $ref: "#/components/responses/Internal" }
 
@@ -713,6 +716,7 @@ paths:
                     items: { $ref: "#/components/schemas/RefImport" }
         "400": { $ref: "#/components/responses/InvalidParam" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
         "429": { $ref: "#/components/responses/RateLimited" }
         "500": { $ref: "#/components/responses/Internal" }
 
@@ -1211,8 +1215,9 @@ components:
           schema: { $ref: "#/components/schemas/ErrorResponse" }
     Forbidden:
       description: >
-        This token may read but not change reference data. Changing it takes
-        a token with role editor.
+        This token may not read reference data, because its tenant is
+        configured not to, or may read it and not change it, which takes a
+        token with role editor.
       content:
         application/json:
           schema: { $ref: "#/components/schemas/ErrorResponse" }

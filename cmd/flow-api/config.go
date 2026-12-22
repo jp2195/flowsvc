@@ -105,6 +105,9 @@ type TenantConfig struct {
 	ClickHouseMaxConns     int                  `yaml:"clickhouse_max_conns"`
 	RequestsPerSecond      *float64             `yaml:"requests_per_second"`
 	Burst                  int                  `yaml:"burst"`
+	// Reference, unless false, lets the tenant's tokens read the reference
+	// data, which describes the whole network.
+	Reference *bool `yaml:"reference"`
 }
 
 // tenantConn is a tenant's connection settings, ready to dial, and its
@@ -116,7 +119,10 @@ type tenantConn struct {
 	maxConns int
 	rps      float64
 	burst    int
+	noRef    bool
 }
+
+func (t TenantConfig) noReference() bool { return t.Reference != nil && !*t.Reference }
 
 // tenants returns every tenant's connection, the default first.
 func (c Config) tenants() ([]tenantConn, error) {
@@ -126,7 +132,7 @@ func (c Config) tenants() ([]tenantConn, error) {
 	}
 	rps, burst := c.RequestsPerSecond, c.Burst
 	defaultLimit(&rps, &burst)
-	out := []tenantConn{{api.DefaultTenant, o, db, c.ClickHouseMaxConns, *rps, burst}}
+	out := []tenantConn{{api.DefaultTenant, o, db, c.ClickHouseMaxConns, *rps, burst, false}}
 	for _, t := range c.Tenants {
 		o, db, err := chdsn.Options("tenants["+t.Name+"].clickhouse_dsn", t.ClickHouseDSN, t.ClickHousePasswordFile)
 		if err != nil {
@@ -134,7 +140,7 @@ func (c Config) tenants() ([]tenantConn, error) {
 		}
 		rps, burst := t.RequestsPerSecond, t.Burst
 		defaultLimit(&rps, &burst)
-		out = append(out, tenantConn{t.Name, o, db, t.ClickHouseMaxConns, *rps, burst})
+		out = append(out, tenantConn{t.Name, o, db, t.ClickHouseMaxConns, *rps, burst, t.noReference()})
 	}
 	return out, nil
 }
@@ -227,6 +233,7 @@ func LoadConfig(path string) (Config, error) {
 		errs = append(errs, errors.New("exports_waiting: 1 to 1024"))
 	}
 	names := map[string]bool{api.DefaultTenant: true}
+	noRef := map[string]bool{}
 	for i := range cfg.Tenants {
 		t := &cfg.Tenants[i]
 		switch {
@@ -238,6 +245,7 @@ func LoadConfig(path string) (Config, error) {
 			errs = append(errs, fmt.Errorf("tenants[%d]: %q twice", i, t.Name))
 		}
 		names[t.Name] = true
+		noRef[t.Name] = t.noReference()
 		if t.ClickHouseDSN.Empty() {
 			errs = append(errs, fmt.Errorf("tenants[%d] (%q): clickhouse_dsn is required", i, t.Name))
 		}
@@ -259,6 +267,9 @@ func LoadConfig(path string) (Config, error) {
 		}
 		if tok.Tenant != "" && !names[tok.Tenant] {
 			errs = append(errs, fmt.Errorf("tokens[%d] (%q): no tenant %q", i, tok.Name, tok.Tenant))
+		}
+		if tok.Role == api.RoleEditor && noRef[tok.Tenant] {
+			errs = append(errs, fmt.Errorf("tokens[%d] (%q): an editor changes reference data, which tenant %q may not read", i, tok.Name, tok.Tenant))
 		}
 	}
 	if len(cfg.Tokens) == 0 {

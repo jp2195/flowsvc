@@ -109,8 +109,11 @@ type route struct {
 	// owned is true for a route that changes something a token made, which
 	// only that token or an editor may: its handler answers the 403, and
 	// TestEditRoutesAreEditorsOnly checks the contract documents it.
-	owned   bool
-	handler http.HandlerFunc
+	owned bool
+	// reference is true for a route that reads or changes reference data
+	// itself, which a tenant may be refused (Tenant.NoReference).
+	reference bool
+	handler   http.HandlerFunc
 }
 
 // maxCacheEntries and maxCacheBytes bound the response cache.
@@ -131,19 +134,19 @@ func (s *Server) routes() []route {
 		{pattern: "GET /v1/flows", queries: true, handler: s.handleFlows},
 		{pattern: "GET /v1/dimensions", handler: s.handleDimensions},
 		{pattern: "GET /v1/dimensions/{dim}/values", queries: true, handler: s.handleValues},
-		{pattern: "GET /v1/reference/prefixes", limited: true, handler: s.handlePrefixes},
-		{pattern: "GET /v1/reference/devices", limited: true, handler: s.handleDevices},
-		{pattern: "GET /v1/reference/interfaces", limited: true, handler: s.handleInterfaces},
-		{pattern: "PUT /v1/reference/prefixes", edits: true, handler: s.handleSetPrefixes},
-		{pattern: "POST /v1/reference/prefixes/delete", edits: true, handler: s.handleDeletePrefixes},
-		{pattern: "POST /v1/reference/prefixes/import", edits: true, handler: s.handleImportPrefixes},
-		{pattern: "PUT /v1/reference/devices", edits: true, handler: s.handleSetDevices},
-		{pattern: "POST /v1/reference/devices/delete", edits: true, handler: s.handleDeleteDevices},
-		{pattern: "POST /v1/reference/devices/import", edits: true, handler: s.handleImportDevices},
-		{pattern: "PUT /v1/reference/interfaces", edits: true, handler: s.handleSetInterfaces},
-		{pattern: "POST /v1/reference/interfaces/delete", edits: true, handler: s.handleDeleteInterfaces},
-		{pattern: "POST /v1/reference/interfaces/import", edits: true, handler: s.handleImportInterfaces},
-		{pattern: "GET /v1/reference/imports", limited: true, handler: s.handleImports},
+		{pattern: "GET /v1/reference/prefixes", reference: true, limited: true, handler: s.handlePrefixes},
+		{pattern: "GET /v1/reference/devices", reference: true, limited: true, handler: s.handleDevices},
+		{pattern: "GET /v1/reference/interfaces", reference: true, limited: true, handler: s.handleInterfaces},
+		{pattern: "PUT /v1/reference/prefixes", reference: true, edits: true, handler: s.handleSetPrefixes},
+		{pattern: "POST /v1/reference/prefixes/delete", reference: true, edits: true, handler: s.handleDeletePrefixes},
+		{pattern: "POST /v1/reference/prefixes/import", reference: true, edits: true, handler: s.handleImportPrefixes},
+		{pattern: "PUT /v1/reference/devices", reference: true, edits: true, handler: s.handleSetDevices},
+		{pattern: "POST /v1/reference/devices/delete", reference: true, edits: true, handler: s.handleDeleteDevices},
+		{pattern: "POST /v1/reference/devices/import", reference: true, edits: true, handler: s.handleImportDevices},
+		{pattern: "PUT /v1/reference/interfaces", reference: true, edits: true, handler: s.handleSetInterfaces},
+		{pattern: "POST /v1/reference/interfaces/delete", reference: true, edits: true, handler: s.handleDeleteInterfaces},
+		{pattern: "POST /v1/reference/interfaces/import", reference: true, edits: true, handler: s.handleImportInterfaces},
+		{pattern: "GET /v1/reference/imports", reference: true, limited: true, handler: s.handleImports},
 		{pattern: "GET /v1/reference/coverage", queries: true, handler: s.handleCoverage},
 		// Exporters: traffic from ClickHouse as the tenant, health from
 		// the collectors.
@@ -213,6 +216,9 @@ func NewServer(opts Options) (*Server, error) {
 		if rt.edits {
 			h = s.requireEditor(h)
 		}
+		if rt.reference {
+			h = s.requireReference(h)
+		}
 		if rt.queries || rt.limited || rt.edits {
 			h = s.limit(h)
 		}
@@ -238,6 +244,18 @@ func (s *Server) requireEditor(next http.HandlerFunc) http.HandlerFunc {
 		if s.roleOf[Caller(r.Context())] != RoleEditor {
 			writeError(w, http.StatusForbidden, ErrForbidden,
 				"this token may read but not change reference data; changing it takes a token with role editor")
+			return
+		}
+		next(w, r)
+	}
+}
+
+// requireReference answers 403 to a token whose tenant is refused reference
+// data.
+func (s *Server) requireReference(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if s.opts.Tenants[s.tenantOf[Caller(r.Context())]].NoReference {
+			writeError(w, http.StatusForbidden, ErrForbidden, "this token's tenant may not read reference data")
 			return
 		}
 		next(w, r)
